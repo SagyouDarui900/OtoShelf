@@ -1,0 +1,14 @@
+[Bb]in/
+[Oo]bj/
+[Tt]est[Rr]esults/
+.vs/
+*.user
+*.suo
+*.tmp
+Thumbs.db
+waves/
+AI引き継ぎ.md
+設計書.md
+マニュアル.pdf
+.github/agents/
+

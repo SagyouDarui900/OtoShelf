@@ -1,0 +1,224 @@
+using OnsoDb.Models;
+
+namespace OnsoDb;
+
+public sealed class SettingsDialog : Form
+{
+    private readonly CheckBox autoSaveBox = new() { Text = "プロジェクトを自動的に保存する", AutoSize = true };
+    private readonly CheckBox allCharsBox = new() { Text = "すべての文字を登録する（記号や漢字など）", AutoSize = true };
+    private readonly CheckBox gridFirstOpenBox = new() { Text = "タブ切り替え時に表を生成した状態にする", AutoSize = true };
+    private readonly CheckBox singleConsonantBox = new() { Text = "子音を1種類だけ表示する", AutoSize = true };
+    private readonly CheckBox writeAllDataBox = new() { Text = "検索欄が空白時に全てのデータを表示する", AutoSize = true };
+    private readonly CheckBox autoGenerateWavBox = new() { Text = "音素選択時に切り出しWAVを自動生成する", AutoSize = true };
+    private readonly CheckBox organizeByProjectBox = new() { Text = "プロジェクトごとにフォルダーを分ける", AutoSize = true };
+    private readonly CheckBox autoPlayTableBox = new() { Text = "Lyric Table 行選択時に自動試聴する", AutoSize = true };
+    private readonly TextBox outputPathBox = new() { Dock = DockStyle.Fill };
+    private readonly NumericUpDown marginMsBox = new() { Minimum = 0, Maximum = 1000, Increment = 10, Width = 80 };
+
+    public SettingsDialog(AppSettings current)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        ResultSettings = current.Clone();
+
+        Text = "設定";
+        Width = 540;
+        Height = 490;
+        StartPosition = FormStartPosition.CenterParent;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        BackColor = UiTheme.AppBackground;
+        ForeColor = UiTheme.TextPrimary;
+        Font = new Font("Yu Gothic UI", 9F);
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 5,
+            Padding = new Padding(12),
+            BackColor = UiTheme.AppBackground
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        layout.Controls.Add(CreateGroup("全般 / 音素登録", autoSaveBox, allCharsBox), 0, 0);
+        layout.Controls.Add(CreateGroup("表 / 検索", gridFirstOpenBox, singleConsonantBox, writeAllDataBox, autoPlayTableBox), 0, 1);
+
+        var outputGroup = new GroupBox
+        {
+            Text = "音声出力 / D&&D",
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ForeColor = UiTheme.TextPrimary,
+            Padding = new Padding(10)
+        };
+        var outputLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 3,
+            RowCount = 4,
+            AutoSize = true
+        };
+        outputLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        outputLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        outputLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        outputLayout.Controls.Add(autoGenerateWavBox, 0, 0);
+        outputLayout.SetColumnSpan(autoGenerateWavBox, 3);
+        outputLayout.Controls.Add(organizeByProjectBox, 0, 1);
+        outputLayout.SetColumnSpan(organizeByProjectBox, 3);
+        outputLayout.Controls.Add(new Label
+        {
+            Text = "wavファイルの出力パス",
+            AutoSize = true,
+            ForeColor = UiTheme.TextMuted,
+            Padding = new Padding(0, 6, 8, 0)
+        }, 0, 2);
+        outputPathBox.BackColor = UiTheme.InputBackground;
+        outputPathBox.ForeColor = UiTheme.TextPrimary;
+        outputPathBox.BorderStyle = BorderStyle.FixedSingle;
+        outputLayout.Controls.Add(outputPathBox, 1, 2);
+        var browseButton = CreateStyledButton("参照");
+        browseButton.Click += (_, _) => BrowseOutputDirectory();
+        outputLayout.Controls.Add(browseButton, 2, 2);
+
+        outputLayout.Controls.Add(new Label
+        {
+            Text = "前後マージン (ms)",
+            AutoSize = true,
+            ForeColor = UiTheme.TextMuted,
+            Padding = new Padding(0, 6, 8, 0)
+        }, 0, 3);
+        marginMsBox.BackColor = UiTheme.InputBackground;
+        marginMsBox.ForeColor = UiTheme.TextPrimary;
+        marginMsBox.BorderStyle = BorderStyle.FixedSingle;
+        outputLayout.Controls.Add(marginMsBox, 1, 3);
+        outputGroup.Controls.Add(outputLayout);
+        layout.Controls.Add(outputGroup, 0, 2);
+
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            FlowDirection = FlowDirection.RightToLeft,
+            AutoSize = true,
+            Padding = new Padding(0, 8, 0, 0)
+        };
+        var cancelButton = CreateStyledButton("キャンセル");
+        cancelButton.DialogResult = DialogResult.Cancel;
+        var okButton = CreateStyledButton("OK", primary: true);
+        okButton.Click += (_, _) =>
+        {
+            ApplyFromControls();
+            DialogResult = DialogResult.OK;
+            Close();
+        };
+        var resetButton = CreateStyledButton("初期化");
+        resetButton.Click += (_, _) => LoadFromSettings(new AppSettings());
+        buttons.Controls.Add(cancelButton);
+        buttons.Controls.Add(okButton);
+        buttons.Controls.Add(resetButton);
+        layout.Controls.Add(buttons, 0, 4);
+
+        Controls.Add(layout);
+        AcceptButton = okButton;
+        CancelButton = cancelButton;
+        LoadFromSettings(ResultSettings);
+    }
+
+    public AppSettings ResultSettings { get; private set; }
+
+    private void LoadFromSettings(AppSettings settings)
+    {
+        autoSaveBox.Checked = settings.AutoSaveProject;
+        allCharsBox.Checked = settings.RegisterAllCharacters;
+        gridFirstOpenBox.Checked = settings.GenerateTableOnTabSwitch;
+        singleConsonantBox.Checked = settings.ShowSingleConsonant;
+        writeAllDataBox.Checked = settings.ShowAllRowsWhenSearchEmpty;
+        autoGenerateWavBox.Checked = settings.AutoGeneratePhonemeWav;
+        organizeByProjectBox.Checked = settings.OrganizeClipsByProject;
+        autoPlayTableBox.Checked = settings.AutoPlayOnTableSelect;
+        outputPathBox.Text = settings.WaveOutputPath;
+        marginMsBox.Value = Math.Clamp(settings.ClipMarginMilliseconds, (int)marginMsBox.Minimum, (int)marginMsBox.Maximum);
+    }
+
+    private void ApplyFromControls()
+    {
+        ResultSettings = new AppSettings
+        {
+            AutoSaveProject = autoSaveBox.Checked,
+            RegisterAllCharacters = allCharsBox.Checked,
+            GenerateTableOnTabSwitch = gridFirstOpenBox.Checked,
+            ShowSingleConsonant = singleConsonantBox.Checked,
+            ShowAllRowsWhenSearchEmpty = writeAllDataBox.Checked,
+            AutoGeneratePhonemeWav = autoGenerateWavBox.Checked,
+            OrganizeClipsByProject = organizeByProjectBox.Checked,
+            AutoPlayOnTableSelect = autoPlayTableBox.Checked,
+            WaveOutputPath = string.IsNullOrWhiteSpace(outputPathBox.Text) ? @".\waves" : outputPathBox.Text.Trim(),
+            ClipMarginMilliseconds = decimal.ToInt32(marginMsBox.Value),
+            CollapseAudioPitchGraph = ResultSettings.CollapseAudioPitchGraph,
+            CollapseAudioPreviewPane = ResultSettings.CollapseAudioPreviewPane
+        };
+    }
+
+    private void BrowseOutputDirectory()
+    {
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = "切り出しWAVの出力先フォルダーを選択してください"
+        };
+        var resolved = ResultSettings.ResolveWaveOutputDirectory();
+        if (Directory.Exists(resolved))
+            dialog.SelectedPath = resolved;
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+            outputPathBox.Text = dialog.SelectedPath;
+    }
+
+    private static GroupBox CreateGroup(string title, params Control[] items)
+    {
+        var group = new GroupBox
+        {
+            Text = title,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ForeColor = UiTheme.TextPrimary,
+            Padding = new Padding(10, 6, 10, 8)
+        };
+        var panel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true
+        };
+        foreach (var item in items)
+        {
+            item.ForeColor = UiTheme.TextPrimary;
+            panel.Controls.Add(item);
+        }
+        group.Controls.Add(panel);
+        return group;
+    }
+
+    private static Button CreateStyledButton(string text, bool primary = false)
+    {
+        var button = new Button
+        {
+            Text = text,
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            ForeColor = UiTheme.TextPrimary,
+            BackColor = primary ? UiTheme.PrimaryButtonBackground : UiTheme.ButtonBackground,
+            Padding = new Padding(8, 2, 8, 2),
+            Cursor = Cursors.Hand
+        };
+        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderColor = primary ? UiTheme.PrimaryButtonBorder : UiTheme.ButtonBorder;
+        button.FlatAppearance.MouseOverBackColor = primary ? UiTheme.PrimaryButtonHover : UiTheme.ButtonHover;
+        return button;
+    }
+}
