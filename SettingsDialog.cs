@@ -14,6 +14,7 @@ public sealed class SettingsDialog : Form
     private readonly CheckBox autoPlayTableBox = new() { Text = "Lyric Table 行選択時に自動試聴する", AutoSize = true };
     private readonly TextBox outputPathBox = new() { Dock = DockStyle.Fill };
     private readonly NumericUpDown marginMsBox = new() { Minimum = 0, Maximum = 1000, Increment = 10, Width = 80 };
+    private readonly NumericUpDown uiFontSizeBox = new() { Minimum = 9, Maximum = 14, Increment = 0.5m, DecimalPlaces = 1, Width = 80 };
 
     public SettingsDialog(AppSettings current)
     {
@@ -23,14 +24,14 @@ public sealed class SettingsDialog : Form
         Text = "設定";
         UiControlHelpers.ApplyAppIcon(this);
         Width = 540;
-        Height = 490;
+        Height = 530;
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
         BackColor = UiTheme.AppBackground;
         ForeColor = UiTheme.TextPrimary;
-        Font = new Font("Yu Gothic UI", 9F);
+        Font = UiTheme.CreateFont();
 
         var layout = new TableLayoutPanel
         {
@@ -98,6 +99,20 @@ public sealed class SettingsDialog : Form
         marginMsBox.ForeColor = UiTheme.TextPrimary;
         marginMsBox.BorderStyle = BorderStyle.FixedSingle;
         outputLayout.Controls.Add(marginMsBox, 1, 3);
+
+        outputLayout.RowCount = 5;
+        outputLayout.Controls.Add(new Label
+        {
+            Text = "UIフォントサイズ",
+            AutoSize = true,
+            ForeColor = UiTheme.TextMuted,
+            Padding = new Padding(0, 6, 8, 0)
+        }, 0, 4);
+        uiFontSizeBox.BackColor = UiTheme.InputBackground;
+        uiFontSizeBox.ForeColor = UiTheme.TextPrimary;
+        uiFontSizeBox.BorderStyle = BorderStyle.FixedSingle;
+        uiFontSizeBox.AccessibleName = "UIフォントサイズ";
+        outputLayout.Controls.Add(uiFontSizeBox, 1, 4);
         outputGroup.Controls.Add(outputLayout);
         layout.Controls.Add(outputGroup, 0, 2);
 
@@ -144,6 +159,7 @@ public sealed class SettingsDialog : Form
         autoPlayTableBox.Checked = settings.AutoPlayOnTableSelect;
         outputPathBox.Text = settings.WaveOutputPath;
         marginMsBox.Value = Math.Clamp(settings.ClipMarginMilliseconds, (int)marginMsBox.Minimum, (int)marginMsBox.Maximum);
+        uiFontSizeBox.Value = (decimal)Math.Clamp(settings.UiFontSize, (double)uiFontSizeBox.Minimum, (double)uiFontSizeBox.Maximum);
     }
 
     private void ApplyFromControls()
@@ -158,6 +174,8 @@ public sealed class SettingsDialog : Form
         ResultSettings.AutoPlayOnTableSelect = autoPlayTableBox.Checked;
         ResultSettings.WaveOutputPath = string.IsNullOrWhiteSpace(outputPathBox.Text) ? AppSettings.DefaultWaveOutputPath : outputPathBox.Text.Trim();
         ResultSettings.ClipMarginMilliseconds = decimal.ToInt32(marginMsBox.Value);
+        ResultSettings.UiFontSize = (double)uiFontSizeBox.Value;
+        ResultSettings.Normalize();
     }
 
     private void BrowseOutputDirectory()

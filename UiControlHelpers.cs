@@ -49,6 +49,48 @@ internal static class UiControlHelpers
         }
     }
 
+    /// <summary>
+    /// UIフォント（Yu Gothic UI）を持つコントロールのサイズを差分だけ更新し、
+    /// スタイルは保持する。明示フォントを持たないコントロールは親のフォントに
+    /// 追従するため、フォーム自体のフォント更新で反映される。
+    /// </summary>
+    public static void ApplyUiFontSizeDelta(Control root, float sizeDelta)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        if (Math.Abs(sizeDelta) < 0.01f)
+            return;
+
+        foreach (var control in EnumerateSelfAndDescendants(root))
+        {
+            var font = control.Font;
+            if (font is null || !string.Equals(font.FontFamily.Name, UiTheme.UiFontFamilyName, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            // 明示フォントを持たないコントロールは親のフォント（同一インスタンス）を
+            // 返すため、親側の更新で追従する。ここでは明示フォントだけを更新する。
+            if (!ReferenceEquals(control, root) && control.Parent is not null && ReferenceEquals(font, control.Parent.Font))
+                continue;
+
+            var newSize = Math.Max(6f, font.Size + sizeDelta);
+            if (Math.Abs(newSize - font.Size) < 0.01f)
+                continue;
+
+            var oldFont = control.Font;
+            control.Font = new Font(UiTheme.UiFontFamilyName, newSize, oldFont.Style, oldFont.Unit);
+            oldFont.Dispose();
+        }
+    }
+
+    private static IEnumerable<Control> EnumerateSelfAndDescendants(Control root)
+    {
+        yield return root;
+        foreach (Control child in root.Controls)
+        {
+            foreach (var descendant in EnumerateSelfAndDescendants(child))
+                yield return descendant;
+        }
+    }
+
     public static void EnableDoubleBuffering(Control control)
     {
         typeof(Control)

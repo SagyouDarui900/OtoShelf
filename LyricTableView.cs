@@ -344,9 +344,18 @@ public sealed class LyricTableView : UserControl
         public override string ToString() => Label;
     }
 
+    /// <summary>行高さをフォント高さから算出する。既定フォント（高さ15）では従来の46になる。</summary>
+    internal static int ComputeGridRowHeight(int fontHeight) => Math.Max(30, fontHeight + 31);
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        grid.RowTemplate.Height = ComputeGridRowHeight(Font.Height);
+    }
+
     private void ConfigureGrid()
     {
-        grid.RowTemplate.Height = 46;
+        grid.RowTemplate.Height = ComputeGridRowHeight(Font.Height);
         AddColumn("ファイル名", nameof(PhonemeEntry.FileName), 150, sortKey: "FileName");
         AddColumn("番号", string.Empty, 54, sortKey: "SequenceNumber");
         AddColumn("音程", string.Empty, 56, sortKey: "PitchName");

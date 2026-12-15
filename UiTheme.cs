@@ -33,6 +33,25 @@ internal static class UiTheme
     public static readonly Color TextPrimary = Color.FromArgb(236, 238, 246);
     public static readonly Color TextMuted = Color.FromArgb(172, 176, 194);
 
+    public const string UiFontFamilyName = "Yu Gothic UI";
+
+    /// <summary>UIフォントの基本サイズ（pt）。設定で9〜14の範囲に変更できる。</summary>
+    public static float BaseFontSize { get; private set; } = (float)OtoShelf.Models.AppSettings.DefaultUiFontSize;
+
+    /// <summary>基本サイズを変更し、変更前のサイズを返す。範囲外はクランプする。</summary>
+    public static float SetBaseFontSize(double size)
+    {
+        var previous = BaseFontSize;
+        BaseFontSize = (float)(double.IsFinite(size)
+            ? Math.Clamp(size, OtoShelf.Models.AppSettings.MinUiFontSize, OtoShelf.Models.AppSettings.MaxUiFontSize)
+            : OtoShelf.Models.AppSettings.DefaultUiFontSize);
+        return previous;
+    }
+
+    /// <summary>基本サイズに相対オフセットを加えたUIフォントを作る。既定サイズ9では従来の固定値と一致する。</summary>
+    public static Font CreateFont(float sizeOffset = 0f, FontStyle style = FontStyle.Regular) =>
+        new(UiFontFamilyName, Math.Max(6f, BaseFontSize + sizeOffset), style);
+
     public static ToolStripRenderer CreateMenuRenderer() => new DarkToolStripRenderer();
 
     private sealed class DarkToolStripRenderer()

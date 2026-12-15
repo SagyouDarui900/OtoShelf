@@ -17,7 +17,7 @@ internal sealed class AboutDialog : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(560, 520);
-        Font = new Font("Yu Gothic UI", 9F);
+        Font = UiTheme.CreateFont();
         BackColor = UiTheme.AppBackground;
         ForeColor = UiTheme.TextPrimary;
         UiControlHelpers.ApplyAppIcon(this);
@@ -39,7 +39,7 @@ internal sealed class AboutDialog : Form
         var title = new Label
         {
             Text = $"OtoShelf  {version}",
-            Font = new Font("Yu Gothic UI", 14F, FontStyle.Bold),
+            Font = UiTheme.CreateFont(5f, FontStyle.Bold),
             AutoSize = true,
             Margin = new Padding(0, 0, 0, 4)
         };
@@ -135,7 +135,7 @@ internal sealed class AboutDialog : Form
         ReadOnly = true,
         ScrollBars = ScrollBars.Vertical,
         Text = text,
-        Font = new Font("Yu Gothic UI", 8.5F),
+        Font = UiTheme.CreateFont(-0.5f),
         BackColor = UiTheme.InputBackground,
         ForeColor = UiTheme.TextPrimary,
         BorderStyle = BorderStyle.FixedSingle

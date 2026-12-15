@@ -75,7 +75,7 @@ public sealed class CharacterAnalyticsDialog : Form
         StartPosition = FormStartPosition.CenterParent;
         BackColor = UiTheme.AppBackground;
         ForeColor = UiTheme.TextPrimary;
-        Font = new Font("Yu Gothic UI", 9F);
+        Font = UiTheme.CreateFont();
 
         BuildUi();
         RefreshAnalytics();
