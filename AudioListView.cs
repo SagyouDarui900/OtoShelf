@@ -26,6 +26,10 @@ public sealed class AudioListView : UserControl
     public event Action<string>? StatusMessage;
     public event Action? RegisterFolderRequested;
     public event Action? RescanRequested;
+    /// <summary>音源を一覧から除去した後に発生する（引数は除去した音源）。</summary>
+    public event Action<IReadOnlyList<AudioSourceInfo>>? AudioSourcesRemoved;
+    /// <summary>フォルダー登録を解除した後に発生する（引数は解除したフォルダー）。</summary>
+    public event Action<string>? AudioFolderUnregistered;
     public event Action<AudioSourceInfo, PhonemeEntry>? MatchedPhonemeOpenRequested;
     public event Action<AudioSourceInfo>? OpenSelectionRequested;
     public event Action<string[]>? LibraryPathsDropped;
@@ -390,7 +394,13 @@ public sealed class AudioListView : UserControl
                 e.Handled = e.SuppressKeyPress = true;
                 EscapePressed?.Invoke();
             }
+            else if (e.KeyCode == Keys.Delete)
+            {
+                e.Handled = e.SuppressKeyPress = true;
+                RemoveSelectedAudioSources();
+            }
         };
+        ConfigureAudioListContextMenu();
     }
 
     private void ConfigureSearchAndDrag()
@@ -465,6 +475,147 @@ public sealed class AudioListView : UserControl
                 audioListView.Focus();
             }
         };
+        ConfigureFolderTreeContextMenu();
+    }
+
+    private void ConfigureAudioListContextMenu()
+    {
+        var menu = new ContextMenuStrip();
+        var removeItem = new ToolStripMenuItem("音源を一覧から削除");
+        removeItem.Click += (_, _) => RemoveSelectedAudioSources();
+        menu.Items.Add(removeItem);
+        menu.Opening += (_, _) => removeItem.Enabled = audioListView.SelectedItems.Count > 0;
+        audioListView.ContextMenuStrip = menu;
+        audioListView.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Right)
+                return;
+            var item = audioListView.GetItemAt(e.X, e.Y);
+            if (item is not null && !item.Selected)
+            {
+                foreach (ListViewItem selected in audioListView.SelectedItems)
+                    selected.Selected = false;
+                item.Selected = true;
+                item.Focused = true;
+            }
+        };
+    }
+
+    private void ConfigureFolderTreeContextMenu()
+    {
+        var menu = new ContextMenuStrip();
+        var unregisterItem = new ToolStripMenuItem("フォルダー登録を解除");
+        unregisterItem.Click += (_, _) => UnregisterSelectedAudioFolder();
+        menu.Items.Add(unregisterItem);
+        menu.Opening += (_, _) =>
+            unregisterItem.Enabled = session.IsRegisteredAudioFolder(audioFolderTree.SelectedNode?.Tag as string);
+        audioFolderTree.ContextMenuStrip = menu;
+        audioFolderTree.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Right)
+                return;
+            var node = audioFolderTree.GetNodeAt(e.Location);
+            if (node is not null)
+                audioFolderTree.SelectedNode = node;
+        };
+    }
+
+    /// <summary>
+    /// 選択中の音源を確認のうえで一覧から除去する。音素は欠落として保持する。
+    /// 除去は Undo の対象にしないため、確認ダイアログでその旨を示す。
+    /// </summary>
+    private void RemoveSelectedAudioSources()
+    {
+        var selected = audioListView.SelectedItems.Cast<ListViewItem>()
+            .Select(item => item.Tag as AudioSourceInfo)
+            .Where(source => source is not null)
+            .Select(source => source!)
+            .Distinct()
+            .ToArray();
+        if (selected.Length == 0)
+        {
+            StatusMessage?.Invoke("削除する音源を一覧から選択してください。");
+            return;
+        }
+
+        var phonemeCount = selected.Sum(source => session.CountPhonemesForAudioSource(source));
+        var firstName = AudioSourceDisplayName(selected[0]);
+        var targetText = selected.Length == 1
+            ? $"音源「{firstName}」を一覧から削除しますか？"
+            : $"音源 {selected.Length} 件（先頭: {firstName}）を一覧から削除しますか？";
+        var result = MessageBox.Show(
+            OwnerWindow,
+            $"{targetText}\n"
+            + $"関連する音素 {phonemeCount} 件は削除されず、欠落として保持されます。同じ音源を再び追加すると、音素との関連が戻ります。\n"
+            + "音声ファイル自体は削除されません。この操作は元に戻す（Undo）では戻せません。",
+            "音源を一覧から削除",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2);
+        if (result != DialogResult.Yes)
+            return;
+
+        var removed = session.RemoveAudioSources(selected);
+        if (removed.Count == 0)
+            return;
+
+        if (AudioSourcesRemoved is not null)
+        {
+            AudioSourcesRemoved.Invoke(removed);
+        }
+        else
+        {
+            RefreshAudioSourceList(session.ActiveAudioPath);
+            StatusMessage?.Invoke($"音源 {removed.Count} 件を一覧から削除しました。音素は保持されています。");
+        }
+    }
+
+    /// <summary>
+    /// 選択中の登録フォルダーを確認のうえで解除する。登録済みの音源は残る。
+    /// </summary>
+    private void UnregisterSelectedAudioFolder()
+    {
+        var folder = audioFolderTree.SelectedNode?.Tag as string;
+        if (!session.IsRegisteredAudioFolder(folder))
+        {
+            StatusMessage?.Invoke("登録を解除するフォルダーをツリーから選択してください。");
+            return;
+        }
+
+        var result = MessageBox.Show(
+            OwnerWindow,
+            $"フォルダー「{folder}」の登録を解除しますか？\n"
+            + "監視と再スキャンの対象から外れます。登録済みの音源は一覧に残り、個別に削除できます。\n"
+            + "音声ファイル自体は削除されません。",
+            "フォルダー登録を解除",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2);
+        if (result != DialogResult.Yes)
+            return;
+
+        if (!session.UnregisterAudioFolder(folder!))
+            return;
+
+        if (AudioFolderUnregistered is not null)
+        {
+            AudioFolderUnregistered.Invoke(folder!);
+        }
+        else
+        {
+            RefreshAudioFolderTree(null);
+            RefreshAudioSourceList(session.ActiveAudioPath);
+            StatusMessage?.Invoke($"フォルダーの登録を解除しました: {folder}");
+        }
+    }
+
+    private static string AudioSourceDisplayName(AudioSourceInfo source)
+    {
+        if (!string.IsNullOrWhiteSpace(source.FileName))
+            return source.FileName;
+        var path = string.IsNullOrWhiteSpace(source.ResolvedPath) ? source.OriginalPath : source.ResolvedPath;
+        var name = Path.GetFileName(path);
+        return string.IsNullOrWhiteSpace(name) ? path : name;
     }
 
     private Panel BuildFolderPanel()
@@ -488,16 +639,24 @@ public sealed class AudioListView : UserControl
         bulkEditButton.Click += (_, _) => EditSelectedSourcesInBulk();
         var relinkButton = new Button { Text = "音源を再リンク", AutoSize = true };
         relinkButton.Click += (_, _) => RunObserved(RelinkSelectedAudioSourceAsync);
+        var removeSourceButton = new Button { Text = "音源を一覧から削除", AutoSize = true };
+        removeSourceButton.Click += (_, _) => RemoveSelectedAudioSources();
+        var unregisterFolderButton = new Button { Text = "フォルダー登録を解除", AutoSize = true };
+        unregisterFolderButton.Click += (_, _) => UnregisterSelectedAudioFolder();
         UiControlHelpers.StyleButton(addFolderButton, primary: true);
         UiControlHelpers.StyleButton(rescanButton);
         UiControlHelpers.StyleButton(bookmarkButton);
         UiControlHelpers.StyleButton(bulkEditButton);
         UiControlHelpers.StyleButton(relinkButton);
+        UiControlHelpers.StyleButton(removeSourceButton);
+        UiControlHelpers.StyleButton(unregisterFolderButton);
         folderToolbar.Controls.Add(addFolderButton);
         folderToolbar.Controls.Add(rescanButton);
         folderToolbar.Controls.Add(bookmarkButton);
         folderToolbar.Controls.Add(bulkEditButton);
         folderToolbar.Controls.Add(relinkButton);
+        folderToolbar.Controls.Add(removeSourceButton);
+        folderToolbar.Controls.Add(unregisterFolderButton);
 
         var folderPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
         folderPanel.Controls.Add(audioFolderTree);
@@ -512,6 +671,10 @@ public sealed class AudioListView : UserControl
         bookmarkButton.AccessibleName = "選択素材のお気に入り切り替え";
         bulkEditButton.TabIndex = 3;
         relinkButton.TabIndex = 4;
+        removeSourceButton.TabIndex = 5;
+        removeSourceButton.AccessibleName = "選択した音源を一覧から削除";
+        unregisterFolderButton.TabIndex = 6;
+        unregisterFolderButton.AccessibleName = "選択したフォルダーの登録を解除";
         return folderPanel;
     }
 

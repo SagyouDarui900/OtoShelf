@@ -12,6 +12,7 @@ public sealed class AudioLibraryWatcherService : IDisposable
 {
     private readonly System.Windows.Forms.Timer debounceTimer = new() { Interval = 800 };
     private readonly List<FileSystemWatcher> watchers = [];
+    private readonly List<string> watchedFolders = [];
     private readonly Control marshaler = new();
     private CancellationTokenSource? scanCancellation;
     private bool disposed;
@@ -31,6 +32,9 @@ public sealed class AudioLibraryWatcherService : IDisposable
 
     /// <summary>監視エラーが発生したときに、表示用メッセージを渡して発生する。</summary>
     public event Action<string>? WatcherError;
+
+    /// <summary>現在監視しているフォルダーの一覧（存在するフォルダーのみ）。</summary>
+    public IReadOnlyList<string> WatchedFolders => watchedFolders;
 
     /// <summary>
     /// 指定フォルダー群の監視を再構成し、監視できなかったフォルダーの
@@ -61,6 +65,7 @@ public sealed class AudioLibraryWatcherService : IDisposable
                 watcher.Error += OnWatcherError;
                 watcher.EnableRaisingEvents = true;
                 watchers.Add(watcher);
+                watchedFolders.Add(folder);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
@@ -155,6 +160,7 @@ public sealed class AudioLibraryWatcherService : IDisposable
         foreach (var watcher in watchers)
             watcher.Dispose();
         watchers.Clear();
+        watchedFolders.Clear();
     }
 
     public void Dispose()

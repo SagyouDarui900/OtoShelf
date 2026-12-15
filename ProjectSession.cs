@@ -259,6 +259,60 @@ public sealed class ProjectSession
         }
     }
 
+    /// <summary>
+    /// 音源を一覧から除去する。音素と歌詞割当は除去せず、欠落として保持する
+    /// （同じ音源を再び追加すると、パスの一致で音素との関連が戻る）。
+    /// 除去した音源を返し、変更フラグを立てる（自動保存の対象になる）。
+    /// </summary>
+    public IReadOnlyList<AudioSourceInfo> RemoveAudioSources(IEnumerable<AudioSourceInfo> sources)
+    {
+        var removed = new List<AudioSourceInfo>();
+        foreach (var source in sources)
+        {
+            if (Project.AudioSources.Remove(source))
+                removed.Add(source);
+        }
+
+        if (removed.Count > 0)
+            IsDirty = true;
+        return removed;
+    }
+
+    /// <summary>
+    /// フォルダーの登録を解除する。登録済みの音源は除去しない。
+    /// 解除できたら変更フラグを立てる（自動保存の対象になる）。
+    /// 監視と再スキャンの対象更新は呼び出し側が行う。
+    /// </summary>
+    public bool UnregisterAudioFolder(string folder)
+    {
+        var registered = Project.AudioFolders.FirstOrDefault(item => AudioPaths.Same(item, folder));
+        if (registered is null)
+            return false;
+
+        Project.AudioFolders.Remove(registered);
+        IsDirty = true;
+        return true;
+    }
+
+    /// <summary>指定フォルダーが登録済みか。</summary>
+    public bool IsRegisteredAudioFolder(string? folder) =>
+        !string.IsNullOrWhiteSpace(folder)
+        && Project.AudioFolders.Any(item => AudioPaths.Same(item, folder));
+
+    /// <summary>
+    /// 音源に関連する音素の件数。パスが一致する音素に加え、
+    /// 主音源（プロジェクトの音声ファイル）についてはパス未設定の音素も数える。
+    /// </summary>
+    public int CountPhonemesForAudioSource(AudioSourceInfo source)
+    {
+        var normalizedSourcePath = AudioPaths.Normalize(source.ResolvedPath);
+        var isPrimarySource = !string.IsNullOrWhiteSpace(Project.AudioFilePath)
+            && AudioPaths.SameAsNormalized(Project.AudioFilePath, normalizedSourcePath);
+        return Project.Phonemes.Count(entry =>
+            AudioPaths.SameAsNormalized(entry.SourceAudioPath, normalizedSourcePath)
+            || (isPrimarySource && string.IsNullOrWhiteSpace(entry.SourceAudioPath)));
+    }
+
     private AudioSourceInfo? FindSourceByPath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))

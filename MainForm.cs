@@ -154,6 +154,8 @@ public sealed class MainForm : Form
         listView.StatusMessage += message => SetStatus(message);
         listView.RegisterFolderRequested += () => RunObserved(RegisterAudioFolderAsync);
         listView.RescanRequested += () => RunObserved(RescanAudioFoldersAsync);
+        listView.AudioSourcesRemoved += OnAudioSourcesRemoved;
+        listView.AudioFolderUnregistered += OnAudioFolderUnregistered;
         listView.MatchedPhonemeOpenRequested += OpenMatchedPhoneme;
         listView.OpenSelectionRequested += source =>
         {
@@ -312,6 +314,51 @@ public sealed class MainForm : Form
         listView.RefreshAudioFolderTree(root);
         listView.RefreshAudioSourceList(activeAudioPath);
         await ScanAudioFoldersAsync([root]);
+    }
+
+    private void OnAudioSourcesRemoved(IReadOnlyList<AudioSourceInfo> removed)
+    {
+        var removedPaths = removed
+            .Select(source => AudioPaths.Normalize(source.ResolvedPath))
+            .Where(path => path.Length > 0)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var activeRemoved = activeAudioPath is not null
+            && removedPaths.Contains(AudioPaths.Normalize(activeAudioPath));
+        var lyricSequenceRemoved = lyricSequenceAudioPath is not null
+            && removedPaths.Contains(AudioPaths.Normalize(lyricSequenceAudioPath));
+
+        var playingPath = playbackCoordinator.State.Path;
+        if (playingPath is not null && removedPaths.Contains(AudioPaths.Normalize(playingPath)))
+            playbackCoordinator.Stop();
+
+        if (activeRemoved)
+        {
+            // アクティブ音源が消えた場合は、欠落時と同じく波形を消して
+            // 音素が保持されている旨を示す。
+            var removedName = Path.GetFileName(activeAudioPath);
+            wave = null;
+            activeAudioPath = null;
+            cutView.ClearWave($"音源を一覧から削除しました: {removedName}");
+            listView.ClearPreview();
+        }
+
+        if (activeRemoved || lyricSequenceRemoved)
+            SetActiveLyricSequence(activeAudioPath);
+
+        RefreshAudioSourceSelectorWithFolder(activeAudioPath, listView.SelectedFolderPath);
+        ApplyFilter();
+        SetStatus(activeRemoved
+            ? $"音源 {removed.Count} 件を一覧から削除しました。音素情報は保持されています。"
+            : $"音源 {removed.Count} 件を一覧から削除しました。音素は保持されています。");
+    }
+
+    private void OnAudioFolderUnregistered(string folder)
+    {
+        // 監視対象を現在の登録フォルダーで再構成し、解除したフォルダーの
+        // 変更で再スキャンが走らないようにする。
+        playbackCoordinator.ConfigureFolderWatchers();
+        RefreshAudioSourceSelectorWithFolder(activeAudioPath, listView.SelectedFolderPath);
+        SetStatus($"フォルダーの登録を解除しました。登録済みの音源は一覧に残ります: {folder}");
     }
 
     private async Task RescanAudioFoldersAsync()
