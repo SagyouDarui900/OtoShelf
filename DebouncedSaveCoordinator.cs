@@ -94,8 +94,10 @@ public sealed class DebouncedSaveCoordinator : IDisposable
 
     /// <summary>
     /// 保留中の保存を呼び出しスレッド上で同期的に実行する。
-    /// 実行中の背景保存があれば、その完了を待ってから実行するため、
+    /// 実行中の背景保存があれば、その完了を待ってから判定するため、
     /// 古いスナップショットが新しい保存結果を上書きすることはない。
+    /// 待っている間に背景保存が最新世代まで書き終えた場合は、
+    /// 書き直さずに成功として戻る。
     /// 戻り値は、要求済みの世代まで保存できたかどうか。
     /// </summary>
     public bool FlushSynchronously(Action saveAction)

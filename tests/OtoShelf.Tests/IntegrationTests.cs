@@ -58,20 +58,35 @@ public sealed class IntegrationTests
         coordinator.RequestSave();
         await saveStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        // 背景保存の実行中に新しい要求を入れ、同期フラッシュは背景保存の完了後に
-        // 最新分を書き切るため、最終的な書き込み順は background -> flush になる。
+        // 背景保存の実行中に新しい要求を入れる。同期フラッシュは背景保存の完了を
+        // 待ってから戻り、戻った時点で最新世代まで書き終わっている。
+        // 最新分を背景ループが書くかフラッシュが書くかは競合次第のため、
+        // 書き手は問わず、書き込みが直列に2回行われ、フラッシュ後に
+        // 古い書き込みが後から上書きしないことを確認する。
         coordinator.RequestSave();
         var flushTask = Task.Run(() => coordinator.FlushSynchronously(() =>
         {
             lock (writes)
                 writes.Add("flush");
         }));
+
+        // 背景保存が終わるまでフラッシュは戻らない。
+        await Task.Delay(100);
+        Assert.False(flushTask.IsCompleted);
         releaseSave.TrySetResult();
 
         Assert.True(await flushTask.WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.False(coordinator.HasPendingSave);
         lock (writes)
-            Assert.Equal(["background", "flush"], writes);
+        {
+            Assert.Equal(2, writes.Count);
+            Assert.Equal("background", writes[0]);
+        }
+
+        // フラッシュ後に追加の書き込みが起きない。
+        await Task.Delay(100);
+        lock (writes)
+            Assert.Equal(2, writes.Count);
     }
 
     [Fact]
