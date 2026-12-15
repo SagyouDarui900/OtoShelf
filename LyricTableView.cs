@@ -110,8 +110,13 @@ public sealed class LyricTableView : UserControl
         UiControlHelpers.AddButton(filterRow2, "現在モーラ候補", ShowMoraCandidates);
         UiControlHelpers.AddButton(filterRow2, "選択候補を割当", UseSelectedCandidate);
         UiControlHelpers.AddButton(filterRow2, "候補解除", ClearCandidateFilter);
-        filterRow2.Controls.Add(new Label { Text = "目標ピッチ", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
+        var targetPitchLabel = new Label { Text = "目標ピッチ", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) };
+        filterRow2.Controls.Add(targetPitchLabel);
         UiControlHelpers.StyleInput(targetPitchBox);
+        var targetPitchToolTip = new ToolTip();
+        const string targetPitchHint = "現在モーラを歌わせたい音程（MIDIノート番号36〜84）。設定すると、目標に近い音程の音素が候補の上位に置かれます。原曲のピッチや耳コピMIDIの音程と見比べて設定してください。";
+        targetPitchToolTip.SetToolTip(targetPitchLabel, targetPitchHint);
+        targetPitchToolTip.SetToolTip(targetPitchBox, targetPitchHint);
         targetPitchBox.ValueChanged += (_, _) => UpdateTargetPitchNoteLabel();
         filterRow2.Controls.Add(targetPitchBox);
         filterRow2.Controls.Add(targetPitchNoteLabel);
