@@ -124,6 +124,10 @@ public sealed class ProjectSession
         return coordinator;
     }
 
+    // UIスレッドでのスナップショット確定を待つ上限。これを超えた場合は
+    // 背景スレッドで確定せず、保存を次回へ繰り越す。
+    private static readonly TimeSpan SnapshotCaptureTimeout = TimeSpan.FromMilliseconds(250);
+
     private async Task SaveProjectSnapshotAsync(CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(ProjectPath))
@@ -131,42 +135,55 @@ public sealed class ProjectSession
 
         // プロジェクトの変更はUIスレッドで行われるため、スナップショット確定は
         // 生成時の文脈（UIスレッド）へ戻して行い、書き込みだけを背景へ回す。
-        // UIスレッドが同期フラッシュ待ちで塞がっている場合は、待ちで詰まらないよう
-        // 一定時間で打ち切ってこのスレッドで確定する（確定に失敗した場合は
-        // 保存失敗として保留が残り、次の要求・フラッシュで再試行される）。
+        // UIスレッドが塞がっていて上限時間内に確定できない場合は、背景スレッドで
+        // 確定せずに繰り越し例外でスキップする（保留が維持され、次回の
+        // デバウンスまたはフラッシュで再試行される。終了時・明示保存時は
+        // 同期フラッシュが呼び出しスレッド上で確定して書き切る）。
         var context = autoSaveContext;
         (string Path, string Json) snapshot;
         if (context is not null && !ReferenceEquals(SynchronizationContext.Current, context))
         {
-            using var captured = new ManualResetEventSlim();
-            (string Path, string Json)? postedSnapshot = null;
-            Exception? captureError = null;
-            context.Post(_ =>
+            var completion = new TaskCompletionSource<(string Path, string Json)>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var abandoned = 0;
+            try
             {
-                try
+                context.Post(_ =>
                 {
-                    postedSnapshot = CaptureProjectSnapshot();
-                }
-                catch (Exception ex)
-                {
-                    captureError = ex;
-                }
-                finally
-                {
-                    captured.Set();
-                }
-            }, null);
+                    // 上限時間を超えてスキップ済みの場合は、遅れて実行されても
+                    // 文字列化を行わない。
+                    if (Volatile.Read(ref abandoned) != 0)
+                        return;
+                    try
+                    {
+                        completion.TrySetResult(CaptureProjectSnapshot());
+                    }
+                    catch (Exception ex)
+                    {
+                        completion.TrySetException(ex);
+                    }
+                }, null);
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+            {
+                // UI側の文脈が既に使えない場合は、保存失敗ではなく保留として扱う。
+                throw new SaveSnapshotDeferredException(
+                    "UIスレッドへスナップショット確定を投稿できないため、保存を次回へ繰り越しました。", ex);
+            }
 
-            if (captured.Wait(TimeSpan.FromMilliseconds(250), cancellationToken))
+            var finished = await Task.WhenAny(
+                    completion.Task,
+                    Task.Delay(SnapshotCaptureTimeout, cancellationToken))
+                .ConfigureAwait(false);
+            if (!ReferenceEquals(finished, completion.Task))
             {
-                if (captureError is not null)
-                    throw captureError;
-                snapshot = postedSnapshot!.Value;
+                Interlocked.Exchange(ref abandoned, 1);
+                cancellationToken.ThrowIfCancellationRequested();
+                throw new SaveSnapshotDeferredException(
+                    "UIスレッドでのスナップショット確定が時間内に終わらなかったため、保存を次回へ繰り越しました。");
             }
-            else
-            {
-                snapshot = CaptureProjectSnapshot();
-            }
+
+            snapshot = await completion.Task.ConfigureAwait(false);
         }
         else
         {

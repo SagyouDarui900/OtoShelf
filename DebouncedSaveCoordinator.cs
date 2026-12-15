@@ -1,6 +1,24 @@
 namespace OtoShelf;
 
 /// <summary>
+/// スナップショットの確定を次回へ繰り越すための内部例外。
+/// UIスレッドが塞がっていて確定できない場合に使う。保存失敗ではないため、
+/// 失敗通知は出さず、保留状態を維持して次回のデバウンスで再試行する。
+/// </summary>
+internal sealed class SaveSnapshotDeferredException : Exception
+{
+    public SaveSnapshotDeferredException(string message)
+        : base(message)
+    {
+    }
+
+    public SaveSnapshotDeferredException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
 /// 保存要求を合流させる調整役。短時間に繰り返される保存要求は1回にまとめ、
 /// 最後の要求からデバウンス時間だけ待ってから背景で保存を実行する。
 /// 保存中に新しい要求が来た場合は、保存完了後にもう1回保存する（世代管理）。
@@ -188,6 +206,13 @@ public sealed class DebouncedSaveCoordinator : IDisposable
                 {
                     await saveAsync(cancellationToken).ConfigureAwait(false);
                 }
+                catch (SaveSnapshotDeferredException)
+                {
+                    // 保存失敗ではない。世代を進めずに保留を維持し、
+                    // 次回のデバウンスで再試行する（失敗通知は出さない）。
+                    ScheduleDeferredRetry();
+                    return;
+                }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     throw;
@@ -214,6 +239,27 @@ public sealed class DebouncedSaveCoordinator : IDisposable
         {
             saveGate.Release();
         }
+    }
+
+    /// <summary>
+    /// 繰り越し分の再試行をデバウンス経由で予約する。
+    /// 保存中に新しい要求が入っていた場合は、その要求のデバウンスを置き換える
+    /// （再試行の保存は最新世代まで書き切るため、結果は同じになる）。
+    /// </summary>
+    private void ScheduleDeferredRetry()
+    {
+        CancellationTokenSource retry;
+        lock (stateLock)
+        {
+            if (disposed || savedGeneration >= requestedGeneration)
+                return;
+            delayCancellation?.Cancel();
+            delayCancellation?.Dispose();
+            delayCancellation = new CancellationTokenSource();
+            retry = delayCancellation;
+        }
+
+        _ = RunDebouncedSaveAsync(retry);
     }
 
     public void Dispose()
