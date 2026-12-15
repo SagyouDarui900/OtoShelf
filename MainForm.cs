@@ -47,6 +47,8 @@ public sealed class MainForm : Form
 
     private readonly MainNavigationController navigation;
 
+    private readonly AudioLibraryScanCoordinator scanCoordinator;
+
     private bool pendingShiftRegister;
 
     private CancellationTokenSource? audioLoadCancellation;
@@ -106,6 +108,21 @@ public sealed class MainForm : Form
                 ApplyFilter: () => ApplyFilter(),
                 SetStatus: SetStatus,
                 SetInternalDrag: value => isInternalFileDrag = value));
+        scanCoordinator = new AudioLibraryScanCoordinator(
+            session,
+            playbackCoordinator,
+            listView,
+            this,
+            new AudioLibraryScanCallbacks(
+                SetStatus: SetStatus,
+                RefreshSelector: RefreshAudioSourceSelector,
+                RefreshSelectorWithFolder: RefreshAudioSourceSelectorWithFolder,
+                ApplyFilter: () => ApplyFilter(),
+                SetActiveLyricSequence: SetActiveLyricSequence,
+                ClearWave: cutView.ClearWave,
+                LoadAudioSource: (path, afterLoad) => LoadAudioSource(path, afterLoad),
+                LoadAudioSourceWithWave: (path, preloadedWave, afterLoad) => LoadAudioSource(path, preloadedWave, afterLoad),
+                IsDisposed: () => IsDisposed));
         WireViews();
 
         DoubleBuffered = true;
@@ -170,10 +187,10 @@ public sealed class MainForm : Form
         listView.AudioLoadWithWaveRequested += (path, preloadedWave, afterLoad) => LoadAudioSource(path, preloadedWave, afterLoad);
         listView.UndoSnapshotRequested += PushUndo;
         listView.StatusMessage += message => SetStatus(message);
-        listView.RegisterFolderRequested += () => RunObserved(RegisterAudioFolderAsync);
-        listView.RescanRequested += () => RunObserved(RescanAudioFoldersAsync);
-        listView.AudioSourcesRemoved += OnAudioSourcesRemoved;
-        listView.AudioFolderUnregistered += OnAudioFolderUnregistered;
+        listView.RegisterFolderRequested += () => RunObserved(scanCoordinator.RegisterAudioFolderAsync);
+        listView.RescanRequested += () => RunObserved(scanCoordinator.RescanAudioFoldersAsync);
+        listView.AudioSourcesRemoved += scanCoordinator.OnAudioSourcesRemoved;
+        listView.AudioFolderUnregistered += scanCoordinator.OnAudioFolderUnregistered;
         listView.MatchedPhonemeOpenRequested += OpenMatchedPhoneme;
         listView.OpenSelectionRequested += source =>
         {
@@ -182,7 +199,7 @@ public sealed class MainForm : Form
                 LoadAudioSource(sourcePath);
             navigation.ShowPage(0);
         };
-        listView.LibraryPathsDropped += paths => RunObserved(() => HandleDroppedLibraryPathsAsync(paths));
+        listView.LibraryPathsDropped += paths => RunObserved(() => scanCoordinator.HandleDroppedLibraryPathsAsync(paths));
         listView.CommitLyricEditRequested += () => cutView.CommitPendingLyricEdit();
         listView.AudioSourceSelectorRefreshRequested += RefreshAudioSourceSelector;
         listView.AudioSourceSelectorRefreshWithFolderRequested += RefreshAudioSourceSelectorWithFolder;
@@ -294,79 +311,7 @@ public sealed class MainForm : Form
         listView.SelectAudioListPaths(selectedListPaths ?? (string.IsNullOrWhiteSpace(selectedPath) ? [] : [selectedPath]));
     }
 
-    private async Task RegisterAudioFolderAsync()
-    {
-        using var dialog = new FolderBrowserDialog { Description = "素材を含むフォルダーを選択してください" };
-        if (dialog.ShowDialog(this) != DialogResult.OK)
-            return;
-
-        var root = Path.GetFullPath(dialog.SelectedPath);
-        if (!project.AudioFolders.Any(folder => AudioPaths.Same(folder, root)))
-        {
-            project.AudioFolders.Add(root);
-            isDirty = true;
-        }
-        playbackCoordinator.ConfigureFolderWatchers();
-        listView.RefreshAudioFolderTree(root);
-        listView.RefreshAudioSourceList(activeAudioPath);
-        await ScanAudioFoldersAsync([root]);
-    }
-
-    private void OnAudioSourcesRemoved(IReadOnlyList<AudioSourceInfo> removed)
-    {
-        var removedPaths = removed
-            .Select(source => AudioPaths.Normalize(source.ResolvedPath))
-            .Where(path => path.Length > 0)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var activeRemoved = activeAudioPath is not null
-            && removedPaths.Contains(AudioPaths.Normalize(activeAudioPath));
-        var lyricSequenceRemoved = lyricSequenceAudioPath is not null
-            && removedPaths.Contains(AudioPaths.Normalize(lyricSequenceAudioPath));
-
-        var playingPath = playbackCoordinator.State.Path;
-        if (playingPath is not null && removedPaths.Contains(AudioPaths.Normalize(playingPath)))
-            playbackCoordinator.Stop();
-
-        if (activeRemoved)
-        {
-            // アクティブ音源が消えた場合は、欠落時と同じく波形を消して
-            // 音素が保持されている旨を示す。
-            var removedName = Path.GetFileName(activeAudioPath);
-            wave = null;
-            activeAudioPath = null;
-            cutView.ClearWave($"音源を一覧から削除しました: {removedName}");
-            listView.ClearPreview();
-        }
-
-        if (activeRemoved || lyricSequenceRemoved)
-            SetActiveLyricSequence(activeAudioPath);
-
-        RefreshAudioSourceSelectorWithFolder(activeAudioPath, listView.SelectedFolderPath);
-        ApplyFilter();
-        SetStatus(activeRemoved
-            ? $"音源 {removed.Count} 件を一覧から削除しました。音素情報は保持されています。"
-            : $"音源 {removed.Count} 件を一覧から削除しました。音素は保持されています。");
-    }
-
-    private void OnAudioFolderUnregistered(string folder)
-    {
-        // 監視対象を現在の登録フォルダーで再構成し、解除したフォルダーの
-        // 変更で再スキャンが走らないようにする。
-        playbackCoordinator.ConfigureFolderWatchers();
-        RefreshAudioSourceSelectorWithFolder(activeAudioPath, listView.SelectedFolderPath);
-        SetStatus($"フォルダーの登録を解除しました。登録済みの音源は一覧に残ります: {folder}");
-    }
-
-    private async Task RescanAudioFoldersAsync()
-    {
-        if (project.AudioFolders.Count == 0)
-        {
-            SetStatus("先に素材フォルダーを追加してください。");
-            return;
-        }
-
-        await ScanAudioFoldersAsync(project.AudioFolders.ToArray());
-    }
+    private Task RescanAudioFoldersAsync() => scanCoordinator.RescanAudioFoldersAsync();
 
     private void RunObserved(Func<Task> operation)
     {
@@ -390,202 +335,6 @@ public sealed class MainForm : Form
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
-    }
-
-    private async Task ScanAudioFoldersAsync(IReadOnlyList<string> folders)
-    {
-        var scanProject = project;
-        // 再スキャンではサムネイル生成失敗の記録を消し、再試行できるようにする。
-        listView.ClearThumbnailFailures();
-        var cancellation = playbackCoordinator.BeginFolderScan();
-        SetStatus("素材フォルダーをスキャンしています…");
-
-        try
-        {
-            var results = await playbackCoordinator.ScanFoldersAsync(folders, cancellation.Token);
-
-            if (cancellation.IsCancellationRequested || !ReferenceEquals(scanProject, project) || IsDisposed)
-                return;
-
-            var discovered = results.SelectMany(result => result.Sources).ToArray();
-            // 統合前に自動再リンクする。移動先が別音源として登録される前に
-            // 既存音源へ結び付けるため、統合ループより前に行う。
-            var autoRelink = AudioSourceAutoRelinker.TryAutoRelink(project, discovered);
-            if (autoRelink.HasChanges)
-            {
-                isDirty = true;
-                if (activeAudioPath is not null
-                    && autoRelink.PathRemap.TryGetValue(Path.GetFullPath(activeAudioPath), out var remappedActivePath))
-                {
-                    activeAudioPath = remappedActivePath;
-                }
-            }
-            listView.SetRelinkCandidateCounts(autoRelink.CandidateCounts);
-            var addedCount = 0;
-            var metadataChanged = false;
-            var existingByPath = new Dictionary<string, AudioSourceInfo>(StringComparer.OrdinalIgnoreCase);
-            foreach (var source in project.AudioSources)
-            {
-                var key = AudioPaths.Normalize(source.ResolvedPath);
-                if (key.Length > 0 && !existingByPath.ContainsKey(key))
-                    existingByPath[key] = source;
-            }
-
-            foreach (var scannedSource in discovered)
-            {
-                var scannedKey = AudioPaths.Normalize(scannedSource.ResolvedPath);
-                if (!existingByPath.TryGetValue(scannedKey, out var existing))
-                {
-                    project.AudioSources.Add(scannedSource);
-                    if (scannedKey.Length > 0)
-                        existingByPath[scannedKey] = scannedSource;
-                    addedCount++;
-                    continue;
-                }
-
-                metadataChanged |= existing.DurationSeconds != scannedSource.DurationSeconds
-                    || existing.SampleRate != scannedSource.SampleRate
-                    || existing.BitsPerSample != scannedSource.BitsPerSample
-                    || existing.Channels != scannedSource.Channels
-                    || existing.IsSupported != scannedSource.IsSupported
-                    || existing.StatusMessage != scannedSource.StatusMessage;
-                existing.DurationSeconds = scannedSource.DurationSeconds;
-                existing.SampleRate = scannedSource.SampleRate;
-                existing.BitsPerSample = scannedSource.BitsPerSample;
-                existing.Channels = scannedSource.Channels;
-                existing.IsSupported = scannedSource.IsSupported;
-                existing.StatusMessage = scannedSource.StatusMessage;
-            }
-
-            if (addedCount > 0 || metadataChanged)
-                isDirty = true;
-
-            var selectedFolder = listView.SelectedFolderPath;
-            if (!string.IsNullOrWhiteSpace(selectedFolder)
-                && !string.Equals(selectedFolder, AudioListView.BookmarksFolderTag, StringComparison.Ordinal))
-            {
-                selectedFolder = project.AudioFolders.FirstOrDefault(folder => AudioPaths.IsWithinFolder(selectedFolder, folder));
-            }
-            RefreshAudioSourceSelectorWithFolder(activeAudioPath, selectedFolder);
-            var warningCount = results.Sum(result => result.Warnings.Count);
-            SetStatus(warningCount == 0
-                ? $"スキャン完了: {discovered.Length}件を確認、新規{addedCount}件"
-                : $"スキャン完了: {discovered.Length}件を確認、新規{addedCount}件。警告{warningCount}件: {results.SelectMany(result => result.Warnings).First()}");
-        }
-        catch (OperationCanceledException)
-        {
-            if (playbackCoordinator.IsCurrentFolderScan(cancellation)
-                && ReferenceEquals(scanProject, project) && !IsDisposed)
-                SetStatus("素材フォルダーのスキャンをキャンセルしました。");
-        }
-        finally
-        {
-            playbackCoordinator.EndFolderScan(cancellation);
-        }
-    }
-
-    private async Task HandleDroppedLibraryPathsAsync(string[] droppedPaths)
-    {
-        var foldersToScan = new List<string>();
-        string? lastAddedFolder = null;
-        string? lastLoadedFile = null;
-        WaveFile? lastLoadedWave = null;
-        var addedFiles = 0;
-
-        foreach (var rawPath in droppedPaths)
-        {
-            if (string.IsNullOrWhiteSpace(rawPath))
-                continue;
-
-            var fullPath = Path.GetFullPath(rawPath);
-            if (Directory.Exists(fullPath))
-            {
-                if (!project.AudioFolders.Any(folder => AudioPaths.Same(folder, fullPath)))
-                {
-                    project.AudioFolders.Add(fullPath);
-                    isDirty = true;
-                }
-                foldersToScan.Add(fullPath);
-                lastAddedFolder = fullPath;
-                continue;
-            }
-
-            if (File.Exists(fullPath) && AudioFileFormats.IsSupportedExtension(Path.GetExtension(fullPath)))
-            {
-                try
-                {
-                    var loadedWave = await LoadWaveFileAsync(fullPath);
-                    if (RegisterOrUpdateAudioSource(fullPath, loadedWave))
-                        addedFiles++;
-                    lastLoadedFile = fullPath;
-                    lastLoadedWave = loadedWave;
-                }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
-                {
-                    SetStatus(ErrorReporting.StatusText($"ドロップされた音声を読み込めませんでした: {Path.GetFileName(fullPath)}", ex));
-                }
-            }
-        }
-
-        if (foldersToScan.Count > 0)
-        {
-            playbackCoordinator.ConfigureFolderWatchers();
-            listView.RefreshAudioFolderTree(lastAddedFolder);
-            listView.RefreshAudioSourceList(lastLoadedFile ?? activeAudioPath);
-            await ScanAudioFoldersAsync(foldersToScan);
-        }
-        else if (lastLoadedFile is not null)
-        {
-            RefreshAudioSourceSelector(lastLoadedFile);
-            var droppedStatus = addedFiles > 0
-                ? $"ドロップされた音声 {addedFiles} 件を追加しました。"
-                : $"音源を選択しました: {Path.GetFileName(lastLoadedFile)}";
-            if (lastLoadedWave is not null)
-                LoadAudioSource(lastLoadedFile, lastLoadedWave, () => SetStatus(droppedStatus));
-            else
-                LoadAudioSource(lastLoadedFile, () => SetStatus(droppedStatus));
-        }
-    }
-
-    private bool RegisterOrUpdateAudioSource(string fullPath, WaveFile loadedWave)
-    {
-        var existingSource = project.AudioSources.FirstOrDefault(source => AudioPaths.Same(source.ResolvedPath, fullPath));
-        if (existingSource is null)
-        {
-            var isFirstSource = project.AudioSources.Count == 0;
-            if (isFirstSource)
-                project.AudioFilePath = fullPath;
-            project.AudioSources.Add(new AudioSourceInfo
-            {
-                OriginalPath = fullPath,
-                ResolvedPath = fullPath,
-                FileName = Path.GetFileNameWithoutExtension(fullPath),
-                Lyrics = isFirstSource ? project.Lyrics : string.Empty,
-                DurationSeconds = loadedWave.DurationSeconds,
-                SampleRate = loadedWave.SampleRate,
-                BitsPerSample = loadedWave.BitsPerSample,
-                Channels = loadedWave.Channels,
-                IsSupported = true,
-                StatusMessage = "利用可能"
-            });
-            isDirty = true;
-            return true;
-        }
-
-        var metadataChanged = existingSource.DurationSeconds != loadedWave.DurationSeconds
-            || existingSource.SampleRate != loadedWave.SampleRate
-            || existingSource.BitsPerSample != loadedWave.BitsPerSample
-            || existingSource.Channels != loadedWave.Channels
-            || existingSource.IsSupported != true
-            || existingSource.StatusMessage != "利用可能";
-        existingSource.DurationSeconds = loadedWave.DurationSeconds;
-        existingSource.SampleRate = loadedWave.SampleRate;
-        existingSource.BitsPerSample = loadedWave.BitsPerSample;
-        existingSource.Channels = loadedWave.Channels;
-        existingSource.IsSupported = true;
-        existingSource.StatusMessage = "利用可能";
-        isDirty |= metadataChanged;
-        return false;
     }
 
     private async Task OpenWaveAsync()
@@ -620,7 +369,7 @@ public sealed class MainForm : Form
             return;
 
         var fullPath = Path.GetFullPath(dialog.FileName);
-        RegisterOrUpdateAudioSource(fullPath, loadedWave);
+        scanCoordinator.RegisterOrUpdateAudioSource(fullPath, loadedWave);
 
         listView.CancelAudioPitchPreview();
         playbackCoordinator.Stop();
@@ -1124,24 +873,14 @@ public sealed class MainForm : Form
         try
         {
             var fullTargetPath = Path.GetFullPath(targetPath);
-            if (!string.IsNullOrWhiteSpace(project.NativeSourceJsonPath)
-                && string.Equals(
-                    fullTargetPath,
-                    Path.GetFullPath(project.NativeSourceJsonPath),
-                    StringComparison.OrdinalIgnoreCase))
+            if (ProjectFileService.IsNativeSourceOverwrite(project, fullTargetPath))
             {
                 if (!silent)
                     MessageBox.Show(this, "インポート元の音素DB形式JSONは上書きできません。別の保存先を選択してください。", "上書き防止", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
 
-            // 背景の自動保存と書き込みが競合しないよう、先に保留分を書き切る。
-            session.FlushAutoSave();
-            project.Version = 2;
-            if (string.IsNullOrWhiteSpace(project.Name))
-                project.Name = Path.GetFileNameWithoutExtension(fullTargetPath);
-            var json = JsonSerializer.Serialize(project, new JsonSerializerOptions { WriteIndented = true });
-            ProjectFileStore.Save(fullTargetPath, json);
+            ProjectFileService.SaveProjectFile(session, fullTargetPath);
             projectPath = fullTargetPath;
             RememberRecentProject(fullTargetPath);
             playbackCoordinator.CleanupProjectStaleClipsSafely();
