@@ -54,8 +54,6 @@ public sealed class MainForm : Form
 
     private int activePageIndex;
 
-    private bool audioTimelineDirty;
-
     private readonly Label status = new() { AutoSize = true, Text = "プロジェクトを開くか、音源を追加してください（Ctrl+F）" };
 
     private readonly UndoRedoHistory<EditorState> editHistory = new(30);
@@ -354,6 +352,8 @@ public sealed class MainForm : Form
     private async Task ScanAudioFoldersAsync(IReadOnlyList<string> folders)
     {
         var scanProject = project;
+        // 再スキャンではサムネイル生成失敗の記録を消し、再試行できるようにする。
+        listView.ClearThumbnailFailures();
         var cancellation = playbackCoordinator.BeginFolderScan();
         SetStatus("素材フォルダーをスキャンしています…");
 
@@ -648,10 +648,12 @@ public sealed class MainForm : Form
 
         playbackCoordinator.RefreshPlaybackPositionForPage(index);
 
-        if (index == 0 && audioTimelineDirty)
+        if (index == 0)
         {
-            audioTimelineDirty = false;
+            // 表示のたびにタイムラインを再構築し、再描画する。非表示中の変更と、
+            // 非表示中にレイアウトが空のまま確定した場合の両方へ対応する。
             cutView.RefreshAudioCutTimeline(selectedPhonemeId ?? SelectedEntry?.Id);
+            cutView.InvalidateWaveform();
         }
         else if (index == 1 && appSettings.GenerateTableOnTabSwitch && lyricView.PhonemeTableDirty)
         {
@@ -980,13 +982,9 @@ public sealed class MainForm : Form
 
         if (activePageIndex == 0 || exactPhonemeId is not null)
         {
-            audioTimelineDirty = false;
             cutView.RefreshAudioCutTimeline(selectedEntryId);
         }
-        else
-        {
-            audioTimelineDirty = true;
-        }
+        // Audio Cut 非表示中の変更は、ShowPage(0) の常時再構築で表示へ反映する。
 
         if (activePageIndex == 1 || forcePopulateTable || exactPhonemeId is not null)
         {

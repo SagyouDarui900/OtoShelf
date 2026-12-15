@@ -344,9 +344,16 @@ public sealed class WaveformPanel : Control
         if (!layoutPending)
             return;
 
-        layoutPending = false;
         resizeLayoutTimer.Stop();
         RebuildLayout();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        // 非表示中にサイズが確定せず保留されたレイアウトを、表示時点で確定させる。
+        if (Visible)
+            FlushPendingLayout();
     }
 
     protected override void OnFontChanged(EventArgs e)
@@ -730,15 +737,29 @@ public sealed class WaveformPanel : Control
 
     private void RebuildLayout()
     {
-        layoutPending = false;
         resizeLayoutTimer.Stop();
-        if (duration <= 0 || peaks is null || peaks.Count == 0 || ClientSize.Width <= 0 || ClientSize.Height <= 0)
+        if (duration <= 0 || peaks is null || peaks.Count == 0)
         {
+            // 音源がない状態の空表示は正当な表示のため、保留は残さない。
+            layoutPending = false;
             layoutModel = WaveformTimelineModel.Empty;
             scrollBar.Visible = false;
             Invalidate();
             return;
         }
+
+        if (ClientSize.Width <= 0 || ClientSize.Height <= 0)
+        {
+            // サイズが未確定の間は保留を消費せず、サイズが有効になった時点で
+            // 再構築する（リサイズ、表示、描画のいずれかで確定する）。
+            layoutPending = true;
+            layoutModel = WaveformTimelineModel.Empty;
+            scrollBar.Visible = false;
+            Invalidate();
+            return;
+        }
+
+        layoutPending = false;
 
         var metrics = WaveformTimelineMetrics.ForFontHeight(Font.Height, rowDurationSeconds, overlapSeconds);
         var activePhonemes = GetRenderPhonemes();

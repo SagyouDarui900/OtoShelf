@@ -796,11 +796,10 @@ public sealed class AudioListView : UserControl
     private readonly Dictionary<string, (DateTime LastWriteUtc, DateTime LastAccessUtc, IReadOnlyList<PitchPoint> Contour)> pitchContourCache =
         new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly Dictionary<string, (DateTime LastWriteUtc, DateTime LastAccessUtc, WaveformPeak[] Peaks)> audioWaveformCache =
+    private readonly Dictionary<string, (DateTime LastWriteUtc, long Length, DateTime LastAccessUtc, WaveformPeak[] Peaks)> audioWaveformCache =
         new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly Dictionary<string, (DateTime LastWriteUtc, string Error)> audioWaveformFailures =
-        new(StringComparer.OrdinalIgnoreCase);
+    private readonly ThumbnailFailureCache audioWaveformFailures = new();
 
     private readonly ConcurrentDictionary<string, long> pendingAudioWaveforms =
         new(StringComparer.OrdinalIgnoreCase);
@@ -814,7 +813,7 @@ public sealed class AudioListView : UserControl
 
     private long thumbnailGeneration;
 
-    private sealed record ThumbnailFileState(string NormalizedPath, bool Exists, DateTime LastWriteUtc, bool StatFailed);
+    private sealed record ThumbnailFileState(string NormalizedPath, bool Exists, DateTime LastWriteUtc, long Length, bool StatFailed);
 
     private readonly Dictionary<string, ThumbnailFileState> thumbnailFileStates =
         new(StringComparer.OrdinalIgnoreCase);
@@ -1525,20 +1524,28 @@ public sealed class AudioListView : UserControl
         try
         {
             var normalized = Path.GetFullPath(source.ResolvedPath);
-            var lastWriteUtc = exists ? File.GetLastWriteTimeUtc(normalized) : default;
-            thumbnailFileStates[source.ResolvedPath] = new ThumbnailFileState(normalized, exists, lastWriteUtc, StatFailed: false);
+            var lastWriteUtc = default(DateTime);
+            var length = 0L;
             if (exists)
             {
-                if (audioWaveformCache.TryGetValue(normalized, out var cached) && cached.LastWriteUtc != lastWriteUtc)
+                var info = new FileInfo(normalized);
+                lastWriteUtc = info.LastWriteTimeUtc;
+                length = info.Length;
+            }
+
+            thumbnailFileStates[source.ResolvedPath] = new ThumbnailFileState(normalized, exists, lastWriteUtc, length, StatFailed: false);
+            if (exists)
+            {
+                if (audioWaveformCache.TryGetValue(normalized, out var cached)
+                    && (cached.LastWriteUtc != lastWriteUtc || cached.Length != length))
                     audioWaveformCache.Remove(normalized);
-                if (audioWaveformFailures.TryGetValue(normalized, out var failure) && failure.LastWriteUtc != lastWriteUtc)
-                    audioWaveformFailures.Remove(normalized);
+                audioWaveformFailures.RemoveIfStale(normalized, lastWriteUtc, length);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             AppLog.Write("AudioListView.UpdateThumbnailFileState", ex);
-            thumbnailFileStates[source.ResolvedPath] = new ThumbnailFileState(source.ResolvedPath, Exists: false, default, StatFailed: true);
+            thumbnailFileStates[source.ResolvedPath] = new ThumbnailFileState(source.ResolvedPath, Exists: false, default, 0, StatFailed: true);
         }
     }
 
@@ -1547,14 +1554,13 @@ public sealed class AudioListView : UserControl
         if (string.IsNullOrWhiteSpace(source.ResolvedPath)
             || !thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state)
             || !state.Exists
-            || !audioWaveformFailures.TryGetValue(state.NormalizedPath, out var failure)
-            || failure.LastWriteUtc != state.LastWriteUtc)
+            || !audioWaveformFailures.TryGetCurrentError(state.NormalizedPath, state.LastWriteUtc, state.Length, out var error))
         {
             SetWaveformErrorTooltip(item, null);
             return;
         }
 
-        SetWaveformErrorTooltip(item, failure.Error);
+        SetWaveformErrorTooltip(item, error);
     }
 
     private void SortAudioList(int column)
@@ -1610,24 +1616,25 @@ public sealed class AudioListView : UserControl
 
         var path = state.NormalizedPath;
         var lastWriteUtc = state.LastWriteUtc;
+        var length = state.Length;
         if (audioWaveformCache.TryGetValue(path, out var cached)
-            && cached.LastWriteUtc == lastWriteUtc)
+            && cached.LastWriteUtc == lastWriteUtc
+            && cached.Length == length)
         {
             if (DateTime.UtcNow - cached.LastAccessUtc > TimeSpan.FromSeconds(30))
-                audioWaveformCache[path] = (cached.LastWriteUtc, DateTime.UtcNow, cached.Peaks);
+                audioWaveformCache[path] = (cached.LastWriteUtc, cached.Length, DateTime.UtcNow, cached.Peaks);
             DrawWaveformPeaks(e, cached.Peaks);
             return;
         }
 
-        if (audioWaveformFailures.TryGetValue(path, out var failure)
-            && failure.LastWriteUtc == lastWriteUtc)
+        if (audioWaveformFailures.IsFailureCurrent(path, lastWriteUtc, length))
         {
             DrawWaveformPlaceholder(e, "!", Color.OrangeRed);
             return;
         }
 
         DrawWaveformPlaceholder(e, "…", Color.Gainsboro);
-        RequestAudioWaveformThumbnail(path, lastWriteUtc);
+        RequestAudioWaveformThumbnail(path, lastWriteUtc, length);
     }
 
     private static void SetWaveformErrorTooltip(ListViewItem item, string? error)
@@ -1682,19 +1689,27 @@ public sealed class AudioListView : UserControl
         pendingAudioWaveforms.Clear();
     }
 
-    private void RequestAudioWaveformThumbnail(string path, DateTime expectedLastWriteUtc)
+    /// <summary>再スキャン時に生成失敗の記録を消し、サムネイルを再試行できるようにする。</summary>
+    public void ClearThumbnailFailures()
+    {
+        audioWaveformFailures.Clear();
+        audioListView.Invalidate();
+    }
+
+    private void RequestAudioWaveformThumbnail(string path, DateTime expectedLastWriteUtc, long expectedLength)
     {
         var generation = thumbnailGeneration;
         if (!pendingAudioWaveforms.TryAdd(path, generation))
             return;
 
         var token = thumbnailGenerationCancellation?.Token ?? CancellationToken.None;
-        _ = LoadAudioWaveformThumbnailAsync(path, expectedLastWriteUtc, generation, token);
+        _ = LoadAudioWaveformThumbnailAsync(path, expectedLastWriteUtc, expectedLength, generation, token);
     }
 
     private async Task LoadAudioWaveformThumbnailAsync(
         string path,
         DateTime expectedLastWriteUtc,
+        long expectedLength,
         long generation,
         CancellationToken token)
     {
@@ -1707,7 +1722,7 @@ public sealed class AudioListView : UserControl
 
             try
             {
-                stillCurrent = File.Exists(path) && File.GetLastWriteTimeUtc(path) == expectedLastWriteUtc;
+                stillCurrent = IsThumbnailFileCurrent(path, expectedLastWriteUtc, expectedLength);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
@@ -1724,7 +1739,7 @@ public sealed class AudioListView : UserControl
             error = ErrorReporting.Describe(ex);
             try
             {
-                stillCurrent = File.Exists(path) && File.GetLastWriteTimeUtc(path) == expectedLastWriteUtc;
+                stillCurrent = IsThumbnailFileCurrent(path, expectedLastWriteUtc, expectedLength);
             }
             catch (Exception statEx) when (statEx is IOException or UnauthorizedAccessException or ArgumentException)
             {
@@ -1748,12 +1763,12 @@ public sealed class AudioListView : UserControl
                     var oldest = audioWaveformCache.MinBy(item => item.Value.LastAccessUtc);
                     audioWaveformCache.Remove(oldest.Key);
                 }
-                audioWaveformCache[path] = (expectedLastWriteUtc, DateTime.UtcNow, peaks);
+                audioWaveformCache[path] = (expectedLastWriteUtc, expectedLength, DateTime.UtcNow, peaks);
                 audioWaveformFailures.Remove(path);
             }
             else if (error is not null && stillCurrent)
             {
-                RecordWaveformFailure(path, expectedLastWriteUtc, error);
+                audioWaveformFailures.RecordFailure(path, expectedLastWriteUtc, expectedLength, error);
             }
             else if (!stillCurrent)
             {
@@ -1765,11 +1780,10 @@ public sealed class AudioListView : UserControl
         });
     }
 
-    private void RecordWaveformFailure(string path, DateTime expectedLastWriteUtc, string error)
+    private static bool IsThumbnailFileCurrent(string path, DateTime expectedLastWriteUtc, long expectedLength)
     {
-        if (audioWaveformFailures.Count >= 256 && !audioWaveformFailures.ContainsKey(path))
-            audioWaveformFailures.Remove(audioWaveformFailures.Keys.First());
-        audioWaveformFailures[path] = (expectedLastWriteUtc, error);
+        var info = new FileInfo(path);
+        return info.Exists && info.LastWriteTimeUtc == expectedLastWriteUtc && info.Length == expectedLength;
     }
 
     private void RefreshThumbnailStatesForPath(string normalizedPath)
