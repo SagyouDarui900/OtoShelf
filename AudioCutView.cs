@@ -59,29 +59,32 @@ public sealed class AudioCutView : UserControl
     {
         var cutLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = UiTheme.AppBackground };
         cutLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        cutLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        cutLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         cutLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var header = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, BackColor = UiTheme.SurfacePanel, Padding = new Padding(6, 4, 4, 3) };
+        var header = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            BackColor = UiTheme.SurfacePanel,
+            Padding = new Padding(6, 4, 4, 3)
+        };
         UiControlHelpers.StyleInput(audioSourceSelector);
         audioSourceSelector.SelectedIndexChanged += (_, _) => SelectAudioSource();
-        audioFileLabel.Width = 210;
+        audioFileLabel.Width = 148;
         audioFileLabel.ForeColor = UiTheme.TextMuted;
         UiControlHelpers.StyleInput(rowDurationSelector);
-        rowDurationSelector.Items.AddRange(["4秒", "5秒", "6秒", "8秒", "10秒"]);
+        rowDurationSelector.Items.AddRange(["2秒", "3秒", "4秒", "5秒", "6秒", "7秒", "8秒", "10秒", "12秒", "15秒", "20秒"]);
         rowDurationSelector.SelectedItem = "5秒";
         rowDurationSelector.SelectedIndexChanged += (_, _) =>
         {
             if (suppressRowDurationSync)
                 return;
-            var seconds = rowDurationSelector.SelectedItem?.ToString() switch
-            {
-                "4秒" => 4.0,
-                "6秒" => 6.0,
-                "8秒" => 8.0,
-                "10秒" => 10.0,
-                _ => 5.0
-            };
-            waveform.RowDurationSeconds = seconds;
+            var raw = rowDurationSelector.SelectedItem?.ToString()?.Replace("秒", string.Empty, StringComparison.Ordinal);
+            waveform.RowDurationSeconds = double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                ? parsed
+                : 5.0;
         };
         header.Controls.Add(audioSourceSelector);
         header.Controls.Add(audioFileLabel);
@@ -222,7 +225,7 @@ public sealed class AudioCutView : UserControl
     public void SetWave(WaveFile wave)
     {
         waveform.SetWave(wave);
-        audioFileLabel.Text = Path.GetFileName(session.ActiveAudioPath);
+        audioFileLabel.Text = $"{wave.DurationSeconds:0.0}s / {wave.SampleRate / 1000.0:0.#}kHz / {wave.BitsPerSample}bit";
     }
 
     public void ClearWave(string labelText)

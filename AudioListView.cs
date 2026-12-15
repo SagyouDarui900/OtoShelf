@@ -1555,14 +1555,19 @@ public sealed class AudioListView : UserControl
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.Sizable,
             MinimizeBox = false,
-            MaximizeBox = false
+            MaximizeBox = false,
+            BackColor = UiTheme.AppBackground,
+            ForeColor = UiTheme.TextPrimary,
+            Font = new Font("Yu Gothic UI", 9F)
         };
+        UiControlHelpers.ApplyAppIcon(dialog);
         var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
             RowCount = 3,
-            Padding = new Padding(10)
+            Padding = new Padding(10),
+            BackColor = UiTheme.AppBackground
         };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -1571,6 +1576,7 @@ public sealed class AudioListView : UserControl
         {
             Text = "候補はファイル名・長さ・サンプルレート・チャンネル数で絞り込んでいます。選択した候補だけを明示的に再リンクします。",
             Dock = DockStyle.Fill,
+            ForeColor = UiTheme.TextMuted,
             TextAlign = ContentAlignment.MiddleLeft
         };
         var list = new ListView
@@ -1579,7 +1585,10 @@ public sealed class AudioListView : UserControl
             View = View.Details,
             FullRowSelect = true,
             MultiSelect = false,
-            HideSelection = false
+            HideSelection = false,
+            BackColor = UiTheme.GridBackground,
+            ForeColor = UiTheme.TextPrimary,
+            BorderStyle = BorderStyle.FixedSingle
         };
         list.Columns.Add("素材名", 150);
         list.Columns.Add("長さ", 75);
@@ -1600,11 +1609,15 @@ public sealed class AudioListView : UserControl
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
-            WrapContents = false
+            WrapContents = false,
+            BackColor = UiTheme.AppBackground
         };
         var cancel = new Button { Text = "キャンセル", AutoSize = true, DialogResult = DialogResult.Cancel };
         var browse = new Button { Text = "別のファイルを選ぶ…", AutoSize = true, DialogResult = DialogResult.Retry };
         var useCandidate = new Button { Text = "選択候補を再リンク", AutoSize = true };
+        UiControlHelpers.StyleButton(cancel);
+        UiControlHelpers.StyleButton(browse);
+        UiControlHelpers.StyleButton(useCandidate, primary: true);
         useCandidate.Click += (_, _) =>
         {
             if (list.SelectedItems.Count == 0 || list.SelectedItems[0].Tag is not AudioSourceInfo candidate)
@@ -1691,18 +1704,25 @@ public sealed class AudioListView : UserControl
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MinimizeBox = false,
-            MaximizeBox = false
+            MaximizeBox = false,
+            BackColor = UiTheme.AppBackground,
+            ForeColor = UiTheme.TextPrimary,
+            Font = new Font("Yu Gothic UI", 9F)
         };
-        var applyTags = new CheckBox { Text = "タグを置き換える", AutoSize = true };
+        UiControlHelpers.ApplyAppIcon(dialog);
+        var applyTags = new CheckBox { Text = "タグを置き換える", AutoSize = true, ForeColor = UiTheme.TextPrimary };
         var tagsInput = new TextBox { Dock = DockStyle.Fill };
-        var applyMemo = new CheckBox { Text = "メモを置き換える", AutoSize = true };
+        var applyMemo = new CheckBox { Text = "メモを置き換える", AutoSize = true, ForeColor = UiTheme.TextPrimary };
         var memoInput = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical };
+        UiControlHelpers.StyleInput(tagsInput);
+        UiControlHelpers.StyleInput(memoInput);
         var fields = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
             RowCount = 4,
-            Padding = new Padding(12)
+            Padding = new Padding(12),
+            BackColor = UiTheme.AppBackground
         };
         fields.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
         fields.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
@@ -1717,10 +1737,13 @@ public sealed class AudioListView : UserControl
             Dock = DockStyle.Bottom,
             Height = 42,
             FlowDirection = FlowDirection.RightToLeft,
-            Padding = new Padding(8)
+            Padding = new Padding(8),
+            BackColor = UiTheme.SurfacePanel
         };
         var apply = new Button { Text = "適用", DialogResult = DialogResult.OK, AutoSize = true };
         var cancel = new Button { Text = "キャンセル", DialogResult = DialogResult.Cancel, AutoSize = true };
+        UiControlHelpers.StyleButton(apply, primary: true);
+        UiControlHelpers.StyleButton(cancel);
         buttons.Controls.Add(apply);
         buttons.Controls.Add(cancel);
         dialog.Controls.Add(fields);
@@ -2047,7 +2070,13 @@ public sealed class AudioListView : UserControl
                 DisplayAudioSourceProperties(nextSource);
                 PlaySourceRequested?.Invoke(nextSource, 0.0);
                 if (!session.Settings.CollapseAudioPreviewPane && (IsActivePageProvider?.Invoke() ?? false))
-                    _ = ShowAudioPitchPreview(nextSource);
+                {
+                    AudioLoadRequested?.Invoke(nextSource.ResolvedPath, () =>
+                    {
+                        if (ReferenceEquals(selectedLibrarySource, nextSource))
+                            _ = ShowAudioPitchPreview(nextSource);
+                    });
+                }
                 return;
             }
         }

@@ -148,21 +148,16 @@ public sealed class SettingsDialog : Form
 
     private void ApplyFromControls()
     {
-        ResultSettings = new AppSettings
-        {
-            AutoSaveProject = autoSaveBox.Checked,
-            RegisterAllCharacters = allCharsBox.Checked,
-            GenerateTableOnTabSwitch = gridFirstOpenBox.Checked,
-            ShowSingleConsonant = singleConsonantBox.Checked,
-            ShowAllRowsWhenSearchEmpty = writeAllDataBox.Checked,
-            AutoGeneratePhonemeWav = autoGenerateWavBox.Checked,
-            OrganizeClipsByProject = organizeByProjectBox.Checked,
-            AutoPlayOnTableSelect = autoPlayTableBox.Checked,
-            WaveOutputPath = string.IsNullOrWhiteSpace(outputPathBox.Text) ? AppSettings.DefaultWaveOutputPath : outputPathBox.Text.Trim(),
-            ClipMarginMilliseconds = decimal.ToInt32(marginMsBox.Value),
-            CollapseAudioPitchGraph = ResultSettings.CollapseAudioPitchGraph,
-            CollapseAudioPreviewPane = ResultSettings.CollapseAudioPreviewPane
-        };
+        ResultSettings.AutoSaveProject = autoSaveBox.Checked;
+        ResultSettings.RegisterAllCharacters = allCharsBox.Checked;
+        ResultSettings.GenerateTableOnTabSwitch = gridFirstOpenBox.Checked;
+        ResultSettings.ShowSingleConsonant = singleConsonantBox.Checked;
+        ResultSettings.ShowAllRowsWhenSearchEmpty = writeAllDataBox.Checked;
+        ResultSettings.AutoGeneratePhonemeWav = autoGenerateWavBox.Checked;
+        ResultSettings.OrganizeClipsByProject = organizeByProjectBox.Checked;
+        ResultSettings.AutoPlayOnTableSelect = autoPlayTableBox.Checked;
+        ResultSettings.WaveOutputPath = string.IsNullOrWhiteSpace(outputPathBox.Text) ? AppSettings.DefaultWaveOutputPath : outputPathBox.Text.Trim();
+        ResultSettings.ClipMarginMilliseconds = decimal.ToInt32(marginMsBox.Value);
     }
 
     private void BrowseOutputDirectory()

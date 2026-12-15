@@ -180,14 +180,23 @@ public sealed class LyricTableView : UserControl
 
     public void ClearFilterInputs()
     {
+        ResetFilterInputs(includeAttributeFilter: true);
+    }
+
+    private void ResetFilterInputs(bool includeAttributeFilter)
+    {
         suppressFilterEvents = true;
         filterDebounceTimer.Stop();
         try
         {
-            searchBox.Clear();
             fileNameSearch.Clear();
             vowelSearch.Clear();
             consonantSearch.Clear();
+            prevVowelSearch.Clear();
+            nextConsonantSearch.Clear();
+            searchBox.Clear();
+            if (includeAttributeFilter && phoneticAttributeBox.Items.Count > 0)
+                phoneticAttributeBox.SelectedIndex = 0;
             exactBox.Checked = false;
         }
         finally
@@ -694,24 +703,7 @@ public sealed class LyricTableView : UserControl
 
     private void ClearFilters()
     {
-        suppressFilterEvents = true;
-        filterDebounceTimer.Stop();
-        try
-        {
-            fileNameSearch.Clear();
-            vowelSearch.Clear();
-            consonantSearch.Clear();
-            prevVowelSearch.Clear();
-            nextConsonantSearch.Clear();
-            searchBox.Clear();
-            phoneticAttributeBox.SelectedIndex = 0;
-            exactBox.Checked = false;
-        }
-        finally
-        {
-            suppressFilterEvents = false;
-        }
-
+        ResetFilterInputs(includeAttributeFilter: true);
         session.CandidateEntries = null;
         gridSortKey = null;
         gridSortAscending = true;

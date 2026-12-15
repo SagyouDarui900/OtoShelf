@@ -1768,7 +1768,8 @@ public sealed class MainForm : Form
             selectedListPaths = [fullPath];
 
         listView.CancelAudioPitchPreview();
-        StopPlayback();
+        if (!SameAudioPath(playback.ListPlaybackPath, fullPath))
+            StopPlayback();
         listView.ResetPreviewedPath();
         activeAudioPath = fullPath;
         SetActiveLyricSequence(fullPath);

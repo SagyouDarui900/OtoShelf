@@ -52,14 +52,47 @@ internal sealed class AboutDialog : Form
             Margin = new Padding(0, 0, 0, 10)
         };
 
-        var tabs = new TabControl { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(CreateTextPage("ライセンス", ReadBundledText("LICENSE", FallbackLicenseText)));
-        tabs.TabPages.Add(CreateTextPage("第三者表示", ReadBundledText("THIRD-PARTY-NOTICES.txt", FallbackThirdPartyText)));
+        var tabsPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
+        var tabBar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = false,
+            BackColor = UiTheme.AppBackground,
+            Padding = new Padding(0, 0, 0, 6)
+        };
+        var licenseTabButton = new Button { Text = "ライセンス", AutoSize = true };
+        var noticeTabButton = new Button { Text = "第三者表示", AutoSize = true };
+        var licenseBox = CreateTextBox(ReadBundledText("LICENSE", FallbackLicenseText));
+        var noticeBox = CreateTextBox(ReadBundledText("THIRD-PARTY-NOTICES.txt", FallbackThirdPartyText));
+        noticeBox.Visible = false;
+
+        void SwitchTab(bool showLicense)
+        {
+            licenseBox.Visible = showLicense;
+            noticeBox.Visible = !showLicense;
+            StyleTabButton(licenseTabButton, showLicense);
+            StyleTabButton(noticeTabButton, !showLicense);
+        }
+
+        licenseTabButton.Click += (_, _) => SwitchTab(showLicense: true);
+        noticeTabButton.Click += (_, _) => SwitchTab(showLicense: false);
+        tabBar.Controls.Add(licenseTabButton);
+        tabBar.Controls.Add(noticeTabButton);
+        SwitchTab(showLicense: true);
+
+        tabsPanel.Controls.Add(licenseBox);
+        tabsPanel.Controls.Add(noticeBox);
+        tabsPanel.Controls.Add(tabBar);
 
         var link = new LinkLabel
         {
             Text = RepositoryUrl,
             AutoSize = true,
+            LinkColor = Color.FromArgb(120, 180, 255),
+            ActiveLinkColor = Color.FromArgb(170, 210, 255),
+            VisitedLinkColor = Color.FromArgb(150, 185, 240),
             Margin = new Padding(0, 10, 0, 10)
         };
         link.LinkClicked += (_, _) => OpenUrl(RepositoryUrl);
@@ -80,31 +113,33 @@ internal sealed class AboutDialog : Form
 
         layout.Controls.Add(title, 0, 0);
         layout.Controls.Add(description, 0, 1);
-        layout.Controls.Add(tabs, 0, 2);
+        layout.Controls.Add(tabsPanel, 0, 2);
         layout.Controls.Add(link, 0, 3);
         layout.Controls.Add(buttons, 0, 4);
         Controls.Add(layout);
         AcceptButton = closeButton;
     }
 
-    private static TabPage CreateTextPage(string title, string text)
+    private static void StyleTabButton(Button button, bool active)
     {
-        var page = new TabPage(title) { BackColor = UiTheme.AppBackground };
-        var box = new TextBox
-        {
-            Dock = DockStyle.Fill,
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical,
-            Text = text,
-            Font = new Font("Yu Gothic UI", 8.5F),
-            BackColor = UiTheme.InputBackground,
-            ForeColor = UiTheme.TextPrimary,
-            BorderStyle = BorderStyle.FixedSingle
-        };
-        page.Controls.Add(box);
-        return page;
+        UiControlHelpers.StyleButton(button, primary: false);
+        button.BackColor = active ? UiTheme.NavActiveButton : UiTheme.ButtonBackground;
+        button.FlatAppearance.BorderColor = active ? UiTheme.PrimaryButtonBorder : UiTheme.ButtonBorder;
+        button.Padding = new Padding(8, 2, 8, 2);
     }
+
+    private static TextBox CreateTextBox(string text) => new()
+    {
+        Dock = DockStyle.Fill,
+        Multiline = true,
+        ReadOnly = true,
+        ScrollBars = ScrollBars.Vertical,
+        Text = text,
+        Font = new Font("Yu Gothic UI", 8.5F),
+        BackColor = UiTheme.InputBackground,
+        ForeColor = UiTheme.TextPrimary,
+        BorderStyle = BorderStyle.FixedSingle
+    };
 
     private static string GetVersionText()
     {
