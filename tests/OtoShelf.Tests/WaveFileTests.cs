@@ -90,7 +90,7 @@ public sealed class WaveFileTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
 
         Assert.Null(failure);
     }
