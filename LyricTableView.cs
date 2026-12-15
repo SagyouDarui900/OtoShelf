@@ -40,6 +40,12 @@ public sealed class LyricTableView : UserControl
         this.session = session;
         Dock = DockStyle.Fill;
         BackColor = UiTheme.AppBackground;
+        filterDebounceTimer.Tick += (_, _) =>
+        {
+            filterDebounceTimer.Stop();
+            if (!suppressFilterEvents)
+                ApplyFilterRequested?.Invoke(false);
+        };
         BuildUi();
     }
 
@@ -99,7 +105,7 @@ public sealed class LyricTableView : UserControl
 
         filterRow2.Controls.Add(new Label { Text = "フリー検索 (|| でOR)", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(2, 7, 0, 0) });
         filterRow2.Controls.Add(searchBox);
-        UiControlHelpers.AddButton(filterRow2, "検索", () => ApplyFilterRequested?.Invoke(true), primary: true);
+        UiControlHelpers.AddButton(filterRow2, "検索", () => RequestFilterImmediate(true), primary: true);
         UiControlHelpers.AddButton(filterRow2, "クリア", ClearFilters);
         UiControlHelpers.AddButton(filterRow2, "現在モーラ候補", ShowMoraCandidates);
         UiControlHelpers.AddButton(filterRow2, "選択候補を割当", UseSelectedCandidate);
@@ -107,14 +113,14 @@ public sealed class LyricTableView : UserControl
         filter.Controls.Add(filterRow1, 0, 0);
         filter.Controls.Add(filterRow2, 0, 1);
 
-        searchBox.TextChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
-        fileNameSearch.TextChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
-        vowelSearch.TextChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
-        consonantSearch.TextChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
-        prevVowelSearch.TextChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
-        nextConsonantSearch.TextChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
-        phoneticAttributeBox.SelectedIndexChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
-        exactBox.CheckedChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
+        searchBox.TextChanged += (_, _) => RequestFilterDebounced();
+        fileNameSearch.TextChanged += (_, _) => RequestFilterDebounced();
+        vowelSearch.TextChanged += (_, _) => RequestFilterDebounced();
+        consonantSearch.TextChanged += (_, _) => RequestFilterDebounced();
+        prevVowelSearch.TextChanged += (_, _) => RequestFilterDebounced();
+        nextConsonantSearch.TextChanged += (_, _) => RequestFilterDebounced();
+        phoneticAttributeBox.SelectedIndexChanged += (_, _) => RequestFilterDebounced();
+        exactBox.CheckedChanged += (_, _) => RequestFilterDebounced();
         ConfigureGrid();
         grid.ReadOnly = false;
         grid.EditMode = DataGridViewEditMode.EditOnEnter;
@@ -174,11 +180,44 @@ public sealed class LyricTableView : UserControl
 
     public void ClearFilterInputs()
     {
-        searchBox.Clear();
-        fileNameSearch.Clear();
-        vowelSearch.Clear();
-        consonantSearch.Clear();
-        exactBox.Checked = false;
+        suppressFilterEvents = true;
+        filterDebounceTimer.Stop();
+        try
+        {
+            searchBox.Clear();
+            fileNameSearch.Clear();
+            vowelSearch.Clear();
+            consonantSearch.Clear();
+            exactBox.Checked = false;
+        }
+        finally
+        {
+            suppressFilterEvents = false;
+        }
+    }
+
+    private void RequestFilterDebounced()
+    {
+        if (suppressFilterEvents)
+            return;
+
+        filterDebounceTimer.Stop();
+        filterDebounceTimer.Start();
+    }
+
+    private void RequestFilterImmediate(bool forcePopulateTable)
+    {
+        filterDebounceTimer.Stop();
+        if (!suppressFilterEvents)
+            ApplyFilterRequested?.Invoke(forcePopulateTable);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            filterDebounceTimer.Dispose();
+
+        base.Dispose(disposing);
     }
 
     public void SetAutoPlayChecked(bool value) => autoPlayTableBox.Checked = value;
@@ -203,9 +242,21 @@ public sealed class LyricTableView : UserControl
 
     private readonly CheckBox exactBox = new() { Text = "完全一致", AutoSize = true };
 
+    private readonly System.Windows.Forms.Timer filterDebounceTimer = new() { Interval = 200 };
+
+    private bool suppressFilterEvents;
+
     private bool suppressSelectionLoad;
 
     private bool suppressGridCellEvents;
+
+    private List<Guid>? lastBoundRowIds;
+
+    private long lastBoundContentHash;
+
+    private readonly Dictionary<(string Pronunciation, string Consonant, string Vowel, string NextConsonant, bool IsBreath), string> phoneticBadgeCache = new();
+
+    private readonly Dictionary<string, string> consonantDisplayCache = new(StringComparer.Ordinal);
 
     private string? gridSortKey;
 
@@ -299,15 +350,32 @@ public sealed class LyricTableView : UserControl
             IEnumerable<PhonemeEntry> source = exactPhonemeId is { } id
                 ? session.Project.Phonemes.Where(entry => entry.Id == id)
                 : session.CandidateEntries ?? session.Project.Phonemes;
-            var filtered = source.Where(entry => PhonemeSearch.Matches(entry, criteria));
+            var prepared = PhonemeSearch.Prepare(criteria);
+            var filtered = source.Where(entry => PhonemeSearch.Matches(entry, prepared));
             rows = ApplyGridSorting(filtered).ToList();
         }
+
+        var rowIds = rows.Select(entry => entry.Id).ToList();
+        var contentHash = ComputeBoundContentHash(rows);
+        var canSkipRebind = lastBoundRowIds is not null
+            && lastBoundContentHash == contentHash
+            && lastBoundRowIds.SequenceEqual(rowIds);
 
         suppressSelectionLoad = true;
         suppressGridCellEvents = true;
         try
         {
-            grid.DataSource = new BindingSource { DataSource = rows };
+            if (!canSkipRebind)
+            {
+                grid.DataSource = new BindingSource { DataSource = rows };
+                lastBoundRowIds = rowIds;
+                lastBoundContentHash = contentHash;
+            }
+            else
+            {
+                grid.Invalidate();
+            }
+
             grid.ClearSelection();
             UpdateGridSortGlyphs();
         }
@@ -319,6 +387,56 @@ public sealed class LyricTableView : UserControl
         PhonemeTableDirty = false;
         SyncGridSelection(selectedEntryId);
         StatusMessage?.Invoke($"表示中: {rows.Count} / {session.Project.Phonemes.Count} 件");
+    }
+
+    private long ComputeBoundContentHash(IReadOnlyList<PhonemeEntry> rows)
+    {
+        var hash = new HashCode();
+        hash.Add(gridSortKey ?? string.Empty, StringComparer.Ordinal);
+        hash.Add(gridSortAscending);
+        hash.Add(session.Settings.ShowSingleConsonant);
+        foreach (var entry in rows)
+        {
+            hash.Add(entry.Id);
+            hash.Add(entry.FileName ?? string.Empty, StringComparer.Ordinal);
+            hash.Add(entry.Pronunciation ?? string.Empty, StringComparer.Ordinal);
+            hash.Add(entry.Consonant ?? string.Empty, StringComparer.Ordinal);
+            hash.Add(entry.Vowel ?? string.Empty, StringComparer.Ordinal);
+            hash.Add(entry.PreviousVowel ?? string.Empty, StringComparer.Ordinal);
+            hash.Add(entry.NextConsonant ?? string.Empty, StringComparer.Ordinal);
+            hash.Add(entry.Memo ?? string.Empty, StringComparer.Ordinal);
+            hash.Add(entry.PitchLabel ?? string.Empty, StringComparer.Ordinal);
+            hash.Add(entry.UseCount);
+            hash.Add(entry.IsFavorite);
+            hash.Add(entry.IsBreath);
+            hash.Add(entry.Kind);
+            hash.Add(entry.StartSeconds);
+            hash.Add(entry.CueSeconds);
+            hash.Add(entry.EndSeconds);
+            hash.Add(entry.PitchMidi);
+            hash.Add(entry.NativeMidicent);
+            hash.Add(session.PhonemeIndexMap.TryGetValue(entry.Id, out var index) ? index : -1);
+        }
+
+        return hash.ToHashCode();
+    }
+
+    private string GetPhoneticBadgeCached(PhonemeEntry entry)
+    {
+        var key = (
+            entry.Pronunciation ?? string.Empty,
+            entry.Consonant ?? string.Empty,
+            entry.Vowel ?? string.Empty,
+            entry.NextConsonant ?? string.Empty,
+            entry.IsBreath);
+        if (phoneticBadgeCache.TryGetValue(key, out var badge))
+            return badge;
+
+        badge = PhonemeSearch.FormatPhoneticBadge(entry);
+        if (phoneticBadgeCache.Count >= 4096)
+            phoneticBadgeCache.Clear();
+        phoneticBadgeCache[key] = badge;
+        return badge;
     }
 
     private IEnumerable<PhonemeEntry> ApplyGridSorting(IEnumerable<PhonemeEntry> source)
@@ -346,7 +464,7 @@ public sealed class LyricTableView : UserControl
             "CueSeconds" => OrderByDirection(source, entry => entry.CueSeconds, ascending),
             "EndSeconds" => OrderByDirection(source, entry => entry.EndSeconds, ascending),
             "Kind" => OrderByDirection(source, entry => entry.Kind.ToString(), StringComparer.OrdinalIgnoreCase, ascending),
-            "PhoneticBadge" => OrderByDirection(source, PhonemeSearch.FormatPhoneticBadge, StringComparer.OrdinalIgnoreCase, ascending),
+            "PhoneticBadge" => OrderByDirection(source, GetPhoneticBadgeCached, StringComparer.OrdinalIgnoreCase, ascending),
             _ => source
         };
     }
@@ -391,7 +509,7 @@ public sealed class LyricTableView : UserControl
             gridSortAscending = true;
         }
 
-        ApplyFilterRequested?.Invoke(true);
+        RequestFilterImmediate(true);
     }
 
     private void OnGridCellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
@@ -432,7 +550,7 @@ public sealed class LyricTableView : UserControl
                 }
                 break;
             case "PhoneticBadge":
-                var badge = PhonemeSearch.FormatPhoneticBadge(entry);
+                var badge = GetPhoneticBadgeCached(entry);
                 e.Value = badge;
                 e.FormattingApplied = true;
                 if (e.CellStyle is not null)
@@ -479,8 +597,19 @@ public sealed class LyricTableView : UserControl
         if (session.Settings.ShowSingleConsonant)
             return entry.Consonant;
 
-        var variants = JapaneseMoraParser.GetConsonantVariants(entry.Pronunciation);
-        return variants.Count > 1 ? string.Join(" / ", variants) : entry.Consonant;
+        var variants = entry.PronunciationConsonantVariants;
+        if (variants.Count <= 1)
+            return entry.Consonant;
+
+        var pronunciation = entry.Pronunciation ?? string.Empty;
+        if (consonantDisplayCache.TryGetValue(pronunciation, out var joined))
+            return joined;
+
+        joined = string.Join(" / ", variants);
+        if (consonantDisplayCache.Count >= 4096)
+            consonantDisplayCache.Clear();
+        consonantDisplayCache[pronunciation] = joined;
+        return joined;
     }
 
     private static double GetMidicentSortValue(PhonemeEntry entry) =>
@@ -528,7 +657,7 @@ public sealed class LyricTableView : UserControl
         session.CandidateEntries = candidates
             .Select(candidate => candidate.Entry)
             .ToList();
-        ApplyFilterRequested?.Invoke(false);
+        RequestFilterImmediate(false);
         StatusMessage?.Invoke($"モーラ「{context.Current.Text}」候補: {session.CandidateEntries.Count}件"
             + (context.PreviousVowel.Length > 0 ? $" / 前母音 {context.PreviousVowel}" : string.Empty)
             + (context.NextConsonant.Length > 0 ? $" / 次子音 {context.NextConsonant}" : string.Empty)
@@ -553,29 +682,39 @@ public sealed class LyricTableView : UserControl
         session.CandidateEntries = null;
         ProjectDirty?.Invoke();
         LyricProgressRefreshRequested?.Invoke();
-        ApplyFilterRequested?.Invoke(false);
+        RequestFilterImmediate(false);
         StatusMessage?.Invoke($"音素「{entry.Pronunciation}」を歌詞{assignedPosition + 1}モーラ目に割り当てました。");
     }
 
     private void ClearCandidateFilter()
     {
         session.CandidateEntries = null;
-        ApplyFilterRequested?.Invoke(false);
+        RequestFilterImmediate(false);
     }
 
     private void ClearFilters()
     {
-        fileNameSearch.Clear();
-        vowelSearch.Clear();
-        consonantSearch.Clear();
-        prevVowelSearch.Clear();
-        nextConsonantSearch.Clear();
-        searchBox.Clear();
-        phoneticAttributeBox.SelectedIndex = 0;
-        exactBox.Checked = false;
+        suppressFilterEvents = true;
+        filterDebounceTimer.Stop();
+        try
+        {
+            fileNameSearch.Clear();
+            vowelSearch.Clear();
+            consonantSearch.Clear();
+            prevVowelSearch.Clear();
+            nextConsonantSearch.Clear();
+            searchBox.Clear();
+            phoneticAttributeBox.SelectedIndex = 0;
+            exactBox.Checked = false;
+        }
+        finally
+        {
+            suppressFilterEvents = false;
+        }
+
         session.CandidateEntries = null;
         gridSortKey = null;
         gridSortAscending = true;
-        ApplyFilterRequested?.Invoke(true);
+        RequestFilterImmediate(true);
     }
 }

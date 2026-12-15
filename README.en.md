@@ -15,7 +15,10 @@ The material-browser operability (folder tree, material list, metadata, waveform
 ## Download
 
 - Latest version: v0.1.0 (see [CHANGELOG.md](CHANGELOG.md))
-- Download the ZIP from [GitHub Releases](https://github.com/SagyouDarui900/OtoShelf/releases), extract it to any folder, and run `OtoShelf.exe`. The build is a self-contained single file, so no .NET runtime installation is required.
+- Download a ZIP from [GitHub Releases](https://github.com/SagyouDarui900/OtoShelf/releases), extract it to any folder, and run `OtoShelf.exe`. Two ZIP variants are provided:
+  - Self-contained (e.g. `OtoShelf-v0.1.0-win-x64.zip`): a single-file build that includes the .NET runtime, so it runs without any additional installation.
+  - Framework-dependent (e.g. `OtoShelf-v0.1.0-win-x64-framework-dependent.zip`): `OtoShelf.exe` plus its DLLs. It requires the [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0); download the Windows x64 build of ".NET Desktop Runtime 8.x" from that page and install it first.
+  - If you are not sure which to choose, pick the self-contained ZIP, which needs no additional installation. If the .NET 8 Desktop Runtime is already installed, the smaller framework-dependent ZIP will also run.
 - Requirements: Windows 10 / 11 (64-bit)
 - FLAC loading requires FLAC decoding support in Windows Media Foundation. On Windows N editions, the Media Feature Pack is required.
 - The executable is not code-signed, so Windows SmartScreen may show a warning on first launch. Select "More info" and then "Run anyway" to start the app.

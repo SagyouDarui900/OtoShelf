@@ -84,13 +84,28 @@ public sealed class ProjectSession
         }
     }
 
+    private AudioSourceInfo? FindSourceByPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+
+        var normalizedTarget = AudioPaths.Normalize(path);
+        var byNormalizedPath = new Dictionary<string, AudioSourceInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in Project.AudioSources)
+        {
+            var key = AudioPaths.Normalize(item.ResolvedPath);
+            if (key.Length > 0 && !byNormalizedPath.ContainsKey(key))
+                byNormalizedPath[key] = item;
+        }
+
+        return byNormalizedPath.TryGetValue(normalizedTarget, out var source) ? source : null;
+    }
+
     /// <summary>現在の音源に対する歌詞シーケンスの状態を切り替える（表示更新は呼び出し側）。</summary>
     public void SetActiveLyricSequence(string? sourcePath)
     {
         LyricSequenceAudioPath = string.IsNullOrWhiteSpace(sourcePath) ? null : Path.GetFullPath(sourcePath);
-        var source = LyricSequenceAudioPath is null
-            ? null
-            : Project.AudioSources.FirstOrDefault(item => AudioPaths.Same(item.ResolvedPath, LyricSequenceAudioPath));
+        var source = FindSourceByPath(LyricSequenceAudioPath);
         var isPrimarySource = LyricSequenceAudioPath is null
             || (!string.IsNullOrWhiteSpace(Project.AudioFilePath)
                 && AudioPaths.Same(LyricSequenceAudioPath, Project.AudioFilePath));
@@ -133,9 +148,7 @@ public sealed class ProjectSession
                     ?.Position;
         }
 
-        var source = LyricSequenceAudioPath is null
-            ? null
-            : Project.AudioSources.FirstOrDefault(item => AudioPaths.Same(item.ResolvedPath, LyricSequenceAudioPath));
+        var source = FindSourceByPath(LyricSequenceAudioPath);
         if (source is not null)
             source.Lyrics = value;
         if (LyricSequenceAudioPath is null
@@ -150,6 +163,24 @@ public sealed class ProjectSession
 
 public static class AudioPaths
 {
+    public static string Normalize(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return string.Empty;
+
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return path;
+        }
+    }
+
+    public static bool SameNormalized(string? normalizedLeft, string? normalizedRight) =>
+        string.Equals(normalizedLeft ?? string.Empty, normalizedRight ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
     public static bool Same(string? left, string? right) =>
         string.Equals(
             string.IsNullOrWhiteSpace(left) ? string.Empty : Path.GetFullPath(left),

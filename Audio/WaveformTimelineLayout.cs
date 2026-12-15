@@ -23,7 +23,8 @@ public sealed record TimelinePhonemeBarLayout(
     Rectangle BarRect,
     Rectangle LeftHandleRect,
     Rectangle RightHandleRect,
-    int? CueX);
+    int? CueX,
+    string LabelText = "");
 
 public sealed record TimelineRowLayout(
     int RowIndex,
@@ -37,7 +38,8 @@ public sealed record TimelineRowLayout(
     Rectangle LeftOverlapBounds,
     Rectangle RightOverlapBounds,
     int LaneCount,
-    IReadOnlyList<TimelinePhonemeBarLayout> Bars);
+    IReadOnlyList<TimelinePhonemeBarLayout> Bars,
+    string HeaderText = "");
 
 public sealed record WaveformTimelineModel(
     double DurationSeconds,
@@ -74,6 +76,74 @@ public static class WaveformTimelineLayout
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
     ];
 
+    private sealed record RowGroup(
+        int RowIndex,
+        double CoreStartSeconds,
+        double CoreEndSeconds,
+        double ViewStartSeconds,
+        double ViewEndSeconds,
+        List<(PhonemeEntry Entry, int LaneIndex)> LaneAssignments,
+        int LaneCount,
+        int RowHeight);
+
+    private static List<RowGroup> BuildRowGroups(
+        double durationSeconds,
+        IReadOnlyList<PhonemeEntry> phonemes,
+        WaveformTimelineMetrics metrics,
+        double rowDuration,
+        double overlap)
+    {
+        var rowCount = Math.Max(1, (int)Math.Ceiling(durationSeconds / rowDuration));
+        var sortedPhonemes = phonemes
+            .Where(entry => entry is not null)
+            .OrderBy(entry => entry.StartSeconds)
+            .ThenBy(entry => entry.EndSeconds)
+            .ThenBy(entry => entry.Id)
+            .ToList();
+
+        var groups = new List<RowGroup>(rowCount);
+        var active = new List<PhonemeEntry>();
+        var nextIndex = 0;
+        for (var rowIndex = 0; rowIndex < rowCount; rowIndex++)
+        {
+            var coreStart = rowIndex * rowDuration;
+            var coreEnd = coreStart + rowDuration;
+            var viewStart = coreStart - overlap;
+            var viewEnd = coreEnd + overlap;
+
+            while (nextIndex < sortedPhonemes.Count && sortedPhonemes[nextIndex].StartSeconds <= viewEnd)
+            {
+                active.Add(sortedPhonemes[nextIndex]);
+                nextIndex++;
+            }
+
+            active.RemoveAll(entry => Math.Max(entry.EndSeconds, entry.StartSeconds) < viewStart);
+
+            var laneAssignments = AssignLanes(active);
+            var laneCount = Math.Max(1, laneAssignments.Count == 0 ? 1 : laneAssignments.Max(item => item.LaneIndex) + 1);
+            var barsHeight = laneCount * metrics.LaneHeight + Math.Max(0, laneCount - 1) * metrics.LaneGap;
+            var rowHeight = metrics.RowHeaderHeight + barsHeight + metrics.BarWaveformGap + metrics.WaveformHeight + metrics.RowBottomPadding;
+            groups.Add(new RowGroup(rowIndex, coreStart, coreEnd, viewStart, viewEnd, laneAssignments, laneCount, rowHeight));
+        }
+
+        return groups;
+    }
+
+    public static int EstimateTotalHeight(
+        double durationSeconds,
+        IReadOnlyList<PhonemeEntry> phonemes,
+        WaveformTimelineMetrics? metrics = null)
+    {
+        metrics ??= new WaveformTimelineMetrics();
+        if (!double.IsFinite(durationSeconds) || durationSeconds <= 0)
+            return 0;
+
+        var rowDuration = Math.Clamp(metrics.RowDurationSeconds, 1.0, 60.0);
+        var overlap = Math.Clamp(metrics.OverlapSeconds, 0.0, rowDuration * 0.4);
+        return BuildRowGroups(durationSeconds, phonemes, metrics, rowDuration, overlap)
+            .Sum(group => group.RowHeight);
+    }
+
     public static WaveformTimelineModel Build(
         double durationSeconds,
         IReadOnlyList<PhonemeEntry> phonemes,
@@ -87,45 +157,63 @@ public static class WaveformTimelineLayout
         var rowDuration = Math.Clamp(metrics.RowDurationSeconds, 1.0, 60.0);
         var overlap = Math.Clamp(metrics.OverlapSeconds, 0.0, rowDuration * 0.4);
         var viewSpan = rowDuration + overlap * 2;
-        var rowCount = Math.Max(1, (int)Math.Ceiling(durationSeconds / rowDuration));
 
+        var groups = BuildRowGroups(durationSeconds, phonemes, metrics, rowDuration, overlap);
+        return BuildFromGroups(durationSeconds, metrics, rowDuration, overlap, viewSpan, viewportWidth, groups);
+    }
+
+    public static (WaveformTimelineModel Model, bool NeedsScrollBar) BuildForViewport(
+        double durationSeconds,
+        IReadOnlyList<PhonemeEntry> phonemes,
+        int clientWidth,
+        int clientHeight,
+        int scrollBarWidth,
+        WaveformTimelineMetrics? metrics = null)
+    {
+        metrics ??= new WaveformTimelineMetrics();
+        if (!double.IsFinite(durationSeconds) || durationSeconds <= 0 || clientWidth <= 0)
+            return (WaveformTimelineModel.Empty, false);
+
+        var rowDuration = Math.Clamp(metrics.RowDurationSeconds, 1.0, 60.0);
+        var overlap = Math.Clamp(metrics.OverlapSeconds, 0.0, rowDuration * 0.4);
+        var viewSpan = rowDuration + overlap * 2;
+        var groups = BuildRowGroups(durationSeconds, phonemes, metrics, rowDuration, overlap);
+        var totalHeight = groups.Sum(group => group.RowHeight);
+        var needsScrollBar = totalHeight > clientHeight;
+        var viewportWidth = needsScrollBar ? Math.Max(40, clientWidth - scrollBarWidth) : clientWidth;
+        return (BuildFromGroups(durationSeconds, metrics, rowDuration, overlap, viewSpan, viewportWidth, groups), needsScrollBar);
+    }
+
+    private static WaveformTimelineModel BuildFromGroups(
+        double durationSeconds,
+        WaveformTimelineMetrics metrics,
+        double rowDuration,
+        double overlap,
+        double viewSpan,
+        int viewportWidth,
+        List<RowGroup> groups)
+    {
         var contentLeft = metrics.HorizontalPadding;
         var contentWidth = Math.Max(40, viewportWidth - metrics.HorizontalPadding * 2);
-
-        var sortedPhonemes = phonemes
-            .Where(entry => entry is not null)
-            .OrderBy(entry => entry.StartSeconds)
-            .ThenBy(entry => entry.EndSeconds)
-            .ThenBy(entry => entry.Id)
-            .ToList();
-
-        var rows = new List<TimelineRowLayout>(rowCount);
+        var rows = new List<TimelineRowLayout>(groups.Count);
         var y = 0;
 
-        for (var rowIndex = 0; rowIndex < rowCount; rowIndex++)
+        foreach (var group in groups)
         {
-            var coreStart = rowIndex * rowDuration;
-            var coreEnd = coreStart + rowDuration;
-            var viewStart = coreStart - overlap;
-            var viewEnd = coreEnd + overlap;
-
-            var rowPhonemes = sortedPhonemes
-                .Where(entry =>
-                {
-                    var effectiveEnd = Math.Max(entry.EndSeconds, entry.StartSeconds);
-                    return effectiveEnd >= viewStart && entry.StartSeconds <= viewEnd;
-                })
-                .ToList();
-
-            var laneAssignments = AssignLanes(rowPhonemes);
-            var laneCount = Math.Max(1, laneAssignments.Count == 0 ? 1 : laneAssignments.Max(item => item.LaneIndex) + 1);
+            var rowIndex = group.RowIndex;
+            var coreStart = group.CoreStartSeconds;
+            var coreEnd = group.CoreEndSeconds;
+            var viewStart = group.ViewStartSeconds;
+            var viewEnd = group.ViewEndSeconds;
+            var laneAssignments = group.LaneAssignments;
+            var laneCount = group.LaneCount;
             var barsHeight = laneCount * metrics.LaneHeight + Math.Max(0, laneCount - 1) * metrics.LaneGap;
 
             var barAreaTop = y + metrics.RowHeaderHeight;
             var barAreaBounds = new Rectangle(contentLeft, barAreaTop, contentWidth, barsHeight);
             var waveformTop = barAreaBounds.Bottom + metrics.BarWaveformGap;
             var waveformBounds = new Rectangle(contentLeft, waveformTop, contentWidth, metrics.WaveformHeight);
-            var rowHeight = metrics.RowHeaderHeight + barsHeight + metrics.BarWaveformGap + metrics.WaveformHeight + metrics.RowBottomPadding;
+            var rowHeight = group.RowHeight;
             var rowBounds = new Rectangle(0, y, viewportWidth, rowHeight);
 
             var leftOverlapX = TimeToXCore(viewStart, viewSpan, contentLeft, contentWidth, coreStart);
@@ -174,7 +262,8 @@ public static class WaveformTimelineLayout
                     barRect,
                     leftHandleRect,
                     rightHandleRect,
-                    cueX));
+                    cueX,
+                    (entry.IsFavorite ? "★ " : string.Empty) + FormatBarLabel(entry)));
             }
 
             rows.Add(new TimelineRowLayout(
@@ -189,7 +278,8 @@ public static class WaveformTimelineLayout
                 leftOverlapBounds,
                 rightOverlapBounds,
                 laneCount,
-                bars));
+                bars,
+                $"{FormatTime(coreStart)} - {FormatTime(Math.Min(durationSeconds, coreEnd))}"));
 
             y += rowHeight;
         }
@@ -338,6 +428,14 @@ public static class WaveformTimelineLayout
         }
 
         return result;
+    }
+
+    private static string FormatTime(double seconds)
+    {
+        var clamped = Math.Max(0, seconds);
+        var minutes = (int)(clamped / 60);
+        var remainder = clamped - minutes * 60;
+        return $"{minutes}:{remainder:00.0}";
     }
 
     private static int TimeToXCore(double viewStart, double viewSpan, int left, int width, double seconds)

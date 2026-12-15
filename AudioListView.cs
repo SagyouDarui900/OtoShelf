@@ -31,6 +31,7 @@ public sealed class AudioListView : UserControl
     public event Action<string[]>? LibraryPathsDropped;
     public event Action? CommitLyricEditRequested;
     public event Action<string?>? AudioSourceSelectorRefreshRequested;
+    public event Action<string?, string?>? AudioSourceSelectorRefreshWithFolderRequested;
 
     public Func<bool>? IsActivePageProvider { get; set; }
     public Func<(string? Path, double? Position)>? PlaybackStateProvider { get; set; }
@@ -134,6 +135,11 @@ public sealed class AudioListView : UserControl
         if (disposing)
         {
             CancelAudioPitchPreview();
+            thumbnailGeneration++;
+            thumbnailGenerationCancellation?.Cancel();
+            thumbnailGenerationCancellation?.Dispose();
+            thumbnailGenerationCancellation = null;
+            audioSearchDebounceTimer.Dispose();
             audioWaveformConcurrency.Dispose();
             toolTip.Dispose();
         }
@@ -221,7 +227,18 @@ public sealed class AudioListView : UserControl
                 EscapePressed?.Invoke();
             }
         };
-        audioLibrarySearch.TextChanged += (_, _) => RefreshAudioSourceList(session.ActiveAudioPath);
+        audioSearchDebounceTimer.Tick += (_, _) =>
+        {
+            audioSearchDebounceTimer.Stop();
+            RefreshAudioSourceList(session.ActiveAudioPath);
+        };
+        audioLibrarySearch.TextChanged += (_, _) =>
+        {
+            if (suppressAudioSearchEvents)
+                return;
+            audioSearchDebounceTimer.Stop();
+            audioSearchDebounceTimer.Start();
+        };
         toolTip.SetToolTip(audioLibrarySearch, "スペース: AND / ||: OR / -語句: 除外検索（ファイル・タグ・音素）");
         audioListView.ItemDrag += (_, e) =>
         {
@@ -337,7 +354,20 @@ public sealed class AudioListView : UserControl
         searchToolbar.Controls.Add(openPhonemeButton);
         var clearSearchButton = new Button { Text = "クリア", AutoSize = true };
         UiControlHelpers.StyleButton(clearSearchButton);
-        clearSearchButton.Click += (_, _) => audioLibrarySearch.Clear();
+        clearSearchButton.Click += (_, _) =>
+        {
+            suppressAudioSearchEvents = true;
+            try
+            {
+                audioLibrarySearch.Clear();
+            }
+            finally
+            {
+                suppressAudioSearchEvents = false;
+            }
+
+            RefreshAudioSourceList(session.ActiveAudioPath);
+        };
         searchToolbar.Controls.Add(clearSearchButton);
         audioListPlayButton = new Button { Text = "▶ 再生", AutoSize = true };
         UiControlHelpers.StyleButton(audioListPlayButton);
@@ -508,10 +538,100 @@ public sealed class AudioListView : UserControl
     private readonly Dictionary<string, (DateTime LastWriteUtc, string Error)> audioWaveformFailures =
         new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly ConcurrentDictionary<string, byte> pendingAudioWaveforms =
+    private readonly ConcurrentDictionary<string, long> pendingAudioWaveforms =
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly SemaphoreSlim audioWaveformConcurrency = new(2);
+
+    private readonly System.Windows.Forms.Timer audioSearchDebounceTimer = new() { Interval = 200 };
+
+    private bool suppressAudioSearchEvents;
+
+    private CancellationTokenSource? thumbnailGenerationCancellation;
+
+    private long thumbnailGeneration;
+
+    private sealed record ThumbnailFileState(string NormalizedPath, bool Exists, DateTime LastWriteUtc, bool StatFailed);
+
+    private readonly Dictionary<string, ThumbnailFileState> thumbnailFileStates =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly HashSet<string> pendingThumbnailStateRefreshes = new(StringComparer.OrdinalIgnoreCase);
+
+    private FolderCountContext? activeFolderCountContext;
+
+    private sealed class FolderCountContext
+    {
+        public required string[] NormalizedSourcePaths { get; init; }
+        public required int BookmarkCount { get; init; }
+        private readonly Dictionary<string, (string Full, string Prefix)> folderNorms = new(StringComparer.OrdinalIgnoreCase);
+
+        public int CountFor(string? folderTag)
+        {
+            if (string.IsNullOrWhiteSpace(folderTag))
+                return NormalizedSourcePaths.Length;
+            if (string.Equals(folderTag, BookmarksFolderTag, StringComparison.Ordinal))
+                return BookmarkCount;
+
+            if (!folderNorms.TryGetValue(folderTag, out var norm))
+            {
+                string full;
+                try
+                {
+                    full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderTag));
+                }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    full = folderTag;
+                }
+
+                var prefix = Path.EndsInDirectorySeparator(full) ? full : full + Path.DirectorySeparatorChar;
+                norm = (full, prefix);
+                folderNorms[folderTag] = norm;
+            }
+
+            var count = 0;
+            foreach (var path in NormalizedSourcePaths)
+            {
+                if (path.Length == 0)
+                    continue;
+                if (string.Equals(path, norm.Full, StringComparison.OrdinalIgnoreCase)
+                    || path.StartsWith(norm.Prefix, StringComparison.OrdinalIgnoreCase))
+                    count++;
+            }
+
+            return count;
+        }
+    }
+
+    private FolderCountContext BuildFolderCountContext()
+    {
+        var sources = session.Project.AudioSources;
+        var paths = new string[sources.Count];
+        var bookmarks = 0;
+        for (var i = 0; i < sources.Count; i++)
+        {
+            if (sources[i].IsBookmarked)
+                bookmarks++;
+            var raw = string.IsNullOrWhiteSpace(sources[i].ResolvedPath) ? sources[i].OriginalPath : sources[i].ResolvedPath;
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                paths[i] = string.Empty;
+                continue;
+            }
+
+            try
+            {
+                paths[i] = Path.GetFullPath(raw);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                paths[i] = raw;
+            }
+        }
+
+        return new FolderCountContext { NormalizedSourcePaths = paths, BookmarkCount = bookmarks };
+    }
 
     private void ToggleAudioPreviewPane()
     {
@@ -561,6 +681,7 @@ public sealed class AudioListView : UserControl
     public void RefreshAudioFolderTree(string? selectedPath)
     {
         suppressAudioFolderSelection = true;
+        activeFolderCountContext = BuildFolderCountContext();
         audioFolderTree.BeginUpdate();
         try
         {
@@ -592,6 +713,7 @@ public sealed class AudioListView : UserControl
         finally
         {
             audioFolderTree.EndUpdate();
+            activeFolderCountContext = null;
             suppressAudioFolderSelection = false;
         }
     }
@@ -619,6 +741,7 @@ public sealed class AudioListView : UserControl
             return;
 
         node.Nodes.Clear();
+        activeFolderCountContext ??= BuildFolderCountContext();
         try
         {
             foreach (var childPath in Directory.EnumerateDirectories(path).OrderBy(child => child, StringComparer.OrdinalIgnoreCase))
@@ -628,6 +751,10 @@ public sealed class AudioListView : UserControl
         {
             StatusMessage?.Invoke(ErrorReporting.StatusText("サブフォルダーを表示できませんでした", ex));
         }
+        finally
+        {
+            activeFolderCountContext = null;
+        }
     }
 
     private void UpdateAudioFolderTreeCounts()
@@ -635,6 +762,7 @@ public sealed class AudioListView : UserControl
         if (audioFolderTree.Nodes.Count == 0)
             return;
 
+        activeFolderCountContext = BuildFolderCountContext();
         audioFolderTree.BeginUpdate();
         try
         {
@@ -643,6 +771,7 @@ public sealed class AudioListView : UserControl
         finally
         {
             audioFolderTree.EndUpdate();
+            activeFolderCountContext = null;
         }
     }
 
@@ -666,14 +795,8 @@ public sealed class AudioListView : UserControl
 
     private string FormatFolderNodeText(string baseName, string? folderTag)
     {
-        var count = string.IsNullOrWhiteSpace(folderTag)
-            ? session.Project.AudioSources.Count
-            : string.Equals(folderTag, BookmarksFolderTag, StringComparison.Ordinal)
-                ? session.Project.AudioSources.Count(source => source.IsBookmarked)
-                : session.Project.AudioSources.Count(source => AudioPaths.IsWithinFolder(
-                    string.IsNullOrWhiteSpace(source.ResolvedPath) ? source.OriginalPath : source.ResolvedPath,
-                    folderTag));
-        return $"{baseName} ({count})";
+        var context = activeFolderCountContext ?? BuildFolderCountContext();
+        return $"{baseName} ({context.CountFor(folderTag)})";
     }
 
     public void SelectAudioListPaths(IReadOnlyCollection<string> selectedPaths)
@@ -707,26 +830,75 @@ public sealed class AudioListView : UserControl
 
     public void RefreshAudioSourceList(string? selectedPath)
     {
+        audioSearchDebounceTimer.Stop();
+        CancelThumbnailGeneration();
         suppressAudioListSelection = true;
         audioListView.BeginUpdate();
         try
         {
             audioListView.Items.Clear();
-            var phonemeCounts = session.Project.Phonemes
-                .Where(entry => !string.IsNullOrWhiteSpace(entry.SourceAudioPath))
-                .GroupBy(entry => Path.GetFullPath(entry.SourceAudioPath), StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
-            var phonemesByPath = session.Project.Phonemes
-                .Where(entry => !string.IsNullOrWhiteSpace(entry.SourceAudioPath))
-                .GroupBy(entry => Path.GetFullPath(entry.SourceAudioPath), StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.OrdinalIgnoreCase);
+            var normalizedPathCache = new Dictionary<string, string>(StringComparer.Ordinal);
+            string NormalizePath(string path)
+            {
+                if (!normalizedPathCache.TryGetValue(path, out var normalized))
+                {
+                    normalized = Path.GetFullPath(path);
+                    normalizedPathCache[path] = normalized;
+                }
+
+                return normalized;
+            }
+
+            var phonemesByPath = new Dictionary<string, List<PhonemeEntry>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in session.Project.Phonemes)
+            {
+                if (string.IsNullOrWhiteSpace(entry.SourceAudioPath))
+                    continue;
+                var key = NormalizePath(entry.SourceAudioPath);
+                if (!phonemesByPath.TryGetValue(key, out var list))
+                {
+                    list = [];
+                    phonemesByPath[key] = list;
+                }
+
+                list.Add(entry);
+            }
+
+            var query = audioLibrarySearch.Text;
+            var preparedQuery = AudioSourceSearch.PrepareQuery(query);
+            var phonemeSearchTexts = new Dictionary<PhonemeEntry, string>();
+            var phonemeSpecificTexts = new Dictionary<PhonemeEntry, string>();
+            string PhonemeText(PhonemeEntry entry)
+            {
+                if (!phonemeSearchTexts.TryGetValue(entry, out var text))
+                {
+                    text = AudioSourceSearch.GetPhonemeSearchText(entry);
+                    phonemeSearchTexts[entry] = text;
+                }
+
+                return text;
+            }
+
+            string PhonemeSpecificText(PhonemeEntry entry)
+            {
+                if (!phonemeSpecificTexts.TryGetValue(entry, out var text))
+                {
+                    text = AudioSourceSearch.GetPhonemeSpecificSearchText(entry);
+                    phonemeSpecificTexts[entry] = text;
+                }
+
+                return text;
+            }
+
             foreach (var source in session.Project.AudioSources.Where(IsInSelectedAudioFolder))
             {
-                var query = audioLibrarySearch.Text;
-                var sourceMatches = AudioSourceSearch.Matches(source, query);
+                var exists = !string.IsNullOrWhiteSpace(source.ResolvedPath) && File.Exists(source.ResolvedPath);
+                RefreshThumbnailFileState(source, exists);
+                var sourceSearchText = AudioSourceSearch.BuildSourceSearchText(source, exists);
+                var sourceMatches = AudioSourceSearch.Matches(source, null, preparedQuery, exists, sourceSearchText);
                 var sourcePhonemes = new[] { source.ResolvedPath, source.OriginalPath }
                     .Where(path => !string.IsNullOrWhiteSpace(path))
-                    .Select(path => Path.GetFullPath(path!))
+                    .Select(path => NormalizePath(path!))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Where(phonemesByPath.ContainsKey)
                     .SelectMany(path => phonemesByPath[path])
@@ -734,10 +906,11 @@ public sealed class AudioListView : UserControl
                 List<PhonemeEntry> matchingPhonemes = string.IsNullOrWhiteSpace(query)
                     ? []
                     : sourcePhonemes
-                        .Where(entry => AudioSourceSearch.Matches(source, entry, query))
+                        .Where(entry => AudioSourceSearch.Matches(
+                            source, entry, preparedQuery, exists, sourceSearchText, PhonemeText(entry)))
                         .ToList();
                 var matchingPhonemeDetails = matchingPhonemes
-                    .Where(entry => AudioSourceSearch.ContainsPhonemeSearchTerm(entry, query))
+                    .Where(entry => AudioSourceSearch.ContainsPhonemeSearchTerm(entry, preparedQuery, PhonemeSpecificText(entry)))
                     .ToList();
                 if (!sourceMatches && matchingPhonemes.Count == 0)
                     continue;
@@ -745,7 +918,6 @@ public sealed class AudioListView : UserControl
                 var name = Path.GetFileName(source.ResolvedPath);
                 if (string.IsNullOrWhiteSpace(name))
                     name = string.IsNullOrWhiteSpace(source.FileName) ? source.OriginalPath : source.FileName;
-                var exists = !string.IsNullOrWhiteSpace(source.ResolvedPath) && File.Exists(source.ResolvedPath);
                 IEnumerable<PhonemeEntry?> resultPhonemes = matchingPhonemeDetails.Count > 0
                     ? matchingPhonemeDetails
                     : sourceMatches
@@ -763,8 +935,8 @@ public sealed class AudioListView : UserControl
                     item.SubItems.Add(source.SampleRate is { } sampleRate ? $"{sampleRate:0}" : "—");
                     item.SubItems.Add(source.BitsPerSample?.ToString() ?? "—");
                     item.SubItems.Add(source.Channels?.ToString() ?? "—");
-                    var pathKey = string.IsNullOrWhiteSpace(source.ResolvedPath) ? string.Empty : Path.GetFullPath(source.ResolvedPath);
-                    item.SubItems.Add(phonemeCounts.TryGetValue(pathKey, out var count) ? count.ToString() : "0");
+                    var pathKey = string.IsNullOrWhiteSpace(source.ResolvedPath) ? string.Empty : NormalizePath(source.ResolvedPath);
+                    item.SubItems.Add(phonemesByPath.TryGetValue(pathKey, out var pathPhonemes) ? pathPhonemes.Count.ToString() : "0");
                     item.SubItems.Add(source.IsBookmarked ? "★" : string.Empty);
                     item.SubItems.Add(GetAudioSourceStatus(source, exists));
                     var phonemeSubItem = item.SubItems.Add(matchedPhoneme is null
@@ -774,6 +946,7 @@ public sealed class AudioListView : UserControl
                     item.SubItems.Add(string.Empty);
                     if (matchedPhoneme is not null)
                         item.ToolTipText += $"\n一致音素: {matchedPhoneme.Pronunciation} / {matchedPhoneme.Kind}";
+                    ApplyWaveformErrorTooltip(item, source);
                     var isSelected = !string.IsNullOrWhiteSpace(selectedPath)
                         && AudioPaths.Same(source.ResolvedPath, selectedPath);
                     audioListView.Items.Add(item);
@@ -799,6 +972,45 @@ public sealed class AudioListView : UserControl
         UpdateAudioFolderTreeCounts();
     }
 
+    private void RefreshThumbnailFileState(AudioSourceInfo source, bool exists)
+    {
+        if (string.IsNullOrWhiteSpace(source.ResolvedPath))
+            return;
+
+        try
+        {
+            var normalized = Path.GetFullPath(source.ResolvedPath);
+            var lastWriteUtc = exists ? File.GetLastWriteTimeUtc(normalized) : default;
+            thumbnailFileStates[source.ResolvedPath] = new ThumbnailFileState(normalized, exists, lastWriteUtc, StatFailed: false);
+            if (exists)
+            {
+                if (audioWaveformCache.TryGetValue(normalized, out var cached) && cached.LastWriteUtc != lastWriteUtc)
+                    audioWaveformCache.Remove(normalized);
+                if (audioWaveformFailures.TryGetValue(normalized, out var failure) && failure.LastWriteUtc != lastWriteUtc)
+                    audioWaveformFailures.Remove(normalized);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            thumbnailFileStates[source.ResolvedPath] = new ThumbnailFileState(source.ResolvedPath, Exists: false, default, StatFailed: true);
+        }
+    }
+
+    private void ApplyWaveformErrorTooltip(ListViewItem item, AudioSourceInfo source)
+    {
+        if (string.IsNullOrWhiteSpace(source.ResolvedPath)
+            || !thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state)
+            || !state.Exists
+            || !audioWaveformFailures.TryGetValue(state.NormalizedPath, out var failure)
+            || failure.LastWriteUtc != state.LastWriteUtc)
+        {
+            SetWaveformErrorTooltip(item, null);
+            return;
+        }
+
+        SetWaveformErrorTooltip(item, failure.Error);
+    }
+
     private void SortAudioList(int column)
     {
         if (audioListSortColumn == column)
@@ -821,46 +1033,53 @@ public sealed class AudioListView : UserControl
             return;
         }
 
-        string path;
-        DateTime lastWriteUtc;
-        try
+        if (!thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state))
         {
-            path = Path.GetFullPath(source.ResolvedPath);
-            if (!File.Exists(path))
+            DrawWaveformPlaceholder(e, "…", Color.Gainsboro);
+            if (pendingThumbnailStateRefreshes.Add(source.ResolvedPath))
             {
-                SetWaveformErrorTooltip(e.Item!, null);
-                DrawWaveformPlaceholder(e, "音源なし", Color.Silver);
-                return;
+                PostToUi(() =>
+                {
+                    pendingThumbnailStateRefreshes.Remove(source.ResolvedPath);
+                    var exists = File.Exists(source.ResolvedPath);
+                    RefreshThumbnailFileState(source, exists);
+                    InvalidateThumbnailRows(source.ResolvedPath);
+                });
             }
-            lastWriteUtc = File.GetLastWriteTimeUtc(path);
+
+            return;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+
+        if (state.StatFailed)
         {
-            SetWaveformErrorTooltip(e.Item!, null);
             DrawWaveformPlaceholder(e, "!", Color.OrangeRed);
             return;
         }
 
+        if (!state.Exists)
+        {
+            DrawWaveformPlaceholder(e, "音源なし", Color.Silver);
+            return;
+        }
+
+        var path = state.NormalizedPath;
+        var lastWriteUtc = state.LastWriteUtc;
         if (audioWaveformCache.TryGetValue(path, out var cached)
             && cached.LastWriteUtc == lastWriteUtc)
         {
-            SetWaveformErrorTooltip(e.Item!, null);
-            audioWaveformCache[path] = (cached.LastWriteUtc, DateTime.UtcNow, cached.Peaks);
+            if (DateTime.UtcNow - cached.LastAccessUtc > TimeSpan.FromSeconds(30))
+                audioWaveformCache[path] = (cached.LastWriteUtc, DateTime.UtcNow, cached.Peaks);
             DrawWaveformPeaks(e, cached.Peaks);
             return;
         }
-        audioWaveformCache.Remove(path);
 
         if (audioWaveformFailures.TryGetValue(path, out var failure)
             && failure.LastWriteUtc == lastWriteUtc)
         {
             DrawWaveformPlaceholder(e, "!", Color.OrangeRed);
-            SetWaveformErrorTooltip(e.Item!, failure.Error);
             return;
         }
 
-        SetWaveformErrorTooltip(e.Item!, null);
-        audioWaveformFailures.Remove(path);
         DrawWaveformPlaceholder(e, "…", Color.Gainsboro);
         RequestAudioWaveformThumbnail(path, lastWriteUtc);
     }
@@ -908,78 +1127,164 @@ public sealed class AudioListView : UserControl
         }
     }
 
+    private void CancelThumbnailGeneration()
+    {
+        thumbnailGeneration++;
+        thumbnailGenerationCancellation?.Cancel();
+        thumbnailGenerationCancellation?.Dispose();
+        thumbnailGenerationCancellation = new CancellationTokenSource();
+        pendingAudioWaveforms.Clear();
+    }
+
     private void RequestAudioWaveformThumbnail(string path, DateTime expectedLastWriteUtc)
     {
-        if (!pendingAudioWaveforms.TryAdd(path, 0))
+        var generation = thumbnailGeneration;
+        if (!pendingAudioWaveforms.TryAdd(path, generation))
             return;
 
-        var task = Task.Run(() =>
+        var token = thumbnailGenerationCancellation?.Token ?? CancellationToken.None;
+        _ = LoadAudioWaveformThumbnailAsync(path, expectedLastWriteUtc, generation, token);
+    }
+
+    private async Task LoadAudioWaveformThumbnailAsync(
+        string path,
+        DateTime expectedLastWriteUtc,
+        long generation,
+        CancellationToken token)
+    {
+        WaveformPeak[]? peaks = null;
+        string? error = null;
+        var stillCurrent = false;
+        try
         {
-            audioWaveformConcurrency.Wait();
+            await audioWaveformConcurrency.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                return AudioWaveformThumbnail.Load(path);
+                peaks = AudioWaveformThumbnail.Load(path, 128, token);
             }
             finally
             {
                 audioWaveformConcurrency.Release();
             }
-        });
-        _ = task.ContinueWith(
-            completedTask => PostToUi(() =>
-            {
-                pendingAudioWaveforms.TryRemove(path, out _);
-                if (completedTask.IsCompletedSuccessfully)
-                {
-                    if (File.Exists(path))
-                    {
-                        try
-                        {
-                            var lastWriteUtc = File.GetLastWriteTimeUtc(path);
-                            if (lastWriteUtc == expectedLastWriteUtc)
-                            {
-                                if (audioWaveformCache.Count >= 256)
-                                {
-                                    var oldest = audioWaveformCache.MinBy(item => item.Value.LastAccessUtc);
-                                    audioWaveformCache.Remove(oldest.Key);
-                                }
-                                audioWaveformCache[path] = (lastWriteUtc, DateTime.UtcNow, completedTask.Result);
-                                audioWaveformFailures.Remove(path);
-                            }
-                        }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-                        {
-                            RecordWaveformFailure(path, expectedLastWriteUtc, ErrorReporting.Describe(ex));
-                        }
-                    }
-                }
-                else if (completedTask.Exception?.GetBaseException() is { } error)
-                {
-                    RecordWaveformFailure(path, expectedLastWriteUtc, ErrorReporting.Describe(error));
-                }
 
-                audioListView.Invalidate();
-            }),
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+            try
+            {
+                stillCurrent = File.Exists(path) && File.GetLastWriteTimeUtc(path) == expectedLastWriteUtc;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                error = ErrorReporting.Describe(ex);
+                stillCurrent = false;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            error = ErrorReporting.Describe(ex);
+            try
+            {
+                stillCurrent = File.Exists(path) && File.GetLastWriteTimeUtc(path) == expectedLastWriteUtc;
+            }
+            catch (Exception statEx) when (statEx is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                stillCurrent = false;
+            }
+        }
+
+        PostToUi(() =>
+        {
+            if (generation != thumbnailGeneration)
+                return;
+
+            if (pendingAudioWaveforms.TryGetValue(path, out var pendingGeneration) && pendingGeneration == generation)
+                pendingAudioWaveforms.TryRemove(path, out _);
+
+            if (peaks is not null && stillCurrent)
+            {
+                if (audioWaveformCache.Count >= 256 && !audioWaveformCache.ContainsKey(path))
+                {
+                    var oldest = audioWaveformCache.MinBy(item => item.Value.LastAccessUtc);
+                    audioWaveformCache.Remove(oldest.Key);
+                }
+                audioWaveformCache[path] = (expectedLastWriteUtc, DateTime.UtcNow, peaks);
+                audioWaveformFailures.Remove(path);
+            }
+            else if (error is not null && stillCurrent)
+            {
+                RecordWaveformFailure(path, expectedLastWriteUtc, error);
+            }
+            else if (!stillCurrent)
+            {
+                RefreshThumbnailStatesForPath(path);
+            }
+
+            UpdateWaveformTooltipsForPath(path);
+            InvalidateThumbnailRows(path);
+        });
     }
 
     private void RecordWaveformFailure(string path, DateTime expectedLastWriteUtc, string error)
     {
-        try
-        {
-            if (!File.Exists(path) || File.GetLastWriteTimeUtc(path) != expectedLastWriteUtc)
-                return;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return;
-        }
-
         if (audioWaveformFailures.Count >= 256 && !audioWaveformFailures.ContainsKey(path))
             audioWaveformFailures.Remove(audioWaveformFailures.Keys.First());
         audioWaveformFailures[path] = (expectedLastWriteUtc, error);
+    }
+
+    private void RefreshThumbnailStatesForPath(string normalizedPath)
+    {
+        foreach (var source in session.Project.AudioSources)
+        {
+            if (string.IsNullOrWhiteSpace(source.ResolvedPath))
+                continue;
+            if (!thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state)
+                || !string.Equals(state.NormalizedPath, normalizedPath, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            RefreshThumbnailFileState(source, File.Exists(source.ResolvedPath));
+        }
+    }
+
+    private void UpdateWaveformTooltipsForPath(string normalizedPath)
+    {
+        foreach (ListViewItem item in audioListView.Items)
+        {
+            if (item.Tag is AudioSourceInfo source
+                && !string.IsNullOrWhiteSpace(source.ResolvedPath)
+                && thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state)
+                && string.Equals(state.NormalizedPath, normalizedPath, StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyWaveformErrorTooltip(item, source);
+            }
+        }
+    }
+
+    private void InvalidateThumbnailRows(string path)
+    {
+        var invalidated = false;
+        foreach (ListViewItem item in audioListView.Items)
+        {
+            if (item.Tag is not AudioSourceInfo source || string.IsNullOrWhiteSpace(source.ResolvedPath))
+                continue;
+
+            var matches = thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state)
+                ? string.Equals(state.NormalizedPath, path, StringComparison.OrdinalIgnoreCase)
+                : string.Equals(source.ResolvedPath, path, StringComparison.OrdinalIgnoreCase);
+            if (!matches)
+                continue;
+
+            var bounds = item.Bounds;
+            if (bounds.Width > 0 && bounds.Height > 0)
+            {
+                audioListView.Invalidate(bounds);
+                invalidated = true;
+            }
+        }
+
+        if (!invalidated)
+            audioListView.Invalidate();
     }
 
     private sealed class AudioSourceListComparer(int column, bool ascending) : System.Collections.IComparer
@@ -1220,9 +1525,16 @@ public sealed class AudioListView : UserControl
 
         var newPath = source.ResolvedPath;
         var containingFolder = session.Project.AudioFolders.FirstOrDefault(folder => AudioPaths.IsWithinFolder(newPath, folder));
-        AudioSourceSelectorRefreshRequested?.Invoke(newPath);
-        RefreshAudioFolderTree(containingFolder);
-        RefreshAudioSourceList(newPath);
+        if (AudioSourceSelectorRefreshWithFolderRequested is not null)
+        {
+            AudioSourceSelectorRefreshWithFolderRequested.Invoke(newPath, containingFolder);
+        }
+        else
+        {
+            AudioSourceSelectorRefreshRequested?.Invoke(newPath);
+            RefreshAudioFolderTree(containingFolder);
+            RefreshAudioSourceList(newPath);
+        }
         AudioLoadWithWaveRequested?.Invoke(newPath, replacementWave, () =>
         {
             _ = ShowAudioPitchPreview(source);
@@ -1473,6 +1785,10 @@ public sealed class AudioListView : UserControl
         item.SubItems[5].Text = source.Channels?.ToString() ?? "—";
         var exists = !string.IsNullOrWhiteSpace(source.ResolvedPath) && File.Exists(source.ResolvedPath);
         item.SubItems[8].Text = GetAudioSourceStatus(source, exists);
+        RefreshThumbnailFileState(source, exists);
+        ApplyWaveformErrorTooltip(item, source);
+        if (item.Bounds.Width > 0 && item.Bounds.Height > 0)
+            audioListView.Invalidate(item.Bounds);
     }
 
     private void SelectAudioListSource()

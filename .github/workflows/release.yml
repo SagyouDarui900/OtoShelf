@@ -32,6 +32,7 @@ jobs:
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "zip=OtoShelf-v$version-win-x64.zip" >> $env:GITHUB_OUTPUT
+          "zip_fd=OtoShelf-v$version-win-x64-framework-dependent.zip" >> $env:GITHUB_OUTPUT
 
       - name: Publish (self-contained single file)
         shell: pwsh
@@ -45,7 +46,17 @@ jobs:
             -p:Version=${{ steps.version.outputs.version }} `
             --output publish --nologo
 
-      - name: Package ZIP
+      - name: Publish (framework-dependent)
+        shell: pwsh
+        run: |
+          dotnet publish .\OtoShelf.csproj `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained false `
+            -p:Version=${{ steps.version.outputs.version }} `
+            --output publish-fd --nologo
+
+      - name: Package ZIP (self-contained)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force package | Out-Null
@@ -56,12 +67,25 @@ jobs:
           Compress-Archive -Path package\* -DestinationPath ${{ steps.version.outputs.zip }} -Force
           Get-Item ${{ steps.version.outputs.zip }} | Select-Object Name, Length
 
+      - name: Package ZIP (framework-dependent)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package-fd | Out-Null
+          Copy-Item publish-fd\* package-fd\ -Recurse -Exclude *.pdb
+          Copy-Item LICENSE package-fd\
+          Copy-Item THIRD-PARTY-NOTICES.txt package-fd\
+          Copy-Item README.md package-fd\
+          Compress-Archive -Path package-fd\* -DestinationPath ${{ steps.version.outputs.zip_fd }} -Force
+          Get-Item ${{ steps.version.outputs.zip_fd }} | Select-Object Name, Length
+
       - name: Upload artifact (manual run)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: OtoShelf-win-x64
-          path: ${{ steps.version.outputs.zip }}
+          path: |
+            ${{ steps.version.outputs.zip }}
+            ${{ steps.version.outputs.zip_fd }}
 
       - name: Extract release notes from CHANGELOG
         if: github.event_name == 'push'
@@ -85,6 +109,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create $env:GITHUB_REF_NAME ${{ steps.version.outputs.zip }} `
+          gh release create $env:GITHUB_REF_NAME ${{ steps.version.outputs.zip }} ${{ steps.version.outputs.zip_fd }} `
             --title "OtoShelf $env:GITHUB_REF_NAME" `
             --notes-file release-notes.md

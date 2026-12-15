@@ -1,4 +1,7 @@
-﻿namespace OnsoDb.Models;
+using System.Text.Json.Serialization;
+using OnsoDb.Audio;
+
+namespace OnsoDb.Models;
 
 public enum VoiceUnitKind
 {
@@ -39,6 +42,154 @@ public sealed class PhonemeEntry
     public int? LyricPosition { get; set; }
 
     public double DurationSeconds => Math.Max(0, EndSeconds - StartSeconds);
+
+    // 検索用事前計算値。プロジェクトJSONへは保存しない。
+    // 元フィールド（発音・子音・次の子音・ラベル）の現在値とスナップショットを
+    // 参照時に比較し、差異があれば再計算するため、編集・追加・削除・読込・
+    // Undo復元のどの経路でも古い値が残らない。
+    private bool searchCacheValid;
+    private string? searchCachePronunciation;
+    private string? searchCacheConsonant;
+    private string? searchCacheNextConsonant;
+    private string? searchCacheLabel;
+    private string normalizedPronunciation = string.Empty;
+    private string normalizedLabel = string.Empty;
+    private IReadOnlyList<string> consonantExpansions = [];
+    private IReadOnlyList<string> pronunciationConsonantVariants = [];
+    private IReadOnlyList<string> nextConsonantExpansions = [];
+    private IReadOnlyList<string> romajiReadings = [];
+    private bool isVoicedConsonant;
+    private bool isDevoiceableConsonant;
+    private MoraicNasalAllophone nasalAllophone;
+    private string nasalAllophoneLabel = string.Empty;
+
+    [JsonIgnore]
+    internal string NormalizedPronunciation
+    {
+        get
+        {
+            EnsureSearchCache();
+            return normalizedPronunciation;
+        }
+    }
+
+    [JsonIgnore]
+    internal string NormalizedLabel
+    {
+        get
+        {
+            EnsureSearchCache();
+            return normalizedLabel;
+        }
+    }
+
+    [JsonIgnore]
+    internal IReadOnlyList<string> ConsonantExpansions
+    {
+        get
+        {
+            EnsureSearchCache();
+            return consonantExpansions;
+        }
+    }
+
+    [JsonIgnore]
+    internal IReadOnlyList<string> PronunciationConsonantVariants
+    {
+        get
+        {
+            EnsureSearchCache();
+            return pronunciationConsonantVariants;
+        }
+    }
+
+    [JsonIgnore]
+    internal IReadOnlyList<string> NextConsonantExpansions
+    {
+        get
+        {
+            EnsureSearchCache();
+            return nextConsonantExpansions;
+        }
+    }
+
+    [JsonIgnore]
+    internal IReadOnlyList<string> RomajiReadings
+    {
+        get
+        {
+            EnsureSearchCache();
+            return romajiReadings;
+        }
+    }
+
+    [JsonIgnore]
+    internal bool IsVoicedConsonantCached
+    {
+        get
+        {
+            EnsureSearchCache();
+            return isVoicedConsonant;
+        }
+    }
+
+    [JsonIgnore]
+    internal bool IsDevoiceableConsonantCached
+    {
+        get
+        {
+            EnsureSearchCache();
+            return isDevoiceableConsonant;
+        }
+    }
+
+    [JsonIgnore]
+    internal MoraicNasalAllophone NasalAllophoneCached
+    {
+        get
+        {
+            EnsureSearchCache();
+            return nasalAllophone;
+        }
+    }
+
+    [JsonIgnore]
+    internal string NasalAllophoneLabelCached
+    {
+        get
+        {
+            EnsureSearchCache();
+            return nasalAllophoneLabel;
+        }
+    }
+
+    internal void InvalidateSearchCache() => searchCacheValid = false;
+
+    private void EnsureSearchCache()
+    {
+        if (searchCacheValid
+            && string.Equals(searchCachePronunciation, Pronunciation, StringComparison.Ordinal)
+            && string.Equals(searchCacheConsonant, Consonant, StringComparison.Ordinal)
+            && string.Equals(searchCacheNextConsonant, NextConsonant, StringComparison.Ordinal)
+            && string.Equals(searchCacheLabel, Label, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        searchCacheValid = true;
+        searchCachePronunciation = Pronunciation;
+        searchCacheConsonant = Consonant;
+        searchCacheNextConsonant = NextConsonant;
+        searchCacheLabel = Label;
+        normalizedPronunciation = JapaneseMoraParser.NormalizePhoneme(Pronunciation);
+        normalizedLabel = JapaneseMoraParser.NormalizePhoneme(Label);
+        consonantExpansions = JapaneseMoraParser.ExpandConsonantCode(Consonant);
+        pronunciationConsonantVariants = JapaneseMoraParser.GetConsonantVariants(Pronunciation);
+        nextConsonantExpansions = JapaneseMoraParser.ExpandConsonantCode(NextConsonant);
+        romajiReadings = JapaneseMoraParser.GetRomajiReadings(Pronunciation);
+        isVoicedConsonant = JapaneseMoraParser.IsVoicedConsonant(Consonant);
+        isDevoiceableConsonant = JapaneseMoraParser.IsDevoiceableConsonant(Consonant);
+        nasalAllophone = JapaneseMoraParser.GetMoraicNasalAllophone(NextConsonant);
+        nasalAllophoneLabel = JapaneseMoraParser.FormatNasalAllophoneLabel(nasalAllophone);
+    }
 }
-
-

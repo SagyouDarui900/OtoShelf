@@ -1,4 +1,5 @@
-﻿using NAudio.Wave;
+﻿using System.Threading;
+using NAudio.Wave;
 using OnsoDb.Audio;
 
 namespace OnsoDb;
@@ -10,9 +11,14 @@ namespace OnsoDb;
 public sealed class AudioPlaybackController : IDisposable
 {
     private readonly System.Windows.Forms.Timer playbackTimer = new() { Interval = 25 };
+    // PlaybackStopped はNAudio側スレッドで発生し得るため、生成時の同期コンテキストへ戻して通知する。
+    // 取得できない場合はタイマー側の判定で通知する。
+    private readonly SynchronizationContext? uiContext = SynchronizationContext.Current;
     private WaveStream? reader;
     private WaveOutEvent? player;
     private double stopAt = double.NaN;
+    private int playbackGeneration;
+    private bool endSignaled;
     private bool disposed;
 
     public AudioPlaybackController()
@@ -39,10 +45,7 @@ public sealed class AudioPlaybackController : IDisposable
         reader = AudioFileReaderFactory.Open(sourcePath);
         reader.CurrentTime = TimeSpan.FromSeconds(startSeconds);
         stopAt = endSeconds;
-        player = new WaveOutEvent();
-        player.Init(reader);
-        player.Play();
-        playbackTimer.Start();
+        StartPlayer(ComputeEndPosition(endSeconds));
     }
 
     /// <summary>Audio List の音源を再生し、実際に開始した位置（秒）を返す。</summary>
@@ -56,11 +59,51 @@ public sealed class AudioPlaybackController : IDisposable
             reader.CurrentTime = TimeSpan.FromSeconds(clampedStart);
         stopAt = duration;
         ListPlaybackPath = sourcePath;
+        StartPlayer(reader.Length);
+        return clampedStart;
+    }
+
+    /// <summary>
+    /// 終了位置でストリームを打ち切るプロバイダを挟んで再生を開始する。
+    /// 音声は終了位置を超えて供給されないため、UIタイマーの遅れによる超過再生が起きない。
+    /// </summary>
+    private void StartPlayer(long endPosition)
+    {
+        var generation = ++playbackGeneration;
+        endSignaled = false;
         player = new WaveOutEvent();
-        player.Init(reader);
+        player.PlaybackStopped += (_, _) => OnPlayerStopped(generation);
+        player.Init(new EndLimitedWaveProvider(reader!, endPosition));
         player.Play();
         playbackTimer.Start();
-        return clampedStart;
+    }
+
+    private long ComputeEndPosition(double endSeconds)
+    {
+        var format = reader!.WaveFormat;
+        var blockAlign = Math.Max(1, format.BlockAlign);
+        var endPosition = (long)(endSeconds * format.AverageBytesPerSecond);
+        endPosition -= endPosition % blockAlign;
+        var startPosition = Math.Min(reader.Position, reader.Length);
+        return Math.Clamp(endPosition, startPosition, reader.Length);
+    }
+
+    private void OnPlayerStopped(int generation)
+    {
+        if (uiContext is null)
+            return;
+
+        uiContext.Post(_ => SignalEnd(generation), null);
+    }
+
+    private void SignalEnd(int generation)
+    {
+        // 停止・再開をまたいだ古い通知と、タイマー経路との二重通知を防ぐ。
+        if (generation != playbackGeneration || endSignaled || reader is null)
+            return;
+
+        endSignaled = true;
+        PlaybackEnded?.Invoke();
     }
 
     /// <summary>
@@ -78,6 +121,7 @@ public sealed class AudioPlaybackController : IDisposable
 
         clampedSeconds = Math.Clamp(targetSeconds, 0.0, Math.Max(0.0, reader.TotalTime.TotalSeconds - 0.02));
         reader.CurrentTime = TimeSpan.FromSeconds(clampedSeconds);
+        endSignaled = false;
         return true;
     }
 
@@ -87,6 +131,8 @@ public sealed class AudioPlaybackController : IDisposable
         if (reader is null)
             return;
 
+        // 先頭へ戻すと打ち切りプロバイダが再び供給するため、ループ再生は従来どおり継続する。
+        endSignaled = false;
         reader.Position = 0;
         if (player?.PlaybackState != PlaybackState.Playing)
             player?.Play();
@@ -94,6 +140,7 @@ public sealed class AudioPlaybackController : IDisposable
 
     public void Stop()
     {
+        playbackGeneration++;
         playbackTimer.Stop();
         stopAt = double.NaN;
         ListPlaybackPath = null;
@@ -110,13 +157,12 @@ public sealed class AudioPlaybackController : IDisposable
             return;
 
         var currentSeconds = reader.CurrentTime.TotalSeconds;
-        var reachedEnd = currentSeconds >= stopAt
-            || (reader.Length > 0 && reader.Position >= reader.Length)
-            || (ListPlaybackPath is not null
-                && player?.PlaybackState == PlaybackState.Stopped
-                && currentSeconds > 0);
+        // 終了位置での打ち切りはプロバイダ側が行うため、ここでは再生が実際に止まったことを終了とみなす。
+        // 読み取り位置（バッファ先読み分を含む）だけで判定すると、末尾の音声を切り落とす場合がある。
+        var reachedEnd = player?.PlaybackState == PlaybackState.Stopped
+            && (currentSeconds > 0 || currentSeconds >= stopAt);
         if (reachedEnd)
-            PlaybackEnded?.Invoke();
+            SignalEnd(playbackGeneration);
         else
             PositionChanged?.Invoke(currentSeconds);
     }
@@ -129,5 +175,41 @@ public sealed class AudioPlaybackController : IDisposable
         disposed = true;
         Stop();
         playbackTimer.Dispose();
+    }
+
+    /// <summary>
+    /// 終了バイト位置を超えて音声を供給しないプロバイダ。
+    /// 残量は読み取りのたびにストリーム位置から計算するため、
+    /// シークや先頭への巻き戻し（ループ再生）にもそのまま追従する。
+    /// バイト列自体は変換せず、フレーム境界で打ち切る。
+    /// </summary>
+    private sealed class EndLimitedWaveProvider : IWaveProvider
+    {
+        private readonly WaveStream source;
+        private readonly long endPosition;
+
+        public EndLimitedWaveProvider(WaveStream source, long endPosition)
+        {
+            this.source = source;
+            this.endPosition = endPosition;
+        }
+
+        public WaveFormat WaveFormat => source.WaveFormat;
+
+        public int Read(byte[] buffer, int offset, int count)
+        {
+            var remaining = endPosition - source.Position;
+            if (remaining <= 0)
+                return 0;
+
+            var blockAlign = Math.Max(1, WaveFormat.BlockAlign);
+            var alignedRemaining = remaining - remaining % blockAlign;
+            if (alignedRemaining <= 0)
+                return 0;
+
+            if (count > alignedRemaining)
+                count = (int)alignedRemaining;
+            return source.Read(buffer, offset, count);
+        }
     }
 }

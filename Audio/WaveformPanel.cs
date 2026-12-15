@@ -34,11 +34,46 @@ public sealed class WaveformPanel : Control
         DraggingRightBoundary
     }
 
+    private static readonly Dictionary<Color, SolidBrush> BrushCache = new();
+    private static readonly Dictionary<(Color Color, float Width), Pen> PenCache = new();
+
+    private static SolidBrush GetBrush(Color color)
+    {
+        if (!BrushCache.TryGetValue(color, out var brush))
+        {
+            brush = new SolidBrush(color);
+            BrushCache[color] = brush;
+        }
+
+        return brush;
+    }
+
+    private static Pen GetPen(Color color, float width = 1f)
+    {
+        var key = (color, width);
+        if (!PenCache.TryGetValue(key, out var pen))
+        {
+            pen = new Pen(color, width);
+            PenCache[key] = pen;
+        }
+
+        return pen;
+    }
+
     private readonly VScrollBar scrollBar = new()
     {
         Dock = DockStyle.Right,
         Visible = false
     };
+
+    private readonly System.Windows.Forms.Timer resizeLayoutTimer = new() { Interval = 50 };
+
+    private string? cachedBadgeText;
+    private Size cachedBadgeSize;
+    private Font? cachedBadgeFont;
+
+    private double lastDragLayoutStart = double.NaN;
+    private double lastDragLayoutEnd = double.NaN;
 
     private IReadOnlyList<WaveformPeak>? peaks;
     private IReadOnlyList<PhonemeEntry> phonemes = [];
@@ -87,7 +122,24 @@ public sealed class WaveformPanel : Control
             if (interactionMode == InteractionMode.None)
                 Cursor = Cursors.Default;
         };
-        Resize += (_, _) => RebuildLayout();
+        resizeLayoutTimer.Tick += (_, _) =>
+        {
+            resizeLayoutTimer.Stop();
+            RebuildLayout();
+        };
+        Resize += (_, _) =>
+        {
+            resizeLayoutTimer.Stop();
+            resizeLayoutTimer.Start();
+        };
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            resizeLayoutTimer.Dispose();
+
+        base.Dispose(disposing);
     }
 
     public event EventHandler? SelectionChanged;
@@ -198,8 +250,31 @@ public sealed class WaveformPanel : Control
 
     public void SetPlaybackPosition(double? seconds)
     {
+        if (playbackPositionSeconds == seconds)
+            return;
+
+        var previous = playbackPositionSeconds;
         playbackPositionSeconds = seconds;
-        Invalidate();
+        InvalidatePlaybackCursor(previous);
+        InvalidatePlaybackCursor(seconds);
+    }
+
+    private void InvalidatePlaybackCursor(double? position)
+    {
+        if (position is not { } seconds || layoutModel.Rows.Count == 0)
+            return;
+
+        var scrollOffset = scrollBar.Visible ? scrollBar.Value : 0;
+        foreach (var row in layoutModel.Rows)
+        {
+            if (seconds < row.ViewStartSeconds || seconds > row.ViewEndSeconds)
+                continue;
+
+            var x = WaveformTimelineLayout.TimeToX(row, seconds);
+            var top = row.BarAreaBounds.Top - scrollOffset;
+            var bottom = row.WaveformBounds.Bottom - scrollOffset;
+            Invalidate(new Rectangle(x - 3, top, 7, Math.Max(1, bottom - top)));
+        }
     }
 
     public void SetSelection(double start, double end)
@@ -230,8 +305,7 @@ public sealed class WaveformPanel : Control
         var currentPeaks = peaks;
         if (currentPeaks is null || currentPeaks.Count == 0 || duration <= 0 || layoutModel.Rows.Count == 0)
         {
-            using var emptyBrush = new SolidBrush(UiTheme.TextMuted);
-            e.Graphics.DrawString("Audio List または メニューから音源を読み込んでください", Font, emptyBrush, 16, 16);
+            e.Graphics.DrawString("Audio List または メニューから音源を読み込んでください", Font, GetBrush(UiTheme.TextMuted), 16, 16);
             return;
         }
 
@@ -242,6 +316,10 @@ public sealed class WaveformPanel : Control
         foreach (var row in layoutModel.Rows)
         {
             if (row.RowBounds.Bottom < visibleTop || row.RowBounds.Top > visibleBottom)
+                continue;
+
+            var rowClientBounds = OffsetY(row.RowBounds, -scrollOffset);
+            if (!rowClientBounds.IntersectsWith(e.ClipRectangle))
                 continue;
 
             DrawRow(e.Graphics, row, currentPeaks, scrollOffset);
@@ -255,34 +333,25 @@ public sealed class WaveformPanel : Control
         var leftOverlapRect = OffsetY(row.LeftOverlapBounds, -scrollOffset);
         var rightOverlapRect = OffsetY(row.RightOverlapBounds, -scrollOffset);
 
-        using (var headerBrush = new SolidBrush(UiTheme.TextMuted))
-        {
-            var label = $"{FormatTime(row.CoreStartSeconds)} - {FormatTime(Math.Min(duration, row.CoreEndSeconds))}";
-            graphics.DrawString(label, Font, headerBrush, row.WaveformBounds.Left, row.RowBounds.Top - scrollOffset + 1);
-        }
+        graphics.DrawString(row.HeaderText, Font, GetBrush(UiTheme.TextMuted), row.WaveformBounds.Left, row.RowBounds.Top - scrollOffset + 1);
 
-        using (var coreBg = new SolidBrush(UiTheme.WaveformCoreBackground))
-            graphics.FillRectangle(coreBg, waveformRect);
+        graphics.FillRectangle(GetBrush(UiTheme.WaveformCoreBackground), waveformRect);
 
-        using (var overlapBg = new SolidBrush(UiTheme.WaveformOverlapBackground))
-        {
-            if (leftOverlapRect.Width > 0)
-                graphics.FillRectangle(overlapBg, leftOverlapRect);
-            if (rightOverlapRect.Width > 0)
-                graphics.FillRectangle(overlapBg, rightOverlapRect);
-        }
+        var overlapBg = GetBrush(UiTheme.WaveformOverlapBackground);
+        if (leftOverlapRect.Width > 0)
+            graphics.FillRectangle(overlapBg, leftOverlapRect);
+        if (rightOverlapRect.Width > 0)
+            graphics.FillRectangle(overlapBg, rightOverlapRect);
 
         DrawOutOfRangeMask(graphics, row, waveformRect);
 
         var coreLeftX = WaveformTimelineLayout.TimeToX(row, row.CoreStartSeconds);
         var coreRightX = WaveformTimelineLayout.TimeToX(row, row.CoreEndSeconds);
-        using (var boundaryPen = new Pen(Color.FromArgb(48, 52, 76)))
-        {
-            if (coreLeftX > waveformRect.Left && coreLeftX < waveformRect.Right)
-                graphics.DrawLine(boundaryPen, coreLeftX, barAreaRect.Top, coreLeftX, waveformRect.Bottom);
-            if (coreRightX > waveformRect.Left && coreRightX < waveformRect.Right)
-                graphics.DrawLine(boundaryPen, coreRightX, barAreaRect.Top, coreRightX, waveformRect.Bottom);
-        }
+        var boundaryPen = GetPen(Color.FromArgb(48, 52, 76));
+        if (coreLeftX > waveformRect.Left && coreLeftX < waveformRect.Right)
+            graphics.DrawLine(boundaryPen, coreLeftX, barAreaRect.Top, coreLeftX, waveformRect.Bottom);
+        if (coreRightX > waveformRect.Left && coreRightX < waveformRect.Right)
+            graphics.DrawLine(boundaryPen, coreRightX, barAreaRect.Top, coreRightX, waveformRect.Bottom);
 
         DrawRowWaveform(graphics, row, waveformRect, currentPeaks);
         DrawRowPhonemeGuides(graphics, row, waveformRect);
@@ -290,16 +359,14 @@ public sealed class WaveformPanel : Control
         DrawRowPhonemeBars(graphics, row, scrollOffset);
         DrawPlaybackCursor(graphics, row, barAreaRect.Top, waveformRect.Bottom);
 
-        using var borderPen = new Pen(UiTheme.WaveformBorder);
-        graphics.DrawRectangle(borderPen, waveformRect);
-        using var separatorPen = new Pen(Color.FromArgb(24, 26, 46));
+        graphics.DrawRectangle(GetPen(UiTheme.WaveformBorder), waveformRect);
         var separatorY = row.RowBounds.Bottom - scrollOffset - 2;
-        graphics.DrawLine(separatorPen, row.WaveformBounds.Left, separatorY, row.WaveformBounds.Right, separatorY);
+        graphics.DrawLine(GetPen(Color.FromArgb(24, 26, 46)), row.WaveformBounds.Left, separatorY, row.WaveformBounds.Right, separatorY);
     }
 
     private void DrawOutOfRangeMask(Graphics graphics, TimelineRowLayout row, Rectangle waveformRect)
     {
-        using var outBrush = new SolidBrush(UiTheme.WaveformOutOfRangeBackground);
+        var outBrush = GetBrush(UiTheme.WaveformOutOfRangeBackground);
         if (row.ViewStartSeconds < 0)
         {
             var zeroX = Math.Clamp(WaveformTimelineLayout.TimeToX(row, 0), waveformRect.Left, waveformRect.Right);
@@ -348,8 +415,8 @@ public sealed class WaveformPanel : Control
 
     private void DrawRowPhonemeGuides(Graphics graphics, TimelineRowLayout row, Rectangle waveformRect)
     {
-        using var normalPen = new Pen(Color.FromArgb(72, 135, 195, 255), 1f);
-        using var selectedPen = new Pen(Color.FromArgb(170, 255, 215, 110), 1.2f);
+        var normalPen = GetPen(Color.FromArgb(72, 135, 195, 255), 1f);
+        var selectedPen = GetPen(Color.FromArgb(170, 255, 215, 110), 1.2f);
         foreach (var bar in row.Bars)
         {
             var isSelected = selectedPhonemeId.HasValue && bar.Entry.Id == selectedPhonemeId.Value;
@@ -374,10 +441,9 @@ public sealed class WaveformPanel : Control
         var endX = Math.Clamp(WaveformTimelineLayout.TimeToX(row, clippedEnd), waveformRect.Left, waveformRect.Right);
         var width = Math.Max(1, endX - startX);
 
-        using var selectionBrush = new SolidBrush(Color.FromArgb(78, 95, 175, 255));
-        graphics.FillRectangle(selectionBrush, startX, waveformRect.Top, width, waveformRect.Height);
+        graphics.FillRectangle(GetBrush(Color.FromArgb(78, 95, 175, 255)), startX, waveformRect.Top, width, waveformRect.Height);
 
-        using var edgePen = new Pen(Color.FromArgb(240, 248, 255), 1.5f);
+        var edgePen = GetPen(Color.FromArgb(240, 248, 255), 1.5f);
         if (selectionStart >= row.ViewStartSeconds && selectionStart <= row.ViewEndSeconds)
             graphics.DrawLine(edgePen, startX, waveformRect.Top, startX, waveformRect.Bottom);
         if (selectionEnd >= row.ViewStartSeconds && selectionEnd <= row.ViewEndSeconds)
@@ -387,12 +453,18 @@ public sealed class WaveformPanel : Control
         {
             var durationMs = (selectionEnd - selectionStart) * 1000.0;
             var badgeText = $"{selectionStart:0.000}s - {selectionEnd:0.000}s ({durationMs:0}ms)";
-            var badgeSize = TextRenderer.MeasureText(badgeText, Font);
+            if (!string.Equals(cachedBadgeText, badgeText, StringComparison.Ordinal) || !ReferenceEquals(cachedBadgeFont, Font))
+            {
+                cachedBadgeText = badgeText;
+                cachedBadgeFont = Font;
+                cachedBadgeSize = TextRenderer.MeasureText(badgeText, Font);
+            }
+
+            var badgeSize = cachedBadgeSize;
             var badgeWidth = Math.Min(waveformRect.Width - 8, badgeSize.Width + 8);
             var badgeX = Math.Clamp(startX + 4, waveformRect.Left + 2, Math.Max(waveformRect.Left + 2, waveformRect.Right - badgeWidth - 2));
             var badgeRect = new Rectangle(badgeX, waveformRect.Top + 3, badgeWidth, Math.Max(16, badgeSize.Height + 2));
-            using var badgeBg = new SolidBrush(Color.FromArgb(185, 16, 22, 48));
-            graphics.FillRectangle(badgeBg, badgeRect);
+            graphics.FillRectangle(GetBrush(Color.FromArgb(185, 16, 22, 48)), badgeRect);
             TextRenderer.DrawText(
                 graphics,
                 badgeText,
@@ -425,20 +497,15 @@ public sealed class WaveformPanel : Control
                     ? Color.FromArgb(240, 196, 92)
                     : Color.FromArgb(98, 146, 204);
 
-            using (var fill = new SolidBrush(fillColor))
-                graphics.FillRectangle(fill, rect);
-            using (var pen = new Pen(borderColor, isSelected ? 1.5f : 1f))
-                graphics.DrawRectangle(pen, rect);
+            graphics.FillRectangle(GetBrush(fillColor), rect);
+            graphics.DrawRectangle(GetPen(borderColor, isSelected ? 1.5f : 1f), rect);
 
             if (bar.CueX is { } cueX && cueX >= rect.Left && cueX <= rect.Right)
-            {
-                using var cuePen = new Pen(Color.FromArgb(210, 255, 210, 100), 1f);
-                graphics.DrawLine(cuePen, cueX, rect.Top + 1, cueX, rect.Bottom - 1);
-            }
+                graphics.DrawLine(GetPen(Color.FromArgb(210, 255, 210, 100), 1f), cueX, rect.Top + 1, cueX, rect.Bottom - 1);
 
             if (rect.Width >= 14)
             {
-                var text = (bar.Entry.IsFavorite ? "★ " : string.Empty) + WaveformTimelineLayout.FormatBarLabel(bar.Entry);
+                var text = bar.LabelText;
                 var textRect = new Rectangle(rect.Left + 3, rect.Top + 1, Math.Max(1, rect.Width - 6), rect.Height - 2);
                 TextRenderer.DrawText(
                     graphics,
@@ -459,14 +526,14 @@ public sealed class WaveformPanel : Control
             return;
 
         var x = WaveformTimelineLayout.TimeToX(row, position);
-        using var cursorPen = new Pen(Color.FromArgb(230, 255, 95, 95), 1.5f);
-        graphics.DrawLine(cursorPen, x, topY, x, bottomY);
+        graphics.DrawLine(GetPen(Color.FromArgb(230, 255, 95, 95), 1.5f), x, topY, x, bottomY);
     }
 
     private int MaximumScrollOffset => Math.Max(0, layoutModel.TotalHeight - ClientSize.Height);
 
     private void RebuildLayout()
     {
+        resizeLayoutTimer.Stop();
         if (duration <= 0 || peaks is null || peaks.Count == 0 || ClientSize.Width <= 0 || ClientSize.Height <= 0)
         {
             layoutModel = WaveformTimelineModel.Empty;
@@ -478,15 +545,8 @@ public sealed class WaveformPanel : Control
         var metrics = new WaveformTimelineMetrics(RowDurationSeconds: rowDurationSeconds, OverlapSeconds: overlapSeconds);
         var activePhonemes = GetRenderPhonemes();
 
-        var needsScrollBar = false;
-        var viewportWidth = ClientSize.Width;
-        var built = WaveformTimelineLayout.Build(duration, activePhonemes, viewportWidth, metrics);
-        if (built.TotalHeight > ClientSize.Height)
-        {
-            needsScrollBar = true;
-            viewportWidth = Math.Max(40, ClientSize.Width - scrollBar.Width);
-            built = WaveformTimelineLayout.Build(duration, activePhonemes, viewportWidth, metrics);
-        }
+        var (built, needsScrollBar) = WaveformTimelineLayout.BuildForViewport(
+            duration, activePhonemes, ClientSize.Width, ClientSize.Height, scrollBar.Width, metrics);
 
         layoutModel = built;
         if (needsScrollBar)
@@ -681,7 +741,7 @@ public sealed class WaveformPanel : Control
                 selectionStart = dragPreviewStart;
                 selectionEnd = dragPreviewEnd;
                 SelectionChanged?.Invoke(this, EventArgs.Empty);
-                RebuildLayout();
+                RebuildLayoutForDragPreview();
                 break;
 
             case InteractionMode.DraggingRightBoundary when dragTargetEntry is not null:
@@ -690,7 +750,7 @@ public sealed class WaveformPanel : Control
                 selectionStart = dragPreviewStart;
                 selectionEnd = dragPreviewEnd;
                 SelectionChanged?.Invoke(this, EventArgs.Empty);
-                RebuildLayout();
+                RebuildLayoutForDragPreview();
                 break;
         }
     }
@@ -819,11 +879,82 @@ public sealed class WaveformPanel : Control
         PhonemeSelected?.Invoke(this, new PhonemeSelectedEventArgs(entry));
     }
 
+    private void RebuildLayoutForDragPreview()
+    {
+        if (!double.IsNaN(lastDragLayoutStart)
+            && dragPreviewStart == lastDragLayoutStart
+            && dragPreviewEnd == lastDragLayoutEnd)
+        {
+            return;
+        }
+
+        if (!double.IsNaN(lastDragLayoutStart) && !DragPreviewLayoutChanged())
+        {
+            Invalidate();
+            return;
+        }
+
+        lastDragLayoutStart = dragPreviewStart;
+        lastDragLayoutEnd = dragPreviewEnd;
+        RebuildLayout();
+    }
+
+    private bool DragPreviewLayoutChanged()
+    {
+        if (dragTargetEntry is null)
+            return true;
+
+        foreach (var other in phonemes)
+        {
+            if (other.Id == dragTargetEntry.Id)
+                continue;
+
+            var otherEnd = Math.Max(other.EndSeconds, other.StartSeconds);
+            var overlapsNow = dragPreviewStart < otherEnd && other.StartSeconds < dragPreviewEnd;
+            var overlappedBefore = lastDragLayoutStart < otherEnd && other.StartSeconds < lastDragLayoutEnd;
+            if (overlapsNow != overlappedBefore)
+                return true;
+            if ((dragPreviewStart < other.StartSeconds) != (lastDragLayoutStart < other.StartSeconds))
+                return true;
+            if ((dragPreviewEnd < otherEnd) != (lastDragLayoutEnd < otherEnd))
+                return true;
+        }
+
+        foreach (var row in layoutModel.Rows)
+        {
+            var bar = row.Bars.FirstOrDefault(candidate => candidate.Entry.Id == dragTargetEntry.Id);
+            if (bar is null)
+            {
+                if (dragPreviewEnd >= row.ViewStartSeconds && dragPreviewStart <= row.ViewEndSeconds)
+                    return true;
+                continue;
+            }
+
+            var newX1 = WaveformTimelineLayout.TimeToX(row, Math.Clamp(dragPreviewStart, row.ViewStartSeconds, row.ViewEndSeconds));
+            var newX2 = WaveformTimelineLayout.TimeToX(row, Math.Clamp(dragPreviewEnd, row.ViewStartSeconds, row.ViewEndSeconds));
+            var oldX1 = WaveformTimelineLayout.TimeToX(row, bar.ClippedStartSeconds);
+            var oldX2 = WaveformTimelineLayout.TimeToX(row, bar.ClippedEndSeconds);
+            if (newX1 != oldX1 || newX2 != oldX2)
+                return true;
+
+            var clampedCue = Math.Clamp(dragTargetEntry.CueSeconds, dragPreviewStart, dragPreviewEnd);
+            int? newCueX = clampedCue >= row.ViewStartSeconds && clampedCue <= row.ViewEndSeconds
+                ? WaveformTimelineLayout.TimeToX(row, clampedCue)
+                : null;
+            if (newCueX != bar.CueX)
+                return true;
+        }
+
+        return false;
+    }
+
     private void ResetInteraction()
     {
         interactionMode = InteractionMode.None;
         hasDragged = false;
         dragTargetEntry = null;
+        lastDragLayoutStart = double.NaN;
+        lastDragLayoutEnd = double.NaN;
         Cursor = Cursors.Default;
     }
 
@@ -832,12 +963,4 @@ public sealed class WaveformPanel : Control
 
     private static Rectangle OffsetY(Rectangle rect, int deltaY) =>
         new(rect.X, rect.Y + deltaY, rect.Width, rect.Height);
-
-    private static string FormatTime(double seconds)
-    {
-        var clamped = Math.Max(0, seconds);
-        var minutes = (int)(clamped / 60);
-        var remainder = clamped - minutes * 60;
-        return $"{minutes}:{remainder:00.0}";
-    }
 }

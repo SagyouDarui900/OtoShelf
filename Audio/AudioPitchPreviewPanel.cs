@@ -4,16 +4,40 @@ public sealed class AudioPitchPreviewPanel : Control
 {
     private const double MinimumFrequencyHz = 55;
     private const double MaximumFrequencyHz = 1000;
+    private static readonly double LogMinimumFrequency = Math.Log(MinimumFrequencyHz);
+    private static readonly double LogFrequencyRange = Math.Log(MaximumFrequencyHz) - Math.Log(MinimumFrequencyHz);
+    private static readonly double[] GridFrequencies = [55d, 110d, 220d, 440d, 880d];
+
+    private static readonly Pen GridPen = new(Color.FromArgb(55, 120, 140, 165));
+    private static readonly SolidBrush LabelBrush = new(Color.FromArgb(185, 210, 220, 230));
+    private static readonly Pen WavePen = new(Color.FromArgb(105, 145, 190, 225));
+    private static readonly Pen PitchPen = new(Color.FromArgb(100, 235, 150), 2f);
+    private static readonly SolidBrush PlayedBrush = new(Color.FromArgb(28, 255, 174, 66));
+    private static readonly Pen CursorPen = new(Color.FromArgb(255, 174, 66), 2f);
+    private static readonly SolidBrush CursorBrush = new(Color.FromArgb(255, 174, 66));
+    private static readonly SolidBrush LegendBrush = new(Color.White);
+    private static readonly SolidBrush PitchLegendBrush = new(Color.FromArgb(100, 235, 150));
+    private static readonly SolidBrush EmptyBrush = new(Color.Silver);
+
     private WaveFile? wave;
     private IReadOnlyList<PitchPoint> pitchContour = [];
     private double? playbackPositionSeconds;
     private bool isSeeking;
+
+    private int[] waveTops = [];
+    private int[] waveBottoms = [];
+    private List<(Point From, Point To)> pitchSegments = [];
+    private int[] gridYs = [];
+    private string[] gridLabels = [];
+    private Rectangle cachedPlot;
+    private readonly Point[] capPoints = new Point[3];
 
     public event EventHandler<double>? SeekRequested;
 
     public AudioPitchPreviewPanel()
     {
         DoubleBuffered = true;
+        SetStyle(ControlStyles.ResizeRedraw, true);
         BackColor = UiTheme.WaveformViewportBackground;
         ForeColor = UiTheme.TextPrimary;
         MinimumSize = new Size(360, 180);
@@ -24,6 +48,7 @@ public sealed class AudioPitchPreviewPanel : Control
         wave = sourceWave;
         pitchContour = contour ?? [];
         playbackPositionSeconds = null;
+        RebuildRenderCache();
         Invalidate();
     }
 
@@ -33,8 +58,10 @@ public sealed class AudioPitchPreviewPanel : Control
         {
             if (playbackPositionSeconds is not null)
             {
+                var previous = playbackPositionSeconds;
                 playbackPositionSeconds = null;
-                Invalidate();
+                InvalidatePlaybackCursor(previous);
+                InvalidatePlaybackCursor(null);
             }
             return;
         }
@@ -42,8 +69,113 @@ public sealed class AudioPitchPreviewPanel : Control
         var clamped = Math.Clamp(seconds.Value, 0.0, Math.Max(0.0, wave.DurationSeconds));
         if (playbackPositionSeconds is { } prev && Math.Abs(prev - clamped) < 0.005)
             return;
+
+        var previousPosition = playbackPositionSeconds;
         playbackPositionSeconds = clamped;
-        Invalidate();
+        InvalidatePlaybackCursor(previousPosition);
+        InvalidatePlaybackCursor(clamped);
+    }
+
+    private void InvalidatePlaybackCursor(double? position)
+    {
+        if (wave is null || wave.DurationSeconds <= 0)
+        {
+            Invalidate();
+            return;
+        }
+
+        var plot = GetPlotBounds();
+        if (plot.Width <= 0 || plot.Height <= 0)
+        {
+            Invalidate();
+            return;
+        }
+
+        // 再生済みオーバーレイはカーソル位置まで塗るため、旧位置と新位置の
+        // 両方を含む範囲を無効化する。時刻テキストは下部の帯を無効化する。
+        var other = playbackPositionSeconds;
+        var x1 = position is { } p1 ? TimeToX(p1, plot) : plot.Left;
+        var x2 = other is { } p2 ? TimeToX(p2, plot) : plot.Left;
+        var left = Math.Min(x1, x2) - 7;
+        var right = Math.Max(x1, x2) + 7;
+        Invalidate(new Rectangle(left, plot.Top, Math.Max(1, right - left), plot.Height));
+        Invalidate(new Rectangle(plot.Left, Height - Font.Height - 5, plot.Width, Font.Height + 2));
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        RebuildRenderCache();
+    }
+
+    private void RebuildRenderCache()
+    {
+        cachedPlot = GetPlotBounds();
+        if (wave is null || wave.Samples.Length == 0 || cachedPlot.Width <= 0 || cachedPlot.Height <= 0)
+        {
+            waveTops = [];
+            waveBottoms = [];
+            pitchSegments = [];
+            gridYs = [];
+            gridLabels = [];
+            return;
+        }
+
+        gridYs = new int[GridFrequencies.Length];
+        gridLabels = new string[GridFrequencies.Length];
+        for (var i = 0; i < GridFrequencies.Length; i++)
+        {
+            gridYs[i] = FrequencyToY(GridFrequencies[i], cachedPlot);
+            gridLabels[i] = $"{GridFrequencies[i]:0} Hz";
+        }
+
+        var peaks = wave.PreviewPeaks;
+        waveTops = new int[cachedPlot.Width];
+        waveBottoms = new int[cachedPlot.Width];
+        var centerY = cachedPlot.Top + (int)(cachedPlot.Height * 0.73);
+        var amplitudeScale = cachedPlot.Height * 0.18;
+        for (var x = 0; x < cachedPlot.Width; x++)
+        {
+            var start = Math.Clamp((int)((long)x * peaks.Count / cachedPlot.Width), 0, peaks.Count);
+            var end = Math.Clamp((int)((long)(x + 1) * peaks.Count / cachedPlot.Width), 0, peaks.Count);
+            if (end <= start)
+                end = Math.Min(start + 1, peaks.Count);
+            if (start >= end)
+            {
+                waveTops[x] = int.MinValue;
+                waveBottoms[x] = int.MinValue;
+                continue;
+            }
+
+            var minimum = 0f;
+            var maximum = 0f;
+            for (var index = start; index < end; index++)
+            {
+                minimum = Math.Min(minimum, peaks[index].Minimum);
+                maximum = Math.Max(maximum, peaks[index].Maximum);
+            }
+            waveTops[x] = centerY - (int)(maximum * amplitudeScale);
+            waveBottoms[x] = centerY - (int)(minimum * amplitudeScale);
+        }
+
+        pitchSegments = [];
+        PitchPoint? previous = null;
+        Point previousPoint = default;
+        foreach (var point in pitchContour)
+        {
+            if (point.FrequencyHz is < MinimumFrequencyHz or > MaximumFrequencyHz)
+            {
+                previous = null;
+                continue;
+            }
+
+            var current = new Point(TimeToX(point.TimeSeconds, cachedPlot), FrequencyToY(point.FrequencyHz, cachedPlot));
+            if (previous is not null && point.TimeSeconds - previous.TimeSeconds <= 0.11)
+                pitchSegments.Add((previousPoint, current));
+
+            previous = point;
+            previousPoint = current;
+        }
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -96,8 +228,10 @@ public sealed class AudioPitchPreviewPanel : Control
 
         var ratio = Math.Clamp((x - plot.Left) / (double)plot.Width, 0.0, 1.0);
         var targetSeconds = ratio * wave.DurationSeconds;
+        var previous = playbackPositionSeconds;
         playbackPositionSeconds = targetSeconds;
-        Invalidate();
+        InvalidatePlaybackCursor(previous);
+        InvalidatePlaybackCursor(targetSeconds);
         SeekRequested?.Invoke(this, targetSeconds);
     }
 
@@ -110,8 +244,7 @@ public sealed class AudioPitchPreviewPanel : Control
         e.Graphics.Clear(BackColor);
         if (wave is null || wave.Samples.Length == 0 || Width < 80 || Height < 80)
         {
-            using var emptyBrush = new SolidBrush(Color.Silver);
-            e.Graphics.DrawString("音源を選択すると波形とピッチカーブを表示します", Font, emptyBrush, 12, 12);
+            e.Graphics.DrawString("音源を選択すると波形とピッチカーブを表示します", Font, EmptyBrush, 12, 12);
             return;
         }
 
@@ -119,22 +252,20 @@ public sealed class AudioPitchPreviewPanel : Control
         if (plot.Width <= 0 || plot.Height <= 0)
             return;
 
-        using var gridPen = new Pen(Color.FromArgb(55, 120, 140, 165));
-        using var labelBrush = new SolidBrush(Color.FromArgb(185, 210, 220, 230));
-        foreach (var frequency in new[] { 55d, 110d, 220d, 440d, 880d })
+        if (plot != cachedPlot)
+            RebuildRenderCache();
+
+        for (var i = 0; i < gridYs.Length; i++)
         {
-            var y = FrequencyToY(frequency, plot);
-            e.Graphics.DrawLine(gridPen, plot.Left, y, plot.Right, y);
-            e.Graphics.DrawString($"{frequency:0} Hz", Font, labelBrush, 4, y - Font.Height / 2f);
+            e.Graphics.DrawLine(GridPen, plot.Left, gridYs[i], plot.Right, gridYs[i]);
+            e.Graphics.DrawString(gridLabels[i], Font, LabelBrush, 4, gridYs[i] - Font.Height / 2f);
         }
 
         DrawWaveform(e.Graphics, plot);
-        DrawPitchContour(e.Graphics, plot);
+        DrawPitchContour(e.Graphics);
         DrawPlaybackSeekOverlay(e.Graphics, plot);
-        using var legendBrush = new SolidBrush(Color.White);
-        e.Graphics.DrawString("振幅波形 (クリックでシーク)", Font, legendBrush, plot.Left, 5);
-        using var pitchBrush = new SolidBrush(Color.FromArgb(100, 235, 150));
-        e.Graphics.DrawString("F0 (推定ピッチ)", Font, pitchBrush, plot.Left + 172, 5);
+        e.Graphics.DrawString("振幅波形 (クリックでシーク)", Font, LegendBrush, plot.Left, 5);
+        e.Graphics.DrawString("F0 (推定ピッチ)", Font, PitchLegendBrush, plot.Left + 172, 5);
         var timeText = playbackPositionSeconds is { } pos
             ? $"{pos:0.0}s / {wave.DurationSeconds:0.0}s"
             : $"0 - {wave.DurationSeconds:0.0}s";
@@ -149,58 +280,19 @@ public sealed class AudioPitchPreviewPanel : Control
 
     private void DrawWaveform(Graphics graphics, Rectangle plot)
     {
-        var peaks = wave!.PreviewPeaks;
-        var centerY = plot.Top + (int)(plot.Height * 0.73);
-        var amplitudeScale = plot.Height * 0.18;
-        using var wavePen = new Pen(Color.FromArgb(105, 145, 190, 225));
-        for (var x = 0; x < plot.Width; x++)
+        var count = Math.Min(plot.Width, waveTops.Length);
+        for (var x = 0; x < count; x++)
         {
-            var start = Math.Clamp((int)((long)x * peaks.Count / plot.Width), 0, peaks.Count);
-            var end = Math.Clamp((int)((long)(x + 1) * peaks.Count / plot.Width), 0, peaks.Count);
-            if (end <= start)
-                end = Math.Min(start + 1, peaks.Count);
-            if (start >= end)
+            if (waveTops[x] == int.MinValue)
                 continue;
-
-            var minimum = 0f;
-            var maximum = 0f;
-            for (var index = start; index < end; index++)
-            {
-                minimum = Math.Min(minimum, peaks[index].Minimum);
-                maximum = Math.Max(maximum, peaks[index].Maximum);
-            }
-            var top = centerY - (int)(maximum * amplitudeScale);
-            var bottom = centerY - (int)(minimum * amplitudeScale);
-            graphics.DrawLine(wavePen, plot.Left + x, top, plot.Left + x, bottom);
+            graphics.DrawLine(WavePen, plot.Left + x, waveTops[x], plot.Left + x, waveBottoms[x]);
         }
     }
 
-    private void DrawPitchContour(Graphics graphics, Rectangle plot)
+    private void DrawPitchContour(Graphics graphics)
     {
-        if (pitchContour.Count == 0 || wave is null)
-            return;
-
-        using var pitchPen = new Pen(Color.FromArgb(100, 235, 150), 2f);
-        PitchPoint? previous = null;
-        foreach (var point in pitchContour)
-        {
-            if (point.FrequencyHz is < MinimumFrequencyHz or > MaximumFrequencyHz)
-            {
-                previous = null;
-                continue;
-            }
-
-            if (previous is not null && point.TimeSeconds - previous.TimeSeconds <= 0.11)
-            {
-                graphics.DrawLine(
-                    pitchPen,
-                    TimeToX(previous.TimeSeconds, plot),
-                    FrequencyToY(previous.FrequencyHz, plot),
-                    TimeToX(point.TimeSeconds, plot),
-                    FrequencyToY(point.FrequencyHz, plot));
-            }
-            previous = point;
-        }
+        foreach (var segment in pitchSegments)
+            graphics.DrawLine(PitchPen, segment.From, segment.To);
     }
 
     private void DrawPlaybackSeekOverlay(Graphics graphics, Rectangle plot)
@@ -211,20 +303,13 @@ public sealed class AudioPitchPreviewPanel : Control
         var cursorX = TimeToX(seconds, plot);
         var playedWidth = Math.Max(0, cursorX - plot.Left);
         if (playedWidth > 0)
-        {
-            using var playedBrush = new SolidBrush(Color.FromArgb(28, 255, 174, 66));
-            graphics.FillRectangle(playedBrush, plot.Left, plot.Top, playedWidth, plot.Height);
-        }
+            graphics.FillRectangle(PlayedBrush, plot.Left, plot.Top, playedWidth, plot.Height);
 
-        using var cursorPen = new Pen(Color.FromArgb(255, 174, 66), 2f);
-        graphics.DrawLine(cursorPen, cursorX, plot.Top, cursorX, plot.Bottom);
-        using var capBrush = new SolidBrush(Color.FromArgb(255, 174, 66));
-        graphics.FillPolygon(capBrush, new[]
-        {
-            new Point(cursorX - 5, plot.Top),
-            new Point(cursorX + 5, plot.Top),
-            new Point(cursorX, plot.Top + 7)
-        });
+        graphics.DrawLine(CursorPen, cursorX, plot.Top, cursorX, plot.Bottom);
+        capPoints[0] = new Point(cursorX - 5, plot.Top);
+        capPoints[1] = new Point(cursorX + 5, plot.Top);
+        capPoints[2] = new Point(cursorX, plot.Top + 7);
+        graphics.FillPolygon(CursorBrush, capPoints);
     }
 
     private int TimeToX(double seconds, Rectangle plot) =>
@@ -232,8 +317,7 @@ public sealed class AudioPitchPreviewPanel : Control
 
     private static int FrequencyToY(double frequencyHz, Rectangle plot)
     {
-        var normalized = (Math.Log(frequencyHz) - Math.Log(MinimumFrequencyHz))
-            / (Math.Log(MaximumFrequencyHz) - Math.Log(MinimumFrequencyHz));
+        var normalized = (Math.Log(frequencyHz) - LogMinimumFrequency) / LogFrequencyRange;
         return plot.Bottom - (int)Math.Round(normalized * plot.Height);
     }
 }

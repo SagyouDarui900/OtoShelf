@@ -10,6 +10,19 @@ public sealed record AudioFolderScanResult(
 
 public static class AudioLibraryScanner
 {
+    private sealed record CachedMetadata(
+        DateTime LastWriteUtc,
+        long Length,
+        double? DurationSeconds,
+        double? SampleRate,
+        int? BitsPerSample,
+        int? Channels,
+        bool? IsSupported,
+        string? StatusMessage);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, CachedMetadata> MetadataCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
     public static AudioFolderScanResult Scan(string rootPath, CancellationToken cancellationToken = default)
     {
         var root = Path.GetFullPath(rootPath);
@@ -73,6 +86,41 @@ public static class AudioLibraryScanner
     private static AudioSourceInfo ReadSource(string path)
     {
         var fullPath = Path.GetFullPath(path);
+
+        DateTime lastWriteUtc = default;
+        long length = -1;
+        var statSucceeded = false;
+        try
+        {
+            var info = new FileInfo(fullPath);
+            lastWriteUtc = info.LastWriteTimeUtc;
+            length = info.Length;
+            statSucceeded = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            statSucceeded = false;
+        }
+
+        if (statSucceeded
+            && MetadataCache.TryGetValue(fullPath, out var cached)
+            && cached.LastWriteUtc == lastWriteUtc
+            && cached.Length == length)
+        {
+            return new AudioSourceInfo
+            {
+                OriginalPath = fullPath,
+                ResolvedPath = fullPath,
+                FileName = Path.GetFileNameWithoutExtension(fullPath),
+                DurationSeconds = cached.DurationSeconds,
+                SampleRate = cached.SampleRate,
+                BitsPerSample = cached.BitsPerSample,
+                Channels = cached.Channels,
+                IsSupported = cached.IsSupported,
+                StatusMessage = cached.StatusMessage
+            };
+        }
+
         var source = new AudioSourceInfo
         {
             OriginalPath = fullPath,
@@ -81,6 +129,7 @@ public static class AudioLibraryScanner
             StatusMessage = "未検証"
         };
 
+        var readSucceeded = false;
         try
         {
             if (string.Equals(Path.GetExtension(fullPath), ".flac", StringComparison.OrdinalIgnoreCase))
@@ -128,11 +177,28 @@ public static class AudioLibraryScanner
                     ? "利用可能"
                     : supportedPcmFormat ? "WAVヘッダー不正" : "非対応形式";
             }
+
+            readSucceeded = true;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
         {
             source.IsSupported = false;
             source.StatusMessage = $"読み込み不可: {ErrorReporting.Describe(ex)}";
+        }
+
+        if (readSucceeded && statSucceeded)
+        {
+            if (MetadataCache.Count > 8192)
+                MetadataCache.Clear();
+            MetadataCache[fullPath] = new CachedMetadata(
+                lastWriteUtc,
+                length,
+                source.DurationSeconds,
+                source.SampleRate,
+                source.BitsPerSample,
+                source.Channels,
+                source.IsSupported,
+                source.StatusMessage);
         }
 
         return source;

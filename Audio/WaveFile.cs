@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using NAudio.Wave;
@@ -10,7 +11,10 @@ public readonly record struct WaveformPeak(float Minimum, float Maximum);
 public sealed class WaveFile
 {
     private const int MaximumPreviewBins = 8192;
-    private const int MaximumDetailedPreviewBins = 1_048_576;
+    // 1段1秒表示（WaveformPanelの下限。表示範囲は重なり込みで最大1.8秒）でも
+    // 表示ピクセル数を上回るよう524,288個とする。計算は最適化レビュー対応報告を参照。
+    // 概要ピークへの集約が従来の全走査と一致するよう、8192の倍数に保つこと。
+    private const int MaximumDetailedPreviewBins = 524_288;
     private const int MaximumFlacInitialCapacity = 16_777_216;
 
     private WaveFile(short channels, int sampleRate, short bitsPerSample, float[] samples)
@@ -19,8 +23,10 @@ public sealed class WaveFile
         SampleRate = sampleRate;
         BitsPerSample = bitsPerSample;
         Samples = samples;
-        PreviewPeaks = CreatePreviewPeaks(samples, MaximumPreviewBins);
-        DetailedPreviewPeaks = CreatePreviewPeaks(samples, MaximumDetailedPreviewBins);
+        // サンプル走査は詳細ピーク生成の1回だけにし、概要ピークは詳細ピークから集約する。
+        var detailedPeaks = CreatePreviewPeaks(samples, MaximumDetailedPreviewBins);
+        DetailedPreviewPeaks = detailedPeaks;
+        PreviewPeaks = AggregatePreviewPeaks(detailedPeaks, MaximumPreviewBins);
     }
 
     public short Channels { get; }
@@ -53,7 +59,8 @@ public sealed class WaveFile
         int byteRate = 0;
         short bitsPerSample = 0;
         short blockAlign = 0;
-        byte[]? data = null;
+        long dataOffset = -1;
+        long dataLength = 0;
 
         while (stream.Position + 8 <= riffEnd)
         {
@@ -82,9 +89,11 @@ public sealed class WaveFile
             {
                 if (chunkSize > int.MaxValue)
                     throw new InvalidDataException("WAVのdataチャンクが2GBを超えているため読み込めません。");
-                data = reader.ReadBytes((int)chunkSize);
-                if (data.Length != chunkSize)
-                    throw new InvalidDataException("WAVのdataチャンクが途中で終わっているため読み込めません。");
+                // dataチャンク全体をbyte[]へ読まず、位置と長さだけを記録して変換時にストリームから読む。
+                // 複数のdataチャンクがある場合は従来どおり最後のものを採用する。
+                dataOffset = stream.Position;
+                dataLength = chunkSize;
+                stream.Position += chunkSize;
             }
             else
             {
@@ -95,35 +104,80 @@ public sealed class WaveFile
                 stream.Position++;
         }
 
-        if (channels is < 1 or > 2 || sampleRate <= 0 || data is null)
+        if (channels is < 1 or > 2 || sampleRate <= 0 || dataOffset < 0)
             throw new InvalidDataException("WAVのフォーマット情報が不足しています。");
         if (bitsPerSample is not (8 or 16 or 24))
             throw new NotSupportedException("現在は8bit、16bit、24bit PCM WAVのみ対応しています。");
 
         var bytesPerSample = bitsPerSample / 8;
         var frameSize = bytesPerSample * channels;
-        if (blockAlign != frameSize || byteRate != (long)sampleRate * frameSize || data.Length == 0 || data.Length % frameSize != 0)
+        if (blockAlign != frameSize || byteRate != (long)sampleRate * frameSize || dataLength == 0 || dataLength % frameSize != 0)
             throw new InvalidDataException("WAVのブロックサイズまたは音声データが不正です。");
-        var frameCount = data.Length / frameSize;
+        var frameCount = (int)(dataLength / frameSize);
         var samples = new float[frameCount];
-        for (var frame = 0; frame < frameCount; frame++)
-        {
-            var sum = 0f;
-            for (var channel = 0; channel < channels; channel++)
-            {
-                var offset = frame * frameSize + channel * bytesPerSample;
-                sum += bitsPerSample switch
-                {
-                    8 => (data[offset] - 128) / 128f,
-                    16 => BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(offset, 2)) / 32768f,
-                    24 => ReadInt24LittleEndian(data.AsSpan(offset, 3)) / 8388608f,
-                    _ => throw new NotSupportedException()
-                };
-            }
-            samples[frame] = sum / channels;
-        }
+        ConvertDataChunk(stream, dataOffset, dataLength, channels, bitsPerSample, bytesPerSample, frameSize, samples);
 
         return new WaveFile(channels, sampleRate, bitsPerSample, samples);
+    }
+
+    /// <summary>
+    /// dataチャンクを固定長バッファで順に読み、モノラルfloat列へ変換する。
+    /// dataチャンク全体のbyte[]は保持しない。変換式とエラー挙動は従来の全読込方式と同じ。
+    /// </summary>
+    private static void ConvertDataChunk(
+        Stream stream,
+        long dataOffset,
+        long dataLength,
+        short channels,
+        short bitsPerSample,
+        int bytesPerSample,
+        int frameSize,
+        float[] samples)
+    {
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        try
+        {
+            stream.Position = dataOffset;
+            var framesPerChunk = buffer.Length / frameSize;
+            var remaining = dataLength;
+            var frameIndex = 0;
+            while (remaining > 0)
+            {
+                var byteCount = (int)Math.Min(remaining, (long)framesPerChunk * frameSize);
+                try
+                {
+                    stream.ReadExactly(buffer.AsSpan(0, byteCount));
+                }
+                catch (EndOfStreamException)
+                {
+                    throw new InvalidDataException("WAVのdataチャンクが途中で終わっているため読み込めません。");
+                }
+
+                var framesInChunk = byteCount / frameSize;
+                for (var frame = 0; frame < framesInChunk; frame++)
+                {
+                    var sum = 0f;
+                    for (var channel = 0; channel < channels; channel++)
+                    {
+                        var offset = frame * frameSize + channel * bytesPerSample;
+                        sum += bitsPerSample switch
+                        {
+                            8 => (buffer[offset] - 128) / 128f,
+                            16 => BinaryPrimitives.ReadInt16LittleEndian(buffer.AsSpan(offset, 2)) / 32768f,
+                            24 => ReadInt24LittleEndian(buffer.AsSpan(offset, 3)) / 8388608f,
+                            _ => throw new NotSupportedException()
+                        };
+                    }
+                    samples[frameIndex++] = sum / channels;
+                }
+
+                remaining -= byteCount;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     private static WaveFile LoadFlac(string path)
@@ -206,6 +260,32 @@ public sealed class WaveFile
             {
                 minimum = Math.Min(minimum, samples[index]);
                 maximum = Math.Max(maximum, samples[index]);
+            }
+            peaks[bin] = new WaveformPeak(minimum, maximum);
+        }
+
+        return peaks;
+    }
+
+    /// <summary>
+    /// 詳細ピークから概要ピークを集約する。詳細ピークの上限が概要ピーク上限の倍数であり、
+    /// サンプル数が詳細上限未満の場合は詳細ピークがサンプル単位になるため、
+    /// 集約結果は従来のサンプル全走査による概要ピークと一致する。
+    /// </summary>
+    private static WaveformPeak[] AggregatePreviewPeaks(WaveformPeak[] detailedPeaks, int maximumBinCount)
+    {
+        var binCount = Math.Min(maximumBinCount, detailedPeaks.Length);
+        var peaks = new WaveformPeak[binCount];
+        for (var bin = 0; bin < binCount; bin++)
+        {
+            var start = (int)((long)bin * detailedPeaks.Length / binCount);
+            var end = (int)((long)(bin + 1) * detailedPeaks.Length / binCount);
+            var minimum = float.MaxValue;
+            var maximum = float.MinValue;
+            for (var index = start; index < end; index++)
+            {
+                minimum = Math.Min(minimum, detailedPeaks[index].Minimum);
+                maximum = Math.Max(maximum, detailedPeaks[index].Maximum);
             }
             peaks[bin] = new WaveformPeak(minimum, maximum);
         }

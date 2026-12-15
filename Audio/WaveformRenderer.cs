@@ -2,6 +2,37 @@ namespace OnsoDb.Audio;
 
 internal static class WaveformRenderer
 {
+    private static readonly Dictionary<Color, SolidBrush> BrushCache = new();
+    private static readonly Dictionary<(Color Color, float Width), Pen> PenCache = new();
+    private static readonly System.Drawing.Drawing2D.GraphicsPath SharedPath = new();
+    private static PointF[]? upperBuffer;
+    private static PointF[]? lowerBuffer;
+    private static PointF[]? polygonBuffer;
+    private static int bufferWidth;
+
+    private static SolidBrush GetBrush(Color color)
+    {
+        if (!BrushCache.TryGetValue(color, out var brush))
+        {
+            brush = new SolidBrush(color);
+            BrushCache[color] = brush;
+        }
+
+        return brush;
+    }
+
+    private static Pen GetPen(Color color, float width = 1f)
+    {
+        var key = (color, width);
+        if (!PenCache.TryGetValue(key, out var pen))
+        {
+            pen = new Pen(color, width);
+            PenCache[key] = pen;
+        }
+
+        return pen;
+    }
+
     public static void Draw(
         Graphics graphics,
         Rectangle bounds,
@@ -20,9 +51,17 @@ internal static class WaveformRenderer
         var sampleCount = endIndex - startIndex;
         var centerY = bounds.Top + bounds.Height / 2f;
         var amplitudeScale = Math.Max(0, bounds.Height / 2f - 2);
-        var upperPoints = new PointF[bounds.Width];
-        var lowerPoints = new PointF[bounds.Width];
-        var polygonPoints = new PointF[bounds.Width * 2];
+        if (bufferWidth != bounds.Width || upperBuffer is null || lowerBuffer is null || polygonBuffer is null)
+        {
+            upperBuffer = new PointF[bounds.Width];
+            lowerBuffer = new PointF[bounds.Width];
+            polygonBuffer = new PointF[bounds.Width * 2];
+            bufferWidth = bounds.Width;
+        }
+
+        var upperPoints = upperBuffer;
+        var lowerPoints = lowerBuffer;
+        var polygonPoints = polygonBuffer;
 
         for (var x = 0; x < bounds.Width; x++)
         {
@@ -50,13 +89,12 @@ internal static class WaveformRenderer
         try
         {
             graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var path = new System.Drawing.Drawing2D.GraphicsPath();
-            path.AddPolygon(polygonPoints);
-            using var fill = new SolidBrush(fillColor);
-            using var outline = new Pen(outlineColor);
-            graphics.FillPath(fill, path);
+            SharedPath.Reset();
+            SharedPath.AddPolygon(polygonPoints);
+            graphics.FillPath(GetBrush(fillColor), SharedPath);
             if (bounds.Width > 1)
             {
+                var outline = GetPen(outlineColor);
                 graphics.DrawLines(outline, upperPoints);
                 graphics.DrawLines(outline, lowerPoints);
             }
@@ -66,7 +104,6 @@ internal static class WaveformRenderer
             graphics.SmoothingMode = smoothingMode;
         }
 
-        using var centerLine = new Pen(centerLineColor);
-        graphics.DrawLine(centerLine, bounds.Left, centerY, bounds.Right, centerY);
+        graphics.DrawLine(GetPen(centerLineColor), bounds.Left, centerY, bounds.Right, centerY);
     }
 }

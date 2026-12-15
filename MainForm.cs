@@ -93,7 +93,7 @@ public sealed class MainForm : Form
         playback.PositionChanged += OnPlaybackPositionChanged;
         playback.PlaybackEnded += OnPlaybackEnded;
         libraryWatcher.RescanRequested += () => RunObserved(RescanAudioFoldersAsync);
-        libraryWatcher.WatcherError += message => status.Text = message;
+        libraryWatcher.WatcherError += message => SetStatus(message);
         BuildUi();
         RefreshAudioSourceSelector(null);
         UpdateWindowTitle();
@@ -114,7 +114,7 @@ public sealed class MainForm : Form
         cutView.ClipGenerationRequested += RequestPhonemeClipGenerationAsync;
         cutView.PlayRequested += PlaySelection;
         cutView.StatusRefreshRequested += UpdateStatus;
-        cutView.StatusMessage += message => status.Text = message;
+        cutView.StatusMessage += message => SetStatus(message);
         cutView.NavBadgeRefreshRequested += UpdateNavWavBadge;
         cutView.GridSelectionSyncRequested += entryId => lyricView.SyncGridSelection(entryId);
         cutView.AudioSourceSelected += path => LoadAudioSource(path);
@@ -130,7 +130,7 @@ public sealed class MainForm : Form
         lyricView.PushUndoStateRequested += state => editHistory.Push(state);
         lyricView.UndoSnapshotRequested += PushUndo;
         lyricView.ProjectDirty += MarkProjectDirty;
-        lyricView.StatusMessage += message => status.Text = message;
+        lyricView.StatusMessage += message => SetStatus(message);
         lyricView.CommitLyricEditRequested += () => cutView.CommitPendingLyricEdit();
         lyricView.LyricProgressRefreshRequested += () => cutView.UpdateLyricProgress();
         lyricView.GridEntryEdited += entry =>
@@ -163,7 +163,7 @@ public sealed class MainForm : Form
                 listView.FocusFolderTree();
         };
         listView.UndoSnapshotRequested += PushUndo;
-        listView.StatusMessage += message => status.Text = message;
+        listView.StatusMessage += message => SetStatus(message);
         listView.RegisterFolderRequested += () => RunObserved(RegisterAudioFolderAsync);
         listView.RescanRequested += () => RunObserved(RescanAudioFoldersAsync);
         listView.MatchedPhonemeOpenRequested += OpenMatchedPhoneme;
@@ -177,6 +177,7 @@ public sealed class MainForm : Form
         listView.LibraryPathsDropped += paths => RunObserved(() => HandleDroppedLibraryPathsAsync(paths));
         listView.CommitLyricEditRequested += () => cutView.CommitPendingLyricEdit();
         listView.AudioSourceSelectorRefreshRequested += RefreshAudioSourceSelector;
+        listView.AudioSourceSelectorRefreshWithFolderRequested += RefreshAudioSourceSelectorWithFolder;
     }
 
     private void OpenMatchedPhoneme(AudioSourceInfo source, PhonemeEntry matchedPhoneme)
@@ -191,7 +192,7 @@ public sealed class MainForm : Form
         selectedPhonemeId = matchedPhoneme.Id;
         ApplyFilter(matchedPhoneme.Id);
         lyricView.SelectRow(matchedPhoneme.Id);
-        status.Text = $"音素「{matchedPhoneme.Pronunciation}」を音素一覧で選択しました。";
+        SetStatus($"音素「{matchedPhoneme.Pronunciation}」を音素一覧で選択しました。");
     }
 
     private void BuildUi()
@@ -301,6 +302,13 @@ public sealed class MainForm : Form
         listView.RefreshAudioSourceList(selectedPath);
     }
 
+    private void RefreshAudioSourceSelectorWithFolder(string? selectedPath, string? folderPath)
+    {
+        cutView.RefreshAudioSourceSelector(selectedPath);
+        listView.RefreshAudioFolderTree(folderPath);
+        listView.RefreshAudioSourceList(selectedPath);
+    }
+
     private void SelectAudioSourceControls(string? selectedPath, IReadOnlyCollection<string>? selectedListPaths = null)
     {
         cutView.SelectAudioSourceItem(selectedPath);
@@ -329,7 +337,7 @@ public sealed class MainForm : Form
     {
         if (project.AudioFolders.Count == 0)
         {
-            status.Text = "先に素材フォルダーを追加してください。";
+            SetStatus("先に素材フォルダーを追加してください。");
             return;
         }
 
@@ -341,7 +349,7 @@ public sealed class MainForm : Form
     private void ConfigureAudioFolderWatchers()
     {
         foreach (var error in libraryWatcher.Configure(project.AudioFolders))
-            status.Text = error;
+            SetStatus(error);
     }
 
     private void RunObserved(Func<Task> operation)
@@ -353,7 +361,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            status.Text = ErrorReporting.StatusText("処理に失敗しました", ex);
+            SetStatus(ErrorReporting.StatusText("処理に失敗しました", ex));
             return;
         }
 
@@ -361,7 +369,7 @@ public sealed class MainForm : Form
             completedTask =>
             {
                 if (completedTask.Exception?.GetBaseException() is { } error)
-                    PostToUi(() => status.Text = $"処理に失敗しました: {error.Message}");
+                    PostToUi(() => SetStatus($"処理に失敗しました: {error.Message}"));
             },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
@@ -388,7 +396,7 @@ public sealed class MainForm : Form
     {
         var scanProject = project;
         var cancellation = libraryWatcher.BeginScan();
-        status.Text = "素材フォルダーをスキャンしています…";
+        SetStatus("素材フォルダーをスキャンしています…");
 
         try
         {
@@ -400,13 +408,22 @@ public sealed class MainForm : Form
             var discovered = results.SelectMany(result => result.Sources).ToArray();
             var addedCount = 0;
             var metadataChanged = false;
+            var existingByPath = new Dictionary<string, AudioSourceInfo>(StringComparer.OrdinalIgnoreCase);
+            foreach (var source in project.AudioSources)
+            {
+                var key = AudioPaths.Normalize(source.ResolvedPath);
+                if (key.Length > 0 && !existingByPath.ContainsKey(key))
+                    existingByPath[key] = source;
+            }
+
             foreach (var scannedSource in discovered)
             {
-                var existing = project.AudioSources.FirstOrDefault(source =>
-                    SameAudioPath(source.ResolvedPath, scannedSource.ResolvedPath));
-                if (existing is null)
+                var scannedKey = AudioPaths.Normalize(scannedSource.ResolvedPath);
+                if (!existingByPath.TryGetValue(scannedKey, out var existing))
                 {
                     project.AudioSources.Add(scannedSource);
+                    if (scannedKey.Length > 0)
+                        existingByPath[scannedKey] = scannedSource;
                     addedCount++;
                     continue;
                 }
@@ -434,19 +451,17 @@ public sealed class MainForm : Form
             {
                 selectedFolder = project.AudioFolders.FirstOrDefault(folder => IsPathWithinFolder(selectedFolder, folder));
             }
-            RefreshAudioSourceSelector(activeAudioPath);
-            listView.RefreshAudioFolderTree(selectedFolder);
-            listView.RefreshAudioSourceList(activeAudioPath);
+            RefreshAudioSourceSelectorWithFolder(activeAudioPath, selectedFolder);
             var warningCount = results.Sum(result => result.Warnings.Count);
-            status.Text = warningCount == 0
+            SetStatus(warningCount == 0
                 ? $"スキャン完了: {discovered.Length}件を確認、新規{addedCount}件"
-                : $"スキャン完了: {discovered.Length}件を確認、新規{addedCount}件。警告{warningCount}件: {results.SelectMany(result => result.Warnings).First()}";
+                : $"スキャン完了: {discovered.Length}件を確認、新規{addedCount}件。警告{warningCount}件: {results.SelectMany(result => result.Warnings).First()}");
         }
         catch (OperationCanceledException)
         {
             if (libraryWatcher.IsCurrentScan(cancellation)
                 && ReferenceEquals(scanProject, project) && !IsDisposed)
-                status.Text = "素材フォルダーのスキャンをキャンセルしました。";
+                SetStatus("素材フォルダーのスキャンをキャンセルしました。");
         }
         finally
         {
@@ -492,7 +507,7 @@ public sealed class MainForm : Form
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
                 {
-                    status.Text = ErrorReporting.StatusText($"ドロップされた音声を読み込めませんでした: {Path.GetFileName(fullPath)}", ex);
+                    SetStatus(ErrorReporting.StatusText($"ドロップされた音声を読み込めませんでした: {Path.GetFileName(fullPath)}", ex));
                 }
             }
         }
@@ -507,15 +522,13 @@ public sealed class MainForm : Form
         else if (lastLoadedFile is not null)
         {
             RefreshAudioSourceSelector(lastLoadedFile);
-            listView.RefreshAudioFolderTree(listView.SelectedFolderPath);
-            listView.RefreshAudioSourceList(lastLoadedFile);
             var droppedStatus = addedFiles > 0
                 ? $"ドロップされた音声 {addedFiles} 件を追加しました。"
                 : $"音源を選択しました: {Path.GetFileName(lastLoadedFile)}";
             if (lastLoadedWave is not null)
-                LoadAudioSource(lastLoadedFile, lastLoadedWave, () => status.Text = droppedStatus);
+                LoadAudioSource(lastLoadedFile, lastLoadedWave, () => SetStatus(droppedStatus));
             else
-                LoadAudioSource(lastLoadedFile, () => status.Text = droppedStatus);
+                LoadAudioSource(lastLoadedFile, () => SetStatus(droppedStatus));
         }
     }
 
@@ -575,7 +588,7 @@ public sealed class MainForm : Form
         WaveFile loadedWave;
         try
         {
-            status.Text = $"音声を読み込んでいます: {Path.GetFileName(dialog.FileName)}";
+            SetStatus($"音声を読み込んでいます: {Path.GetFileName(dialog.FileName)}");
             loadedWave = await LoadWaveFileAsync(dialog.FileName, token);
         }
         catch (OperationCanceledException)
@@ -637,7 +650,7 @@ public sealed class MainForm : Form
         listView.ClearPreview();
         isDirty = false;
         ApplyFilter();
-        status.Text = "新しいキャラクターのプロジェクトを作成しました。音源を追加してください。";
+        SetStatus("新しいキャラクターのプロジェクトを作成しました。音源を追加してください。");
     }
 
     private void ShowPage(int index)
@@ -660,6 +673,8 @@ public sealed class MainForm : Form
         {
             workArea.ResumeLayout(performLayout: true);
         }
+
+        RefreshPlaybackPositionForPage(index);
 
         if (index == 0 && audioTimelineDirty)
         {
@@ -755,7 +770,7 @@ public sealed class MainForm : Form
 
             if (result.ErrorMessage is not null)
             {
-                PostToUi(() => status.Text = $"音素WAVの自動生成をスキップしました: {result.ErrorMessage}");
+                PostToUi(() => SetStatus($"音素WAVの自動生成をスキップしました: {result.ErrorMessage}"));
                 return;
             }
 
@@ -769,7 +784,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            PostToUi(() => status.Text = ErrorReporting.StatusText("音素WAVの自動生成をスキップしました", ex));
+            PostToUi(() => SetStatus(ErrorReporting.StatusText("音素WAVの自動生成をスキップしました", ex)));
         }
     }
 
@@ -813,7 +828,7 @@ public sealed class MainForm : Form
 
         if (result.ErrorMessage is not null)
         {
-            status.Text = $"音素WAVの自動生成をスキップしました: {result.ErrorMessage}";
+            SetStatus($"音素WAVの自動生成をスキップしました: {result.ErrorMessage}");
             return;
         }
 
@@ -848,16 +863,20 @@ public sealed class MainForm : Form
         var path = GetNavDragFilePath();
         if (string.IsNullOrWhiteSpace(path))
         {
-            navIcon.Image = navWaveImageDisabled;
-            navFileLabel.Text = "未選択";
+            if (!ReferenceEquals(navIcon.Image, navWaveImageDisabled))
+                navIcon.Image = navWaveImageDisabled;
+            if (!string.Equals(navFileLabel.Text, "未選択", StringComparison.Ordinal))
+                navFileLabel.Text = "未選択";
             uiToolTip.SetToolTip(navIcon, "切り出し済みまたは開いている音声をDAWへドラッグできます");
             uiToolTip.SetToolTip(navFileLabel, string.Empty);
             return;
         }
 
         var fileName = Path.GetFileName(path);
-        navIcon.Image = navWaveImage;
-        navFileLabel.Text = fileName;
+        if (!ReferenceEquals(navIcon.Image, navWaveImage))
+            navIcon.Image = navWaveImage;
+        if (!string.Equals(navFileLabel.Text, fileName, StringComparison.Ordinal))
+            navFileLabel.Text = fileName;
         var tip = $"DAWへドラッグ＆ドロップ: {fileName}";
         uiToolTip.SetToolTip(navIcon, tip);
         uiToolTip.SetToolTip(navFileLabel, tip);
@@ -943,7 +962,7 @@ public sealed class MainForm : Form
                 MarkProjectDirty();
                 ApplyFilter();
             }
-            status.Text = $"DAWへ音声ファイルを渡しました: {Path.GetFileName(path)}";
+            SetStatus($"DAWへ音声ファイルを渡しました: {Path.GetFileName(path)}");
         }
     }
 
@@ -1154,7 +1173,7 @@ public sealed class MainForm : Form
         else
         {
             lyricView.PhonemeTableDirty = true;
-            status.Text = $"登録音素: {project.Phonemes.Count} 件";
+            SetStatus($"登録音素: {project.Phonemes.Count} 件");
         }
 
         UpdateNavWavBadge();
@@ -1237,11 +1256,11 @@ public sealed class MainForm : Form
         isDirty = loadResult.ImportedFromNativeJson;
         ApplyFilter();
         if (!audioLoaded && !string.IsNullOrEmpty(audioPath))
-            status.Text = audioLoadError is null
+            SetStatus(audioLoadError is null
                 ? "音声ファイルが見つかりません。音素データは保持されています。"
-                : $"音声を読み込めませんでした。音素データは保持されています。{audioLoadError}";
+                : $"音声を読み込めませんでした。音素データは保持されています。{audioLoadError}");
         else if (loadResult.ImportedFromNativeJson)
-            status.Text = $"音素DB形式JSONを読み込みました（{project.AudioSources.Count}音声 / {project.Phonemes.Count}音素）。元ファイルは変更しません。";
+            SetStatus($"音素DB形式JSONを読み込みました（{project.AudioSources.Count}音声 / {project.Phonemes.Count}音素）。元ファイルは変更しません。");
         else
             UpdateStatus();
         UpdateWindowTitle();
@@ -1307,9 +1326,9 @@ public sealed class MainForm : Form
 
         isDirty = true;
         ApplyFilter();
-        status.Text = audioLoadError is null
+        SetStatus(audioLoadError is null
             ? $"音素DB形式JSONを読み込みました（{project.AudioSources.Count}音声 / {project.Phonemes.Count}音素）。元ファイルは変更していません。"
-            : $"音素DB形式JSONを読み込みました。音声を読み込めません: {audioLoadError}";
+            : $"音素DB形式JSONを読み込みました。音声を読み込めません: {audioLoadError}");
         UpdateWindowTitle();
         if (listView.PitchPreviewVisible)
             listView.ShowActiveAudioPitchPreview();
@@ -1389,13 +1408,13 @@ public sealed class MainForm : Form
             CleanupProjectStaleClipsSafely();
             isDirty = false;
             UpdateWindowTitle();
-            status.Text = silent ? "自動保存しました" : "保存しました";
+            SetStatus(silent ? "自動保存しました" : "保存しました");
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
             if (silent)
-                status.Text = ErrorReporting.StatusText("自動保存に失敗しました", ex);
+                SetStatus(ErrorReporting.StatusText("自動保存に失敗しました", ex));
             else
                 ErrorReporting.ShowError(this, "プロジェクトを保存できませんでした", ex, "保存エラー");
             return false;
@@ -1420,7 +1439,7 @@ public sealed class MainForm : Form
         try
         {
             NativeProjectExporter.Export(project, dialog.FileName);
-            status.Text = $"音素DB形式JSONで書き出しました: {dialog.FileName}";
+            SetStatus($"音素DB形式JSONで書き出しました: {dialog.FileName}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException)
         {
@@ -1443,7 +1462,7 @@ public sealed class MainForm : Form
         lyricIndex = session.FindNextUnassignedLyricPosition();
         cutView.UpdateLyricProgress();
         ApplyFilter(forcePopulateTable: activePageIndex == 1);
-        status.Text = "設定を保存しました。";
+        SetStatus("設定を保存しました。");
     }
 
     private void OpenCharacterAnalyticsDialog()
@@ -1579,7 +1598,7 @@ public sealed class MainForm : Form
             {
                 AppLog.Write("settings", ex, "最近使ったプロジェクトを保存できませんでした");
             }
-            status.Text = $"プロジェクトファイルが見つからないため履歴から除きました: {Path.GetFileName(path)}";
+            SetStatus($"プロジェクトファイルが見つからないため履歴から除きました: {Path.GetFileName(path)}");
             return;
         }
 
@@ -1640,6 +1659,12 @@ public sealed class MainForm : Form
         base.Dispose(disposing);
     }
 
+    private void SetStatus(string message)
+    {
+        if (!string.Equals(status.Text, message, StringComparison.Ordinal))
+            status.Text = message;
+    }
+
     private void UpdateWindowTitle()
     {
         var projectName = !string.IsNullOrWhiteSpace(project.Name)
@@ -1651,18 +1676,20 @@ public sealed class MainForm : Form
         var audioPart = string.IsNullOrWhiteSpace(activeAudioPath)
             ? string.Empty
             : $" [{Path.GetFileName(activeAudioPath)}]";
-        Text = string.IsNullOrWhiteSpace(projectName)
+        var title = string.IsNullOrWhiteSpace(projectName)
             ? $"OtoShelf{dirtyMark}{audioPart}"
             : $"OtoShelf - {projectName}{dirtyMark}{audioPart}";
+        if (!string.Equals(Text, title, StringComparison.Ordinal))
+            Text = title;
     }
 
     private void UpdateStatus()
     {
-        status.Text = wave is null
+        SetStatus(wave is null
             ? project.AudioSources.Count == 0
                 ? "プロジェクトを開くか、音源を追加してください（Ctrl+F）"
                 : "音源を選択してください"
-            : $"選択範囲: {cutView.SelectionStart:0.000}s - {cutView.SelectionEnd:0.000}s / {wave.DurationSeconds:0.000}s";
+            : $"選択範囲: {cutView.SelectionStart:0.000}s - {cutView.SelectionEnd:0.000}s / {wave.DurationSeconds:0.000}s");
         UpdateWindowTitle();
     }
 
@@ -1671,7 +1698,7 @@ public sealed class MainForm : Form
         var sourcePath = activeAudioPath ?? project.AudioFilePath;
         if (sourcePath is null || !File.Exists(sourcePath) || cutView.SelectionEnd <= cutView.SelectionStart)
         {
-            status.Text = "再生する音声ファイルまたは範囲を選択してください。";
+            SetStatus("再生する音声ファイルまたは範囲を選択してください。");
             return;
         }
 
@@ -1714,7 +1741,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            status.Text = $"音声を読み込めませんでした。音素情報は保持されています。{ErrorReporting.Describe(ex)}";
+            SetStatus($"音声を読み込めませんでした。音素情報は保持されています。{ErrorReporting.Describe(ex)}");
             AppLog.Write("audio-load", ex);
             return new AudioLoadResult(false, false, ErrorReporting.Describe(ex), false);
         }
@@ -1752,12 +1779,12 @@ public sealed class MainForm : Form
             wave = null;
             cutView.ClearWave($"音声ファイルが見つかりません: {Path.GetFileName(fullPath)}");
             ApplyFilter();
-            status.Text = "音声ファイルが見つかりません。音素情報は保持されています。";
+            SetStatus("音声ファイルが見つかりません。音素情報は保持されています。");
             afterLoad?.Invoke();
             return new AudioLoadResult(false, true, null, false);
         }
 
-        status.Text = $"音声を読み込んでいます: {Path.GetFileName(fullPath)}";
+        SetStatus($"音声を読み込んでいます: {Path.GetFileName(fullPath)}");
         WaveFile loadedWave;
         try
         {
@@ -1778,7 +1805,7 @@ public sealed class MainForm : Form
             wave = null;
             cutView.ClearWave($"音声を読み込めません: {Path.GetFileName(fullPath)}");
             ApplyFilter();
-            status.Text = $"音声を読み込めませんでした。音素情報は保持されています。{ErrorReporting.Describe(ex)}";
+            SetStatus($"音声を読み込めませんでした。音素情報は保持されています。{ErrorReporting.Describe(ex)}");
             AppLog.Write("audio-load", ex);
             afterLoad?.Invoke();
             return new AudioLoadResult(false, false, ErrorReporting.Describe(ex), false);
@@ -1851,7 +1878,7 @@ public sealed class MainForm : Form
                 entry.ExportedAudioPath = Path.GetFullPath(dialog.FileName);
                 isDirty = true;
             }
-            status.Text = $"WAVを書き出しました。REAPER等へ読み込めます: {dialog.FileName}";
+            SetStatus($"WAVを書き出しました。REAPER等へ読み込めます: {dialog.FileName}");
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException or COMException)
         {
@@ -1876,7 +1903,7 @@ public sealed class MainForm : Form
             : string.IsNullOrWhiteSpace(source.ResolvedPath) ? source.OriginalPath : source.ResolvedPath;
         if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
         {
-            status.Text = "再生できる音源を選択してください。";
+            SetStatus("再生できる音源を選択してください。");
             return;
         }
 
@@ -1886,7 +1913,7 @@ public sealed class MainForm : Form
             listView.SetPlayButtonPlaying(true);
             if (SameAudioPath(sourcePath, activeAudioPath) || SameAudioPath(sourcePath, listView.SelectedLibrarySource?.ResolvedPath))
                 listView.SetPitchPlaybackPosition(clampedStart);
-            status.Text = $"再生中: {Path.GetFileName(sourcePath)}";
+            SetStatus($"再生中: {Path.GetFileName(sourcePath)}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or COMException)
         {
@@ -1928,7 +1955,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            status.Text = ErrorReporting.StatusText("古い切り出しWAVの削除をスキップしました", ex);
+            SetStatus(ErrorReporting.StatusText("古い切り出しWAVの削除をスキップしました", ex));
         }
     }
 
@@ -1947,7 +1974,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            status.Text = ErrorReporting.StatusText("切り出しWAVキャッシュの整理をスキップしました", ex);
+            SetStatus(ErrorReporting.StatusText("切り出しWAVキャッシュの整理をスキップしました", ex));
         }
     }
 
@@ -1955,7 +1982,7 @@ public sealed class MainForm : Form
     {
         if (!appSettings.OrganizeClipsByProject)
         {
-            status.Text = "他プロジェクトとの混在を防ぐため、「プロジェクトごとにフォルダーを分ける」が有効な場合のみ自動一括整理を実行します。";
+            SetStatus("他プロジェクトとの混在を防ぐため、「プロジェクトごとにフォルダーを分ける」が有効な場合のみ自動一括整理を実行します。");
             return;
         }
 
@@ -1967,7 +1994,7 @@ public sealed class MainForm : Form
                 project.Phonemes,
                 project.AudioSources.SelectMany(s => new[] { s.ResolvedPath, s.OriginalPath }));
             clipService.Clear();
-            status.Text = $"不要な切り出しWAVキャッシュを {removed} 件削除しました。";
+            SetStatus($"不要な切り出しWAVキャッシュを {removed} 件削除しました。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -1985,9 +2012,30 @@ public sealed class MainForm : Form
 
     private void OnPlaybackPositionChanged(double currentSeconds)
     {
-        if (playback.ListPlaybackPath is null || SameAudioPath(playback.ListPlaybackPath, activeAudioPath))
+        if (activePageIndex == 0
+            && (playback.ListPlaybackPath is null || SameAudioPath(playback.ListPlaybackPath, activeAudioPath)))
             cutView.SetWaveformPlaybackPosition(currentSeconds);
-        if (playback.ListPlaybackPath is not null
+        if (activePageIndex == 2
+            && playback.ListPlaybackPath is not null
+            && (SameAudioPath(playback.ListPlaybackPath, activeAudioPath)
+                || SameAudioPath(playback.ListPlaybackPath, listView.SelectedLibrarySource?.ResolvedPath)))
+        {
+            listView.SetPitchPlaybackPosition(currentSeconds);
+        }
+    }
+
+    private void RefreshPlaybackPositionForPage(int pageIndex)
+    {
+        if (playback.CurrentPositionSeconds is not { } currentSeconds)
+            return;
+
+        if (pageIndex == 0
+            && (playback.ListPlaybackPath is null || SameAudioPath(playback.ListPlaybackPath, activeAudioPath)))
+        {
+            cutView.SetWaveformPlaybackPosition(currentSeconds);
+        }
+        else if (pageIndex == 2
+            && playback.ListPlaybackPath is not null
             && (SameAudioPath(playback.ListPlaybackPath, activeAudioPath)
                 || SameAudioPath(playback.ListPlaybackPath, listView.SelectedLibrarySource?.ResolvedPath)))
         {

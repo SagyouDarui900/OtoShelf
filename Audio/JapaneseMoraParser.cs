@@ -50,6 +50,20 @@ public static class JapaneseMoraParser
 
     private static readonly Dictionary<char, string> Vowels = CreateVowelMap();
 
+    private static readonly HashSet<string> ConsonantCodeSet = CreateConsonantCodeSet();
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<string>> ExpandConsonantCache =
+        new(StringComparer.Ordinal);
+
+    private static HashSet<string> CreateConsonantCodeSet()
+    {
+        var set = new HashSet<string>(Consonants.Values, StringComparer.OrdinalIgnoreCase)
+        {
+            "n", "q", "dj", "dz"
+        };
+        return set;
+    }
+
     public static IReadOnlyList<MoraUnit> Parse(string? lyrics) =>
         Parse(lyrics, includeAllCharacters: false);
 
@@ -152,6 +166,19 @@ public static class JapaneseMoraParser
 
     public static string ToHiragana(string value)
     {
+        var needsConversion = false;
+        foreach (var character in value)
+        {
+            if (character is >= '\u30A1' and <= '\u30F6')
+            {
+                needsConversion = true;
+                break;
+            }
+        }
+
+        if (!needsConversion)
+            return value;
+
         var builder = new StringBuilder(value.Length);
         foreach (var character in value)
         {
@@ -185,10 +212,13 @@ public static class JapaneseMoraParser
         if (normalized.Length == 0)
             return [];
 
-        if (Consonants.Values.Contains(normalized, StringComparer.OrdinalIgnoreCase)
-            || normalized is "n" or "q" or "dj" or "dz")
+        if (ExpandConsonantCache.TryGetValue(normalized, out var cached))
+            return cached;
+
+        IReadOnlyList<string> result;
+        if (ConsonantCodeSet.Contains(normalized))
         {
-            return normalized switch
+            result = normalized switch
             {
                 "sh" => ["sh", "s"],
                 "ch" => ["ch", "t"],
@@ -203,8 +233,15 @@ public static class JapaneseMoraParser
                 _ => [normalized]
             };
         }
+        else
+        {
+            result = GetConsonantVariants(normalized);
+        }
 
-        return GetConsonantVariants(normalized);
+        if (ExpandConsonantCache.Count > 512)
+            ExpandConsonantCache.Clear();
+        ExpandConsonantCache[normalized] = result;
+        return result;
     }
 
     public static MoraicNasalAllophone GetMoraicNasalAllophone(string? nextConsonant, string? nextVowel = null)

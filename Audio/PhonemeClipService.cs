@@ -63,14 +63,18 @@ public sealed class PhonemeClipService : IDisposable
         if (TryGetCachedClip(snapshot) is { } cachedPath)
             return new PhonemeClipResult(cachedPath, null, null, FromCache: true);
 
-        await generationGate.WaitAsync(cancellationToken);
+        await generationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (TryGetCachedClip(snapshot) is { } doubleCheckedPath)
                 return new PhonemeClipResult(doubleCheckedPath, null, null, FromCache: true);
 
-            return GenerateCore(snapshot, cancellationToken);
+            // デコードと書き出しはワーカースレッドで実行し、UIスレッドを止めない。
+            // セマフォは生成完了まで保持されるため直列化は維持され、
+            // 完了通知は呼び出し側がUIへ戻して処理する既存経路のままである。
+            return await Task.Run(() => GenerateCore(snapshot, cancellationToken), cancellationToken)
+                .ConfigureAwait(false);
         }
         finally
         {

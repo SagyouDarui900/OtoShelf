@@ -15,7 +15,10 @@
 ## ダウンロード
 
 - 最新版: v0.1.0（更新履歴は [CHANGELOG.md](CHANGELOG.md) を参照）
-- [GitHub Releases](https://github.com/SagyouDarui900/OtoShelf/releases) からZIPを取得し、任意のフォルダーに展開して `OtoShelf.exe` を起動します。自己完結型の単一ファイル配布のため、.NETランタイムの導入は不要です。
+- [GitHub Releases](https://github.com/SagyouDarui900/OtoShelf/releases) からZIPを取得し、任意のフォルダーに展開して `OtoShelf.exe` を起動します。配布ZIPは次の2種類です。
+  - 自己完結型（例: `OtoShelf-v0.1.0-win-x64.zip`）: .NETランタイムを含んだ単一ファイル配布です。追加の導入なしで起動できます。
+  - フレームワーク依存型（例: `OtoShelf-v0.1.0-win-x64-framework-dependent.zip`）: `OtoShelf.exe` とDLL群の配布です。起動には [.NET 8 Desktop Runtime（x64）](https://dotnet.microsoft.com/download/dotnet/8.0) の導入が必要です。リンク先のダウンロードページで「.NET Desktop Runtime 8.x」の Windows x64 を取得して導入してください。
+  - どちらを選ぶか迷う場合は、追加の導入が不要な自己完結型を選んでください。すでに .NET 8 Desktop Runtime を導入済みの場合は、サイズの小さいフレームワーク依存型でも起動できます。
 - 動作環境: Windows 10 / 11（64bit）
 - FLACの読み込みには Windows Media Foundation のFLACデコード対応が必要です。Windows N版では Media Feature Pack の導入が必要です。
 - コード署名がないため、初回起動時に Windows SmartScreen の警告が表示される場合があります。「詳細情報」を選択し、「実行」を押すと起動できます。

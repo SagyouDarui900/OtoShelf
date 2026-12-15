@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Collections.Concurrent;
+
 namespace OnsoDb.Audio;
 
 public sealed record PitchPoint(double TimeSeconds, double FrequencyHz);
@@ -8,6 +11,9 @@ public static class PitchEstimator
     private const int MaximumContourPoints = 2400;
     private const double YinThreshold = 0.10;
     private const double MaximumNormalizedDifference = 0.45;
+    private const int MaximumCachedHannWindows = 64;
+
+    private static readonly ConcurrentDictionary<int, double[]> HannWindows = new();
 
     public static double? EstimatePitchHz(WaveFile wave, double startSeconds, double endSeconds)
     {
@@ -17,7 +23,9 @@ public static class PitchEstimator
 
         var firstSourceSample = Math.Clamp((int)(startSeconds * wave.SampleRate), 0, wave.Samples.Length);
         var lastSourceSample = Math.Clamp((int)(endSeconds * wave.SampleRate), firstSourceSample, wave.Samples.Length);
-        var stride = Math.Max(1, (int)Math.Ceiling(wave.SampleRate / 48000d));
+        // 16kHz程度へ間引く。F0の上限1000Hzに対して十分な分解能を保ちつつ、
+        // フレーム長とラグ数がともに約1/3になるため内側ループは約1/9になる。
+        var stride = Math.Max(1, (int)Math.Ceiling(wave.SampleRate / 16000d));
         var pitchSampleRate = wave.SampleRate / (double)stride;
         var availableSamples = (lastSourceSample - firstSourceSample) / stride;
         var frameLength = Math.Min(availableSamples, (int)(pitchSampleRate / 10));
@@ -32,9 +40,10 @@ public static class PitchEstimator
         var frameStarts = SelectFrameStarts(availableSamples, frameLength);
         var yinEstimates = new List<double>(frameStarts.Count);
         var correlationEstimates = new List<double>(frameStarts.Count);
+        using var buffers = new FrameBuffers(frameLength, maximumLag);
         foreach (var frameStart in frameStarts)
         {
-            var yinEstimate = EstimateFrameYin(
+            var (yinEstimate, correlationEstimate) = EstimateFrame(
                 wave.Samples,
                 firstSourceSample,
                 frameStart,
@@ -42,19 +51,10 @@ public static class PitchEstimator
                 frameLength,
                 pitchSampleRate,
                 minimumLag,
-                maximumLag);
+                maximumLag,
+                buffers);
             if (yinEstimate.HasValue)
                 yinEstimates.Add(yinEstimate.Value);
-
-            var correlationEstimate = EstimateFrameAutocorrelation(
-                wave.Samples,
-                firstSourceSample,
-                frameStart,
-                stride,
-                frameLength,
-                pitchSampleRate,
-                minimumLag,
-                maximumLag);
             if (correlationEstimate.HasValue)
                 correlationEstimates.Add(correlationEstimate.Value);
         }
@@ -89,13 +89,12 @@ public static class PitchEstimator
             hopLength = Math.Max(hopLength, (int)Math.Ceiling(lastStart / (double)(MaximumContourPoints - 1)));
 
         var points = new List<PitchPoint>(Math.Min(frameCount, MaximumContourPoints));
+        using var buffers = new FrameBuffers(frameLength, maximumLag);
         for (var frameStart = 0; frameStart <= lastStart; frameStart += hopLength)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var yinEstimate = EstimateFrameYin(
-                wave.Samples, 0, frameStart, stride, frameLength, pitchSampleRate, minimumLag, maximumLag);
-            var correlationEstimate = EstimateFrameAutocorrelation(
-                wave.Samples, 0, frameStart, stride, frameLength, pitchSampleRate, minimumLag, maximumLag);
+            var (yinEstimate, correlationEstimate) = EstimateFrame(
+                wave.Samples, 0, frameStart, stride, frameLength, pitchSampleRate, minimumLag, maximumLag, buffers);
             var frequency = SelectFrameEstimate(yinEstimate, correlationEstimate);
             if (frequency.HasValue)
                 points.Add(new PitchPoint((frameStart + frameLength / 2d) / pitchSampleRate, frequency.Value));
@@ -147,7 +146,17 @@ public static class PitchEstimator
         return starts;
     }
 
-    private static double? EstimateFrameYin(
+    /// <summary>
+    /// 1フレーム分のYIN推定と自己相関推定を1回の走査で求める。
+    /// Hann窓を掛けたフレームについてラグごとの積和 cross(τ) を計算し、
+    /// 二乗和の累積（prefix）から E_left(τ)、E_right(τ) を得る。
+    /// YINの差分関数は恒等式 d(τ) = E_left(τ) + E_right(τ) − 2·cross(τ) で導出し、
+    /// 自己相関係数は cross(τ) / sqrt(E_left(τ)·E_right(τ)) とする。
+    /// 自己相関側は従来と同じ窓付きフレームの積和を使うため推定値は実質変わらず
+    /// （二乗和を累積から得ることによる浮動小数点の加算順序の差のみ）、
+    /// YIN側は窓付きフレームに対する差分関数になる（境界事例でわずかに変わり得る）。
+    /// </summary>
+    private static (double? Yin, double? Correlation) EstimateFrame(
         float[] samples,
         int firstSourceSample,
         int frameStart,
@@ -155,40 +164,63 @@ public static class PitchEstimator
         int frameLength,
         double sampleRate,
         int minimumLag,
-        int maximumLag)
+        int maximumLag,
+        FrameBuffers buffers)
     {
         var mean = 0d;
         for (var i = 0; i < frameLength; i++)
             mean += samples[firstSourceSample + (frameStart + i) * stride];
         mean /= frameLength;
 
-        var frame = new double[frameLength];
-        var frameEnergy = 0d;
+        var window = GetHannWindow(frameLength);
+        var frame = buffers.Frame;
+        var prefixEnergies = buffers.PrefixEnergies;
+        prefixEnergies[0] = 0;
         for (var i = 0; i < frameLength; i++)
         {
-            frame[i] = samples[firstSourceSample + (frameStart + i) * stride] - mean;
-            frameEnergy += frame[i] * frame[i];
+            frame[i] = (samples[firstSourceSample + (frameStart + i) * stride] - mean) * window[i];
+            prefixEnergies[i + 1] = prefixEnergies[i] + frame[i] * frame[i];
         }
-        if (frameEnergy <= double.Epsilon)
-            return null;
 
-        var normalizedDifference = new double[maximumLag + 1];
+        var totalEnergy = prefixEnergies[frameLength];
+        if (totalEnergy <= double.Epsilon)
+            return (null, null);
+
+        var normalizedDifference = buffers.NormalizedDifferences;
+        var correlations = buffers.Correlations;
         var cumulativeDifference = 0d;
         for (var lag = 1; lag <= maximumLag; lag++)
         {
-            var difference = 0d;
+            var cross = 0d;
             for (var i = 0; i < frameLength - lag; i++)
-            {
-                var delta = frame[i] - frame[i + lag];
-                difference += delta * delta;
-            }
+                cross += frame[i] * frame[i + lag];
 
+            var leftEnergy = prefixEnergies[frameLength - lag];
+            var rightEnergy = totalEnergy - prefixEnergies[lag];
+
+            var difference = leftEnergy + rightEnergy - 2 * cross;
+            if (difference < 0)
+                difference = 0;
             cumulativeDifference += difference;
             normalizedDifference[lag] = cumulativeDifference <= double.Epsilon
                 ? 1
                 : difference * lag / cumulativeDifference;
+
+            var energy = Math.Sqrt(leftEnergy * rightEnergy);
+            correlations[lag] = energy <= double.Epsilon ? 0 : cross / energy;
         }
 
+        var yinEstimate = SelectYinEstimate(normalizedDifference, sampleRate, minimumLag, maximumLag);
+        var correlationEstimate = SelectCorrelationEstimate(correlations, sampleRate, minimumLag, maximumLag);
+        return (yinEstimate, correlationEstimate);
+    }
+
+    private static double? SelectYinEstimate(
+        double[] normalizedDifference,
+        double sampleRate,
+        int minimumLag,
+        int maximumLag)
+    {
         var bestLag = -1;
         for (var lag = minimumLag; lag < maximumLag; lag++)
         {
@@ -226,48 +258,12 @@ public static class PitchEstimator
         return frequency is >= 50 and <= 1000 ? frequency : null;
     }
 
-    private static double? EstimateFrameAutocorrelation(
-        float[] samples,
-        int firstSourceSample,
-        int frameStart,
-        int stride,
-        int frameLength,
+    private static double? SelectCorrelationEstimate(
+        double[] correlations,
         double sampleRate,
         int minimumLag,
         int maximumLag)
     {
-        var mean = 0d;
-        for (var i = 0; i < frameLength; i++)
-            mean += samples[firstSourceSample + (frameStart + i) * stride];
-        mean /= frameLength;
-
-        var frame = new double[frameLength];
-        var denominator = Math.Max(1, frameLength - 1);
-        for (var i = 0; i < frameLength; i++)
-        {
-            var window = 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / denominator);
-            frame[i] = (samples[firstSourceSample + (frameStart + i) * stride] - mean) * window;
-        }
-
-        var correlations = new double[maximumLag + 1];
-        for (var lag = minimumLag; lag <= maximumLag; lag++)
-        {
-            double cross = 0;
-            double leftEnergy = 0;
-            double rightEnergy = 0;
-            for (var i = 0; i < frameLength - lag; i++)
-            {
-                var left = frame[i];
-                var right = frame[i + lag];
-                cross += left * right;
-                leftEnergy += left * left;
-                rightEnergy += right * right;
-            }
-
-            var energy = Math.Sqrt(leftEnergy * rightEnergy);
-            correlations[lag] = energy <= double.Epsilon ? 0 : cross / energy;
-        }
-
         var bestLag = -1;
         var bestCorrelation = 0.45;
         for (var lag = minimumLag + 1; lag < maximumLag; lag++)
@@ -290,5 +286,47 @@ public static class PitchEstimator
             : Math.Clamp(0.5 * (correlations[bestLag - 1] - correlations[bestLag + 1]) / peakCurvature, -1, 1);
         var frequency = sampleRate / (bestLag + adjustment);
         return frequency is >= 50 and <= 1000 ? frequency : null;
+    }
+
+    private static double[] GetHannWindow(int frameLength)
+    {
+        if (HannWindows.TryGetValue(frameLength, out var cached))
+            return cached;
+
+        var window = new double[frameLength];
+        var denominator = Math.Max(1, frameLength - 1);
+        for (var i = 0; i < frameLength; i++)
+            window[i] = 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / denominator);
+
+        // フレーム長は選択長で変わるため、キャッシュ件数に上限を設ける。
+        // 上限を超えた場合はキャッシュせず、この呼び出し内でのみ使う。
+        if (HannWindows.Count < MaximumCachedHannWindows)
+            HannWindows.TryAdd(frameLength, window);
+        return window;
+    }
+
+    /// <summary>フレーム処理で使う作業配列をArrayPoolから借り、呼び出し単位で再利用する。</summary>
+    private sealed class FrameBuffers : IDisposable
+    {
+        public FrameBuffers(int frameLength, int maximumLag)
+        {
+            Frame = ArrayPool<double>.Shared.Rent(frameLength);
+            PrefixEnergies = ArrayPool<double>.Shared.Rent(frameLength + 1);
+            NormalizedDifferences = ArrayPool<double>.Shared.Rent(maximumLag + 1);
+            Correlations = ArrayPool<double>.Shared.Rent(maximumLag + 1);
+        }
+
+        public double[] Frame { get; }
+        public double[] PrefixEnergies { get; }
+        public double[] NormalizedDifferences { get; }
+        public double[] Correlations { get; }
+
+        public void Dispose()
+        {
+            ArrayPool<double>.Shared.Return(Frame);
+            ArrayPool<double>.Shared.Return(PrefixEnergies);
+            ArrayPool<double>.Shared.Return(NormalizedDifferences);
+            ArrayPool<double>.Shared.Return(Correlations);
+        }
     }
 }
