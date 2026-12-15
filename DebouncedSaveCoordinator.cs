@@ -31,12 +31,17 @@ public sealed class DebouncedSaveCoordinator : IDisposable
     private readonly TimeSpan debounceInterval;
     private readonly Func<TimeSpan, CancellationToken, Task> delayAsync;
     private readonly SemaphoreSlim saveGate = new(1, 1);
+    private readonly CancellationTokenSource lifetimeCancellation = new();
     private readonly object stateLock = new();
     private CancellationTokenSource? delayCancellation;
     private long requestedGeneration;
     private long savedGeneration;
     private Exception? lastError;
     private bool disposed;
+    // ゲートを待つ・保持する処理の数。破棄時にゲート待ちタスクへ
+    // ObjectDisposedException を出さないよう、数が0になってからゲートを破棄する。
+    private int activeSaveLoops;
+    private bool gateDisposed;
 
     public DebouncedSaveCoordinator(
         Func<CancellationToken, Task> saveAsync,
@@ -56,13 +61,13 @@ public sealed class DebouncedSaveCoordinator : IDisposable
     /// <summary>背景保存が失敗したときに発生する。保留分は次回に再試行される。</summary>
     public event Action<Exception>? SaveFailed;
 
-    /// <summary>未保存の要求が残っているか。</summary>
+    /// <summary>未保存の要求が残っているか。破棄後は保留分も破棄されるため false になる。</summary>
     public bool HasPendingSave
     {
         get
         {
             lock (stateLock)
-                return savedGeneration < requestedGeneration;
+                return !disposed && savedGeneration < requestedGeneration;
         }
     }
 
@@ -125,37 +130,56 @@ public sealed class DebouncedSaveCoordinator : IDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             delayCancellation?.Cancel();
+            activeSaveLoops++;
         }
 
-        saveGate.Wait();
         try
         {
-            if (!HasPendingSave)
-                return true;
-
+            saveGate.Wait();
             try
             {
-                saveAction();
-            }
-            catch (Exception ex)
-            {
                 lock (stateLock)
-                    lastError = ex;
-                SaveFailed?.Invoke(ex);
-                return false;
-            }
+                {
+                    // ゲート待ちの間に破棄された場合は書き込まない。
+                    if (disposed)
+                        return false;
+                }
 
-            lock (stateLock)
-            {
-                savedGeneration = requestedGeneration;
-                lastError = null;
+                if (!HasPendingSave)
+                    return true;
+
+                try
+                {
+                    saveAction();
+                }
+                catch (Exception ex)
+                {
+                    lock (stateLock)
+                        lastError = ex;
+                    SaveFailed?.Invoke(ex);
+                    return false;
+                }
+
+                lock (stateLock)
+                {
+                    savedGeneration = requestedGeneration;
+                    lastError = null;
+                }
+                SaveCompleted?.Invoke();
+                return true;
             }
-            SaveCompleted?.Invoke();
-            return true;
+            finally
+            {
+                saveGate.Release();
+            }
         }
         finally
         {
-            saveGate.Release();
+            lock (stateLock)
+            {
+                activeSaveLoops--;
+                DisposeGateIfDrainedLocked();
+            }
         }
     }
 
@@ -189,55 +213,88 @@ public sealed class DebouncedSaveCoordinator : IDisposable
 
     private async Task RunSaveLoopAsync(CancellationToken cancellationToken)
     {
-        await saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        lock (stateLock)
+        {
+            if (disposed)
+                return;
+            activeSaveLoops++;
+        }
+
         try
         {
-            while (true)
+            await saveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                long generationToSave;
-                lock (stateLock)
+                while (true)
                 {
-                    if (savedGeneration >= requestedGeneration)
-                        return;
-                    generationToSave = requestedGeneration;
-                }
-
-                try
-                {
-                    await saveAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (SaveSnapshotDeferredException)
-                {
-                    // 保存失敗ではない。世代を進めずに保留を維持し、
-                    // 次回のデバウンスで再試行する（失敗通知は出さない）。
-                    ScheduleDeferredRetry();
-                    return;
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
+                    long generationToSave;
                     lock (stateLock)
-                        lastError = ex;
-                    SaveFailed?.Invoke(ex);
-                    return;
-                }
+                    {
+                        // 破棄後は書き込まない（ゲート待ちの間に破棄された場合を含む）。
+                        if (disposed || savedGeneration >= requestedGeneration)
+                            return;
+                        generationToSave = requestedGeneration;
+                    }
 
-                lock (stateLock)
-                {
-                    // 保存中に新しい要求が入っていた場合は、その世代は未保存のまま残し、
-                    // ループでもう1回保存する。
-                    savedGeneration = generationToSave;
-                    lastError = null;
+                    // 破棄で保存処理を止められるよう、寿命トークンと連結して渡す。
+                    using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                        cancellationToken, lifetimeCancellation.Token);
+                    try
+                    {
+                        await saveAsync(linkedCancellation.Token).ConfigureAwait(false);
+                    }
+                    catch (SaveSnapshotDeferredException)
+                    {
+                        // 保存失敗ではない。世代を進めずに保留を維持し、
+                        // 次回のデバウンスで再試行する（失敗通知は出さない）。
+                        ScheduleDeferredRetry();
+                        return;
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (OperationCanceledException) when (lifetimeCancellation.IsCancellationRequested)
+                    {
+                        // 破棄による取消。失敗として扱わない。
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (stateLock)
+                        {
+                            if (disposed)
+                                return;
+                            lastError = ex;
+                        }
+                        SaveFailed?.Invoke(ex);
+                        return;
+                    }
+
+                    lock (stateLock)
+                    {
+                        if (disposed)
+                            return;
+                        // 保存中に新しい要求が入っていた場合は、その世代は未保存のまま残し、
+                        // ループでもう1回保存する。
+                        savedGeneration = generationToSave;
+                        lastError = null;
+                    }
+                    SaveCompleted?.Invoke();
                 }
-                SaveCompleted?.Invoke();
+            }
+            finally
+            {
+                saveGate.Release();
             }
         }
         finally
         {
-            saveGate.Release();
+            lock (stateLock)
+            {
+                activeSaveLoops--;
+                DisposeGateIfDrainedLocked();
+            }
         }
     }
 
@@ -272,8 +329,23 @@ public sealed class DebouncedSaveCoordinator : IDisposable
             delayCancellation?.Cancel();
             delayCancellation?.Dispose();
             delayCancellation = null;
+            // 実行中・待機中の保存処理へ取消を伝え、破棄後の書き込みを止める。
+            lifetimeCancellation.Cancel();
+            DisposeGateIfDrainedLocked();
         }
+    }
 
+    /// <summary>
+    /// 破棄済みで、ゲートを待つ・保持する処理が無くなった時点でゲートを破棄する。
+    /// ゲート待ちタスクが ObjectDisposedException で落ちないための順序である。
+    /// stateLock 保持中に呼ぶこと。
+    /// </summary>
+    private void DisposeGateIfDrainedLocked()
+    {
+        if (!disposed || activeSaveLoops > 0 || gateDisposed)
+            return;
+        gateDisposed = true;
         saveGate.Dispose();
+        lifetimeCancellation.Dispose();
     }
 }

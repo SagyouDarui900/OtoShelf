@@ -103,7 +103,7 @@ public sealed class AutoSaveRaceAndDisposeTests
         SynchronizationContext.SetSynchronizationContext(holdingContext);
         try
         {
-            var session = new ProjectSession
+            using var session = new ProjectSession
             {
                 Settings = new AppSettings { AutoSaveProject = true },
                 ProjectPath = projectPath
@@ -209,5 +209,112 @@ public sealed class AutoSaveRaceAndDisposeTests
 
         Assert.Equal(0, Volatile.Read(ref failedCount));
         Assert.True(Volatile.Read(ref saveCount) >= 2);
+    }
+
+    [Fact]
+    public async Task CoordinatorDisposeStopsPendingSaveAndRejectsNewRequests()
+    {
+        var saveCount = 0;
+        var coordinator = new DebouncedSaveCoordinator(
+            _ =>
+            {
+                Interlocked.Increment(ref saveCount);
+                return Task.CompletedTask;
+            },
+            TimeSpan.FromSeconds(30),
+            delayAsync: (_, token) => Task.Delay(Timeout.Infinite, token));
+
+        coordinator.RequestSave();
+        Assert.True(coordinator.HasPendingSave);
+
+        coordinator.Dispose();
+
+        // 保留分は破棄され、保存は実行されない。
+        Assert.False(coordinator.HasPendingSave);
+        await Task.Delay(100);
+        Assert.Equal(0, Volatile.Read(ref saveCount));
+
+        // 破棄後の要求とフラッシュは例外で拒否され、書き込みは起きない。
+        Assert.Throws<ObjectDisposedException>(() => coordinator.RequestSave());
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => coordinator.FlushAsync());
+        Assert.Throws<ObjectDisposedException>(() => coordinator.FlushSynchronously(() => { }));
+        Assert.Equal(0, Volatile.Read(ref saveCount));
+
+        // 二重破棄は例外にならない。
+        coordinator.Dispose();
+    }
+
+    [Fact]
+    public async Task CoordinatorDisposeDoesNotFaultGateWaiters()
+    {
+        var saveCount = 0;
+        var completedCount = 0;
+        var saveStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new DebouncedSaveCoordinator(
+            async _ =>
+            {
+                Interlocked.Increment(ref saveCount);
+                saveStarted.TrySetResult();
+                await releaseSave.Task;
+            },
+            TimeSpan.Zero);
+        coordinator.SaveCompleted += () => Interlocked.Increment(ref completedCount);
+
+        coordinator.RequestSave();
+        await saveStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // ゲート待ちのフラッシュを開始してから破棄する。
+        var flushTask = coordinator.FlushAsync();
+        coordinator.Dispose();
+        releaseSave.TrySetResult();
+
+        // ゲート待ちタスクは ObjectDisposedException で落ちずに完了する。
+        // 手計算: 書き込みは実行中だった1回だけ完了し、完了通知は出ない。
+        Assert.True(await flushTask.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, Volatile.Read(ref saveCount));
+        Assert.Equal(0, Volatile.Read(ref completedCount));
+        Assert.False(coordinator.HasPendingSave);
+    }
+
+    [Fact]
+    public async Task ProjectSessionDisposeStopsAutoSave()
+    {
+        var directory = Directory.CreateDirectory(
+            Path.Combine(Path.GetTempPath(), $"otoshelf-autosave-dispose-{Guid.NewGuid():N}"));
+        var projectPath = Path.Combine(directory.FullName, "project.json");
+        try
+        {
+            using var session = new ProjectSession
+            {
+                Settings = new AppSettings { AutoSaveProject = true },
+                ProjectPath = projectPath
+            };
+            session.Project.Phonemes.Add(new PhonemeEntry { Pronunciation = "か" });
+
+            session.RequestAutoSave();
+            Assert.True(session.HasPendingAutoSave);
+
+            session.Dispose();
+            Assert.False(session.HasPendingAutoSave);
+
+            // 破棄後の要求・変更フラグ・フラッシュでは書き込まれない。
+            session.RequestAutoSave();
+            session.IsDirty = true;
+            Assert.True(session.FlushAutoSave());
+            Assert.True(await session.FlushAutoSaveAsync());
+            Assert.False(session.HasPendingAutoSave);
+
+            // デバウンス時間（1秒）を過ぎても背景保存は書き込まない。
+            await Task.Delay(1300);
+            Assert.False(File.Exists(projectPath));
+
+            // 二重破棄は例外にならない。
+            session.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(directory.FullName, recursive: true);
+        }
     }
 }

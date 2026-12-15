@@ -1544,6 +1544,9 @@ public sealed class MainForm : Form
             return;
         }
 
+        // 終了が確定した時点で自動保存を止める。保存確認で「いいえ」を選んだ後に
+        // 背景保存が書き込む経路を、Dispose より前に閉じるためである。
+        session.Dispose();
         SaveWindowState();
         playbackCoordinator.CancelFolderScan();
         CancelPendingAudioLoad();
@@ -1557,6 +1560,7 @@ public sealed class MainForm : Form
     {
         if (disposing)
         {
+            session.Dispose();
             playbackCoordinator.CancelFolderScan();
             CancelPendingAudioLoad();
             playbackCoordinator.DisposeFolderWatcher();

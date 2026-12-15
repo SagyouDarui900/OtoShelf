@@ -8,7 +8,7 @@ namespace OtoShelf;
 /// 画面間で共有するプロジェクト状態。MainForm が所有し、各画面へ渡す。
 /// プロジェクト・現在の音源・選択・歌詞進行など、複数画面が読み書きする状態を保持する。
 /// </summary>
-public sealed class ProjectSession
+public sealed class ProjectSession : IDisposable
 {
     public OnsoProject Project { get; set; } = new();
     public string? ProjectPath { get; set; }
@@ -42,6 +42,8 @@ public sealed class ProjectSession
 
     private DebouncedSaveCoordinator? autoSaveCoordinator;
     private SynchronizationContext? autoSaveContext;
+    private readonly object autoSaveLock = new();
+    private volatile bool disposed;
 
     /// <summary>自動保存が完了したときに発生する（背景スレッドから通知される場合がある）。</summary>
     public event Action? AutoSaveCompleted;
@@ -60,7 +62,8 @@ public sealed class ProjectSession
     /// </summary>
     public void RequestAutoSave()
     {
-        if (!Settings.AutoSaveProject || string.IsNullOrWhiteSpace(ProjectPath))
+        // 破棄後の要求は無効化する（終了処理中の変更フラグ設定で再開しない）。
+        if (disposed || !Settings.AutoSaveProject || string.IsNullOrWhiteSpace(ProjectPath))
             return;
 
         // スナップショット確定先の文脈は、UIスレッドからの要求で常に更新する
@@ -68,7 +71,14 @@ public sealed class ProjectSession
         if (SynchronizationContext.Current is { } currentContext)
             autoSaveContext = currentContext;
 
-        GetOrCreateAutoSaveCoordinator().RequestSave();
+        try
+        {
+            GetOrCreateAutoSaveCoordinator()?.RequestSave();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 破棄と競合した場合は要求を捨てる。
+        }
     }
 
     /// <summary>
@@ -77,10 +87,18 @@ public sealed class ProjectSession
     /// </summary>
     public async Task<bool> FlushAutoSaveAsync(CancellationToken cancellationToken = default)
     {
-        if (autoSaveCoordinator is null || !autoSaveCoordinator.HasPendingSave)
+        // 破棄後は保留分も破棄されているため、書き切る対象はない。
+        if (disposed || autoSaveCoordinator is null || !autoSaveCoordinator.HasPendingSave)
             return true;
 
-        return await autoSaveCoordinator.FlushAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await autoSaveCoordinator.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return true;
+        }
     }
 
     /// <summary>
@@ -90,7 +108,7 @@ public sealed class ProjectSession
     /// </summary>
     public bool FlushAutoSave()
     {
-        if (autoSaveCoordinator is null || !autoSaveCoordinator.HasPendingSave)
+        if (disposed || autoSaveCoordinator is null || !autoSaveCoordinator.HasPendingSave)
             return true;
 
         if (string.IsNullOrWhiteSpace(ProjectPath))
@@ -99,11 +117,18 @@ public sealed class ProjectSession
             return true;
         }
 
-        return autoSaveCoordinator.FlushSynchronously(() =>
+        try
         {
-            var snapshot = CaptureProjectSnapshot();
-            ProjectFileStore.Save(snapshot.Path, snapshot.Json);
-        });
+            return autoSaveCoordinator.FlushSynchronously(() =>
+            {
+                var snapshot = CaptureProjectSnapshot();
+                ProjectFileStore.Save(snapshot.Path, snapshot.Json);
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            return true;
+        }
     }
 
     /// <summary>
@@ -111,17 +136,41 @@ public sealed class ProjectSession
     /// </summary>
     public void MarkAutoSaveSatisfied() => autoSaveCoordinator?.MarkSatisfied();
 
-    private DebouncedSaveCoordinator GetOrCreateAutoSaveCoordinator()
+    private DebouncedSaveCoordinator? GetOrCreateAutoSaveCoordinator()
     {
-        if (autoSaveCoordinator is not null)
-            return autoSaveCoordinator;
+        lock (autoSaveLock)
+        {
+            if (disposed)
+                return null;
+            if (autoSaveCoordinator is not null)
+                return autoSaveCoordinator;
 
-        autoSaveContext = SynchronizationContext.Current;
-        var coordinator = new DebouncedSaveCoordinator(SaveProjectSnapshotAsync);
-        coordinator.SaveCompleted += () => AutoSaveCompleted?.Invoke();
-        coordinator.SaveFailed += ex => AutoSaveFailed?.Invoke(ex);
-        autoSaveCoordinator = coordinator;
-        return coordinator;
+            autoSaveContext = SynchronizationContext.Current;
+            var coordinator = new DebouncedSaveCoordinator(SaveProjectSnapshotAsync);
+            coordinator.SaveCompleted += () => AutoSaveCompleted?.Invoke();
+            coordinator.SaveFailed += ex => AutoSaveFailed?.Invoke(ex);
+            autoSaveCoordinator = coordinator;
+            return coordinator;
+        }
+    }
+
+    /// <summary>
+    /// 自動保存を停止し、保留中の保存を破棄する。破棄後の自動保存要求は無効になる。
+    /// 保存確認で「いいえ」を選んだ後の背景保存による書き込みを止めるため、
+    /// 終了経路で呼ぶ。
+    /// </summary>
+    public void Dispose()
+    {
+        DebouncedSaveCoordinator? coordinator;
+        lock (autoSaveLock)
+        {
+            if (disposed)
+                return;
+            disposed = true;
+            coordinator = autoSaveCoordinator;
+        }
+
+        coordinator?.Dispose();
     }
 
     // UIスレッドでのスナップショット確定を待つ上限。これを超えた場合は
