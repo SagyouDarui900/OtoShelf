@@ -74,6 +74,60 @@ public sealed class MainForm : Form
 
     private long audioLoadGeneration;
 
+    // プロジェクト読み込みの再入防止ゲート。読み込み中は2回目の開始を止める。
+    private readonly SingleFlightGate projectLoadGate = new();
+
+    /// <summary>同時実行を1つに制限するゲート。取得できなかった呼び出しは実行しない。</summary>
+    internal sealed class SingleFlightGate
+    {
+        private int running;
+
+        public bool TryEnter() => Interlocked.CompareExchange(ref running, 1, 0) == 0;
+
+        public void Exit() => Volatile.Write(ref running, 0);
+
+        public bool IsRunning => Volatile.Read(ref running) == 1;
+    }
+
+    /// <summary>
+    /// ゲートを取得できた場合だけ処理を実行し、完了後にゲートを解放する。
+    /// 実行できなかった場合は false を返し、処理は走らない。
+    /// </summary>
+    internal static async Task<bool> TryRunProjectLoadExclusiveAsync(
+        SingleFlightGate gate,
+        Func<Task> operation)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        ArgumentNullException.ThrowIfNull(operation);
+        if (!gate.TryEnter())
+            return false;
+
+        try
+        {
+            await operation();
+            return true;
+        }
+        finally
+        {
+            gate.Exit();
+        }
+    }
+
+    /// <summary>
+    /// プロジェクトファイルを背景で読み込む。読み込み完了時に破棄済みであれば
+    /// 結果を適用せず null を返す。読み込み例外はそのまま呼び出し側へ伝わる。
+    /// </summary>
+    internal static async Task<ProjectLoadResult?> LoadProjectInBackgroundAsync(
+        string fileName,
+        Func<string, ProjectLoadResult> load,
+        Func<bool> isDisposed)
+    {
+        ArgumentNullException.ThrowIfNull(load);
+        ArgumentNullException.ThrowIfNull(isDisposed);
+        var result = await Task.Run(() => load(fileName));
+        return isDisposed() ? null : result;
+    }
+
     public MainForm()
     {
         UiTheme.SetBaseFontSize(appSettings.UiFontSize);
@@ -1158,17 +1212,36 @@ public sealed class MainForm : Form
 
     private async Task OpenProjectFromPathAsync(string fileName)
     {
+        // 読み込み中は2回目の開始を止める。ゲートは適用と音声読み込みまで含めて保持する。
+        await TryRunProjectLoadExclusiveAsync(
+            projectLoadGate,
+            () => OpenProjectFromPathCoreAsync(fileName));
+    }
+
+    private async Task OpenProjectFromPathCoreAsync(string fileName)
+    {
         ProjectLoadResult loadResult;
         try
         {
-            loadResult = ProjectFileStore.Load(fileName);
+            // 読み込みは背景で行い、UIスレッドを塞がない。
+            // 完了時にフォームが破棄済みなら結果を適用しない。
+            var loadedResult = await LoadProjectInBackgroundAsync(
+                fileName,
+                ProjectFileStore.Load,
+                () => IsDisposed);
+            if (loadedResult is null)
+                return;
+            loadResult = loadedResult;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
         {
-            ErrorReporting.ShowError(this, "プロジェクトを読み込めませんでした", ex, "読み込みエラー");
+            if (!IsDisposed)
+                ErrorReporting.ShowError(this, "プロジェクトを読み込めませんでした", ex, "読み込みエラー");
             return;
         }
 
+        if (IsDisposed)
+            return;
         if (!ConfirmSaveChanges())
             return;
 
@@ -1201,8 +1274,8 @@ public sealed class MainForm : Form
         AutoRelinkResult autoRelink;
         if (project.AudioSources.Any(AudioSourceAutoRelinker.IsMissing))
         {
-            var (availableSources, scanWarnings) = await Task.Run(
-                () => AudioSourceAutoRelinker.ScanAvailableSources(project));
+            var (availableSources, scanWarnings) = await BackgroundWork.RunAsync(
+                token => AudioSourceAutoRelinker.ScanAvailableSources(project, token));
             if (!ReferenceEquals(project, loaded) || IsDisposed)
                 return;
             autoRelink = AudioSourceAutoRelinker.TryAutoRelink(project, availableSources, scanWarnings);

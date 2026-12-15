@@ -239,24 +239,28 @@ internal static class UiControlHelpers
             case ComboBox comboBox:
                 comboBox.FlatStyle = FlatStyle.Flat;
                 comboBox.DrawMode = DrawMode.OwnerDrawFixed;
-                comboBox.DrawItem += (_, e) =>
-                {
-                    if (e.Index < 0)
-                        return;
-                    var selected = (e.State & DrawItemState.Selected) != 0;
-                    using var bg = new SolidBrush(selected ? UiTheme.SelectionBackground : UiTheme.InputBackground);
-                    e.Graphics.FillRectangle(bg, e.Bounds);
-                    var text = comboBox.GetItemText(comboBox.Items[e.Index]);
-                    TextRenderer.DrawText(
-                        e.Graphics,
-                        text,
-                        comboBox.Font,
-                        Rectangle.Inflate(e.Bounds, -3, 0),
-                        UiTheme.TextPrimary,
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                };
+                // 静的ハンドラーを外してから付けるため、再度呼んでも二重にならない。
+                comboBox.DrawItem -= OnComboBoxDrawItem;
+                comboBox.DrawItem += OnComboBoxDrawItem;
                 break;
         }
+    }
+
+    internal static void OnComboBoxDrawItem(object? sender, DrawItemEventArgs e)
+    {
+        if (sender is not ComboBox comboBox || e.Index < 0 || e.Index >= comboBox.Items.Count)
+            return;
+        var selected = (e.State & DrawItemState.Selected) != 0;
+        using var bg = new SolidBrush(selected ? UiTheme.SelectionBackground : UiTheme.InputBackground);
+        e.Graphics.FillRectangle(bg, e.Bounds);
+        var text = comboBox.GetItemText(comboBox.Items[e.Index]);
+        TextRenderer.DrawText(
+            e.Graphics,
+            text,
+            comboBox.Font,
+            Rectangle.Inflate(e.Bounds, -3, 0),
+            UiTheme.TextPrimary,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 
     public static void AddLabeledControl(Control parent, string text, Control control)
