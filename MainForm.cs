@@ -33,7 +33,12 @@ public sealed class MainForm : Form
     private List<PhonemeEntry>? candidateEntries { get => session.CandidateEntries; set => session.CandidateEntries = value; }
     private bool isInternalFileDrag { get => session.IsInternalFileDrag; set => session.IsInternalFileDrag = value; }
 
-    private readonly Label navIcon = new() { Text = "♪\n.wav", Dock = DockStyle.Top, Height = 82, TextAlign = ContentAlignment.MiddleCenter, ForeColor = UiTheme.TextPrimary, BackColor = UiTheme.SurfaceElevated, Font = new Font("Yu Gothic UI", 13F, FontStyle.Bold), Cursor = Cursors.Hand };
+    private readonly PictureBox navIcon = new() { Dock = DockStyle.Top, Height = 82, SizeMode = PictureBoxSizeMode.CenterImage, BackColor = UiTheme.SurfaceElevated, Cursor = Cursors.Hand };
+
+    private Bitmap? navWaveImage;
+    private Bitmap? navWaveImageDisabled;
+
+    private readonly ToolStripMenuItem recentProjectsMenu = new("最近使ったプロジェクト(&R)");
 
     private readonly Label navFileLabel = new() { Text = "未選択", Dock = DockStyle.Top, Height = 24, TextAlign = ContentAlignment.MiddleCenter, ForeColor = UiTheme.TextMuted, BackColor = UiTheme.SurfacePanel, Font = new Font("Yu Gothic UI", 8F), AutoEllipsis = true, Cursor = Cursors.Hand };
 
@@ -51,7 +56,7 @@ public sealed class MainForm : Form
 
     private bool audioTimelineDirty;
 
-    private readonly Label status = new() { AutoSize = true, Text = "WAVファイルを読み込んでください" };
+    private readonly Label status = new() { AutoSize = true, Text = "プロジェクトを開くか、音源を追加してください（Ctrl+F）" };
 
     private readonly UndoRedoHistory<EditorState> editHistory = new(30);
 
@@ -82,7 +87,9 @@ public sealed class MainForm : Form
 
         DoubleBuffered = true;
         Text = "OtoShelf";
+        UiControlHelpers.ApplyAppIcon(this);
         Width = 1400; Height = 850; KeyPreview = true; MinimumSize = new Size(1000, 650); Font = new Font("Yu Gothic UI", 9F);
+        RestoreWindowState();
         playback.PositionChanged += OnPlaybackPositionChanged;
         playback.PlaybackEnded += OnPlaybackEnded;
         libraryWatcher.RescanRequested += () => RunObserved(RescanAudioFoldersAsync);
@@ -197,34 +204,40 @@ public sealed class MainForm : Form
             Dock = DockStyle.Top,
             BackColor = UiTheme.SurfaceElevated,
             ForeColor = UiTheme.TextPrimary,
-            Renderer = UiTheme.CreateMenuRenderer()
+            Renderer = UiTheme.CreateMenuRenderer(),
+            ShowItemToolTips = true
         };
-        var file = new ToolStripMenuItem("ファイル");
-        file.DropDownItems.Add("新しいキャラクター", null, (_, _) => CreateNewCharacter());
-        file.DropDownItems.Add("歌唱音源を追加...", null, (_, _) => RunObserved(OpenWaveAsync));
-        file.DropDownItems.Add("プロジェクトを開く", null, (_, _) => RunObserved(OpenProjectAsync));
-        file.DropDownItems.Add("本家JSONをインポート...", null, (_, _) => RunObserved(ImportNativeProjectAsync));
-        file.DropDownItems.Add("プロジェクトを保存", null, (_, _) => SaveProject());
-        file.DropDownItems.Add("本家JSON形式で書き出し...", null, (_, _) => ExportNativeProject());
-        file.DropDownItems.Add("選択範囲をWAV書き出し...", null, (_, _) => ExportSelectedRange());
+        var file = new ToolStripMenuItem("ファイル(&F)");
+        file.DropDownItems.Add(new ToolStripMenuItem("新しいキャラクター(&N)", null, (_, _) => CreateNewCharacter()));
+        file.DropDownItems.Add(new ToolStripMenuItem("音源を追加…(&A)", null, (_, _) => RunObserved(OpenWaveAsync)) { ShortcutKeyDisplayString = "Ctrl+F" });
+        file.DropDownItems.Add(new ToolStripMenuItem("プロジェクトを開く…(&O)", null, (_, _) => RunObserved(OpenProjectAsync)) { ShortcutKeyDisplayString = "Ctrl+G" });
+        recentProjectsMenu.DropDownOpening += (_, _) => RebuildRecentProjectsMenu();
+        file.DropDownItems.Add(recentProjectsMenu);
+        file.DropDownItems.Add(new ToolStripMenuItem("音素DB形式JSONをインポート…(&I)", null, (_, _) => RunObserved(ImportNativeProjectAsync)));
+        file.DropDownItems.Add(new ToolStripSeparator());
+        file.DropDownItems.Add(new ToolStripMenuItem("プロジェクトを保存(&S)", null, (_, _) => SaveProject()) { ShortcutKeyDisplayString = "Ctrl+S" });
+        file.DropDownItems.Add(new ToolStripMenuItem("音素DB形式JSONで書き出し…(&E)", null, (_, _) => ExportNativeProject()));
+        file.DropDownItems.Add(new ToolStripMenuItem("選択範囲をWAV書き出し…(&W)", null, (_, _) => ExportSelectedRange()));
 
-        var editMenu = new ToolStripMenuItem("編集");
-        editMenu.DropDownItems.Add("元に戻す (Ctrl+Z)", null, (_, _) => Undo());
-        editMenu.DropDownItems.Add("やり直し (Ctrl+Y)", null, (_, _) => Redo());
+        var editMenu = new ToolStripMenuItem("編集(&E)");
+        editMenu.DropDownItems.Add(new ToolStripMenuItem("元に戻す(&U)", null, (_, _) => Undo()) { ShortcutKeyDisplayString = "Ctrl+Z" });
+        editMenu.DropDownItems.Add(new ToolStripMenuItem("やり直し(&R)", null, (_, _) => Redo()) { ShortcutKeyDisplayString = "Ctrl+Y" });
         editMenu.DropDownItems.Add(new ToolStripSeparator());
-        editMenu.DropDownItems.Add("選択音素を更新", null, (_, _) => EditSelected());
-        editMenu.DropDownItems.Add("選択音素を削除", null, (_, _) => DeleteSelected());
+        editMenu.DropDownItems.Add(new ToolStripMenuItem("選択音素を更新(&E)", null, (_, _) => EditSelected()));
+        editMenu.DropDownItems.Add(new ToolStripMenuItem("選択音素を削除(&D)", null, (_, _) => DeleteSelected()));
 
-        var optionMenu = new ToolStripMenuItem("オプション");
-        optionMenu.DropDownItems.Add("設定...", null, (_, _) => OpenSettingsDialog());
+        var optionMenu = new ToolStripMenuItem("オプション(&O)");
+        optionMenu.DropDownItems.Add(new ToolStripMenuItem("設定…(&S)", null, (_, _) => OpenSettingsDialog()));
 
-        var toolsMenu = new ToolStripMenuItem("ツール");
-        toolsMenu.DropDownItems.Add("キャラクター分析 (音域・音節長)...", null, (_, _) => OpenCharacterAnalyticsDialog());
-        toolsMenu.DropDownItems.Add("切り出しWAVキャッシュを整理", null, (_, _) => CleanupClipCacheNow());
+        var toolsMenu = new ToolStripMenuItem("ツール(&T)");
+        toolsMenu.DropDownItems.Add(new ToolStripMenuItem("キャラクター分析 (音域・音節長)…(&A)", null, (_, _) => OpenCharacterAnalyticsDialog()));
+        toolsMenu.DropDownItems.Add(new ToolStripMenuItem("切り出しWAVキャッシュを整理(&C)", null, (_, _) => CleanupClipCacheNow()));
 
-        var helpMenu = new ToolStripMenuItem("ヘルプ");
-        helpMenu.DropDownItems.Add("操作ショートカット...", null, (_, _) => ShowShortcutsHelp());
-        helpMenu.DropDownItems.Add("OtoShelf について", null, (_, _) => ShowAboutDialog());
+        var helpMenu = new ToolStripMenuItem("ヘルプ(&H)");
+        helpMenu.DropDownItems.Add(new ToolStripMenuItem("使い方…(&U)", null, (_, _) => ShowUsageHelp()));
+        helpMenu.DropDownItems.Add(new ToolStripMenuItem("問題を報告 (GitHub Issues)…(&I)", null, (_, _) => OpenIssuesPage()));
+        helpMenu.DropDownItems.Add(new ToolStripSeparator());
+        helpMenu.DropDownItems.Add(new ToolStripMenuItem("バージョン情報…(&A)", null, (_, _) => ShowAboutDialog()));
 
         menu.Items.Add(file);
         menu.Items.Add(editMenu);
@@ -296,7 +309,7 @@ public sealed class MainForm : Form
 
     private async Task RegisterAudioFolderAsync()
     {
-        using var dialog = new FolderBrowserDialog { Description = "歌唱音源を含むフォルダーを選択してください" };
+        using var dialog = new FolderBrowserDialog { Description = "素材を含むフォルダーを選択してください" };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
 
@@ -340,7 +353,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            status.Text = $"処理に失敗しました: {ex.Message}";
+            status.Text = ErrorReporting.StatusText("処理に失敗しました", ex);
             return;
         }
 
@@ -367,7 +380,7 @@ public sealed class MainForm : Form
         catch (InvalidOperationException ex)
         {
             if (!IsDisposed && !Disposing)
-                System.Diagnostics.Trace.TraceWarning($"Could not post an audio library update to the UI thread: {ex.Message}");
+                AppLog.Write("ui-post", ex, "素材一覧の更新をUIスレッドへ送れませんでした");
         }
     }
 
@@ -375,7 +388,7 @@ public sealed class MainForm : Form
     {
         var scanProject = project;
         var cancellation = libraryWatcher.BeginScan();
-        status.Text = "素材フォルダーをスキャンしています...";
+        status.Text = "素材フォルダーをスキャンしています…";
 
         try
         {
@@ -479,7 +492,7 @@ public sealed class MainForm : Form
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
                 {
-                    status.Text = $"ドロップされた音声を読み込めませんでした: {Path.GetFileName(fullPath)} ({ex.Message})";
+                    status.Text = ErrorReporting.StatusText($"ドロップされた音声を読み込めませんでした: {Path.GetFileName(fullPath)}", ex);
                 }
             }
         }
@@ -571,7 +584,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
-            MessageBox.Show(this, $"音声を読み込めませんでした。\n{ex.Message}", "読み込みエラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ErrorReporting.ShowError(this, "音声を読み込めませんでした", ex, "読み込みエラー");
             return;
         }
 
@@ -624,7 +637,7 @@ public sealed class MainForm : Form
         listView.ClearPreview();
         isDirty = false;
         ApplyFilter();
-        status.Text = "新しいキャラクターのプロジェクトを作成しました。歌唱音源を追加してください。";
+        status.Text = "新しいキャラクターのプロジェクトを作成しました。音源を追加してください。";
     }
 
     private void ShowPage(int index)
@@ -756,7 +769,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            PostToUi(() => status.Text = $"音素WAVの自動生成をスキップしました: {ex.Message}");
+            PostToUi(() => status.Text = ErrorReporting.StatusText("音素WAVの自動生成をスキップしました", ex));
         }
     }
 
@@ -829,10 +842,13 @@ public sealed class MainForm : Form
 
     private void UpdateNavWavBadge()
     {
+        navWaveImage ??= CreateNavWaveImage(enabled: true);
+        navWaveImageDisabled ??= CreateNavWaveImage(enabled: false);
+
         var path = GetNavDragFilePath();
         if (string.IsNullOrWhiteSpace(path))
         {
-            navIcon.Text = "♪\n.wav";
+            navIcon.Image = navWaveImageDisabled;
             navFileLabel.Text = "未選択";
             uiToolTip.SetToolTip(navIcon, "切り出し済みまたは開いている音声をDAWへドラッグできます");
             uiToolTip.SetToolTip(navFileLabel, string.Empty);
@@ -840,11 +856,43 @@ public sealed class MainForm : Form
         }
 
         var fileName = Path.GetFileName(path);
-        navIcon.Text = "♪\n.wav";
+        navIcon.Image = navWaveImage;
         navFileLabel.Text = fileName;
         var tip = $"DAWへドラッグ＆ドロップ: {fileName}";
         uiToolTip.SetToolTip(navIcon, tip);
         uiToolTip.SetToolTip(navFileLabel, tip);
+    }
+
+    private static Bitmap CreateNavWaveImage(bool enabled)
+    {
+        var bitmap = new Bitmap(96, 76);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.Clear(UiTheme.SurfaceElevated);
+        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+        var barColor = enabled ? UiTheme.TextPrimary : UiTheme.TextMuted;
+        using var barBrush = new SolidBrush(barColor);
+        int[] heights = [10, 22, 34, 18, 40, 28, 44, 24, 36, 16, 30, 12];
+        const int barWidth = 4;
+        const int gap = 3;
+        var totalWidth = heights.Length * barWidth + (heights.Length - 1) * gap;
+        var x = (bitmap.Width - totalWidth) / 2;
+        const int centerY = 30;
+        foreach (var height in heights)
+        {
+            graphics.FillRectangle(barBrush, x, centerY - height / 2, barWidth, height);
+            x += barWidth + gap;
+        }
+
+        using var font = new Font("Yu Gothic UI", 10F, FontStyle.Bold);
+        TextRenderer.DrawText(
+            graphics,
+            ".wav",
+            font,
+            new Rectangle(0, 52, bitmap.Width, 20),
+            barColor,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        return bitmap;
     }
 
     private void OnNavIconMouseDown(object? sender, MouseEventArgs e)
@@ -1117,18 +1165,23 @@ public sealed class MainForm : Form
 
     private async Task OpenProjectAsync()
     {
-        using var dialog = new OpenFileDialog { Filter = "OtoShelf / 本家音素DB (*.json;*.bak)|*.json;*.bak|すべてのファイル (*.*)|*.*" };
+        using var dialog = new OpenFileDialog { Filter = "OtoShelf プロジェクト / 音素DB形式JSON (*.json;*.bak)|*.json;*.bak|すべてのファイル (*.*)|*.*" };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
 
+        await OpenProjectFromPathAsync(dialog.FileName);
+    }
+
+    private async Task OpenProjectFromPathAsync(string fileName)
+    {
         ProjectLoadResult loadResult;
         try
         {
-            loadResult = ProjectFileStore.Load(dialog.FileName);
+            loadResult = ProjectFileStore.Load(fileName);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
         {
-            MessageBox.Show(this, $"プロジェクトを読み込めませんでした。\n{ex.Message}", "読み込みエラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ErrorReporting.ShowError(this, "プロジェクトを読み込めませんでした", ex, "読み込みエラー");
             return;
         }
 
@@ -1145,7 +1198,9 @@ public sealed class MainForm : Form
         listView.CancelAudioPitchPreview();
         project = loaded;
         ConfigureAudioFolderWatchers();
-        projectPath = loadResult.ImportedFromNativeJson ? null : Path.GetFullPath(dialog.FileName);
+        projectPath = loadResult.ImportedFromNativeJson ? null : Path.GetFullPath(fileName);
+        if (projectPath is not null)
+            RememberRecentProject(projectPath);
         editHistory.Clear();
         clipService.Clear();
         listView.ResetPreviewedPath();
@@ -1186,7 +1241,7 @@ public sealed class MainForm : Form
                 ? "音声ファイルが見つかりません。音素データは保持されています。"
                 : $"音声を読み込めませんでした。音素データは保持されています。{audioLoadError}";
         else if (loadResult.ImportedFromNativeJson)
-            status.Text = $"本家JSONを読み込みました（{project.AudioSources.Count}音声 / {project.Phonemes.Count}音素）。元ファイルは変更しません。";
+            status.Text = $"音素DB形式JSONを読み込みました（{project.AudioSources.Count}音声 / {project.Phonemes.Count}音素）。元ファイルは変更しません。";
         else
             UpdateStatus();
         UpdateWindowTitle();
@@ -1196,7 +1251,7 @@ public sealed class MainForm : Form
 
     private async Task ImportNativeProjectAsync()
     {
-        using var dialog = new OpenFileDialog { Filter = "本家 音素DB JSON (*.json)|*.json" };
+        using var dialog = new OpenFileDialog { Filter = "音素DB JSON (*.json)|*.json" };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
 
@@ -1207,7 +1262,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
         {
-            MessageBox.Show(this, $"本家JSONをインポートできませんでした。\n{ex.Message}", "インポートエラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ErrorReporting.ShowError(this, "音素DB形式JSONをインポートできませんでした", ex, "インポートエラー");
             return;
         }
 
@@ -1253,8 +1308,8 @@ public sealed class MainForm : Form
         isDirty = true;
         ApplyFilter();
         status.Text = audioLoadError is null
-            ? $"本家JSONを読み込みました（{project.AudioSources.Count}音声 / {project.Phonemes.Count}音素）。元ファイルは変更していません。"
-            : $"本家JSONを読み込みました。音声を読み込めません: {audioLoadError}";
+            ? $"音素DB形式JSONを読み込みました（{project.AudioSources.Count}音声 / {project.Phonemes.Count}音素）。元ファイルは変更していません。"
+            : $"音素DB形式JSONを読み込みました。音声を読み込めません: {audioLoadError}";
         UpdateWindowTitle();
         if (listView.PitchPreviewVisible)
             listView.ShowActiveAudioPitchPreview();
@@ -1320,7 +1375,7 @@ public sealed class MainForm : Form
                     StringComparison.OrdinalIgnoreCase))
             {
                 if (!silent)
-                    MessageBox.Show(this, "インポート元の本家JSONは上書きできません。別の保存先を選択してください。", "上書き防止", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(this, "インポート元の音素DB形式JSONは上書きできません。別の保存先を選択してください。", "上書き防止", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
 
@@ -1330,6 +1385,7 @@ public sealed class MainForm : Form
             var json = JsonSerializer.Serialize(project, new JsonSerializerOptions { WriteIndented = true });
             ProjectFileStore.Save(fullTargetPath, json);
             projectPath = fullTargetPath;
+            RememberRecentProject(fullTargetPath);
             CleanupProjectStaleClipsSafely();
             isDirty = false;
             UpdateWindowTitle();
@@ -1339,9 +1395,9 @@ public sealed class MainForm : Form
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
             if (silent)
-                status.Text = $"自動保存に失敗しました: {ex.Message}";
+                status.Text = ErrorReporting.StatusText("自動保存に失敗しました", ex);
             else
-                MessageBox.Show(this, $"プロジェクトを保存できませんでした。\n{ex.Message}", "保存エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ErrorReporting.ShowError(this, "プロジェクトを保存できませんでした", ex, "保存エラー");
             return false;
         }
     }
@@ -1351,7 +1407,7 @@ public sealed class MainForm : Form
         cutView.CommitPendingLyricEdit();
         using var dialog = new SaveFileDialog
         {
-            Filter = "本家 音素DB互換 JSON (*.json)|*.json",
+            Filter = "音素DB形式JSON (*.json)|*.json",
             DefaultExt = "json",
             AddExtension = true,
             FileName = string.IsNullOrWhiteSpace(project.Name)
@@ -1364,11 +1420,11 @@ public sealed class MainForm : Form
         try
         {
             NativeProjectExporter.Export(project, dialog.FileName);
-            status.Text = $"本家JSON形式で書き出しました: {dialog.FileName}";
+            status.Text = $"音素DB形式JSONで書き出しました: {dialog.FileName}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException)
         {
-            MessageBox.Show(this, $"本家JSON形式で書き出せませんでした。\n{ex.Message}", "書き出しエラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ErrorReporting.ShowError(this, "音素DB形式JSONで書き出せませんでした", ex, "書き出しエラー");
         }
     }
 
@@ -1397,37 +1453,137 @@ public sealed class MainForm : Form
         dialog.ShowDialog(this);
     }
 
-    private void ShowShortcutsHelp()
+    private void ShowUsageHelp()
     {
-        const string helpText =
-            "Audio Cut:\n" +
-            "・ドラッグ: 範囲選択（端ドラッグで微調整、クリックで解除）\n" +
-            "・右クリック / Space: 選択範囲の再生・停止\n" +
-            "・Shift (入力欄外) / Ctrl+Enter: 選択範囲を音素登録\n" +
-            "・音素バークリック: 選択 / ダブルクリック・右クリック: 試聴\n" +
-            "・音素バー端ドラッグ: 開始・終了境界を再編集\n" +
-            "・Ctrl+ホイール: 1段幅(秒数)変更\n\n" +
-            "Audio List:\n" +
-            "・Space: 選択音源を再生 / 停止（自動再生・ループ・連続再生対応）\n" +
-            "・Enter: フォルダーから一覧へ移動 / 一覧から音素またはAudio Cutを開く\n" +
-            "・Esc: 再生停止 / フォルダーツリーへ戻る\n" +
-            "・検索: スペース(AND) / ||(OR) / -語句(除外)\n\n" +
-            "ファイル / 編集:\n" +
-            "・Ctrl+F: 歌唱音源を追加\n" +
-            "・Ctrl+G: プロジェクト / 本家JSONを開く\n" +
-            "・Ctrl+S: プロジェクト保存\n" +
-            "・Ctrl+Z / Ctrl+Y: 元に戻す / やり直し";
-        MessageBox.Show(this, helpText, "OtoShelf 操作ショートカット", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        using var dialog = new HelpDialog();
+        dialog.ShowDialog(this);
     }
 
     private void ShowAboutDialog()
     {
-        MessageBox.Show(
-            this,
-            "OtoShelf\n歌唱用音素の切り出し・検索・素材整理アプリケーション",
-            "OtoShelf について",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
+        using var dialog = new AboutDialog();
+        dialog.ShowDialog(this);
+    }
+
+    private void OpenIssuesPage()
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo(ErrorReporting.RepositoryIssuesUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ErrorReporting.ShowError(this, "ブラウザを開けませんでした", ex);
+        }
+    }
+
+    private void RestoreWindowState()
+    {
+        var workingArea = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, Width, Height);
+        if (appSettings.WindowWidth is { } savedWidth && appSettings.WindowHeight is { } savedHeight
+            && appSettings.WindowLeft is { } savedLeft && appSettings.WindowTop is { } savedTop)
+        {
+            var bounds = new Rectangle(savedLeft, savedTop, savedWidth, savedHeight);
+            // 保存位置がどの画面の作業領域とも重ならない場合は既定位置へ戻す。
+            var visible = Screen.AllScreens.Any(screen => screen.WorkingArea.IntersectsWith(bounds));
+            if (visible)
+            {
+                StartPosition = FormStartPosition.Manual;
+                Bounds = ClampToWorkingArea(bounds);
+                if (appSettings.WindowMaximized)
+                    WindowState = FormWindowState.Maximized;
+                return;
+            }
+        }
+
+        // 既定サイズが作業領域を超える場合は収まる大きさにする。
+        Width = Math.Min(Width, workingArea.Width);
+        Height = Math.Min(Height, workingArea.Height);
+    }
+
+    private static Rectangle ClampToWorkingArea(Rectangle bounds)
+    {
+        var screen = Screen.FromRectangle(bounds);
+        var area = screen.WorkingArea;
+        var width = Math.Min(bounds.Width, area.Width);
+        var height = Math.Min(bounds.Height, area.Height);
+        var left = Math.Clamp(bounds.Left, area.Left, Math.Max(area.Left, area.Right - width));
+        var top = Math.Clamp(bounds.Top, area.Top, Math.Max(area.Top, area.Bottom - height));
+        return new Rectangle(left, top, width, height);
+    }
+
+    private void SaveWindowState()
+    {
+        var bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+        appSettings.WindowLeft = bounds.Left;
+        appSettings.WindowTop = bounds.Top;
+        appSettings.WindowWidth = bounds.Width;
+        appSettings.WindowHeight = bounds.Height;
+        appSettings.WindowMaximized = WindowState == FormWindowState.Maximized;
+        try
+        {
+            AppSettingsStore.Save(appSettings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write("settings", ex, "ウィンドウ状態を保存できませんでした");
+        }
+    }
+
+    private void RememberRecentProject(string path)
+    {
+        appSettings.RememberRecentProject(path);
+        try
+        {
+            AppSettingsStore.Save(appSettings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write("settings", ex, "最近使ったプロジェクトを保存できませんでした");
+        }
+    }
+
+    private void RebuildRecentProjectsMenu()
+    {
+        recentProjectsMenu.DropDownItems.Clear();
+        if (appSettings.RecentProjectPaths.Count == 0)
+        {
+            recentProjectsMenu.DropDownItems.Add(new ToolStripMenuItem("(履歴なし)") { Enabled = false });
+            return;
+        }
+
+        foreach (var path in appSettings.RecentProjectPaths)
+        {
+            var captured = path;
+            var item = new ToolStripMenuItem(Path.GetFileNameWithoutExtension(captured))
+            {
+                ToolTipText = captured
+            };
+            item.Click += (_, _) => RunObserved(() => OpenRecentProjectAsync(captured));
+            recentProjectsMenu.DropDownItems.Add(item);
+        }
+    }
+
+    private async Task OpenRecentProjectAsync(string path)
+    {
+        if (!File.Exists(path))
+        {
+            appSettings.RecentProjectPaths.RemoveAll(existing =>
+                string.Equals(existing, path, StringComparison.OrdinalIgnoreCase));
+            try
+            {
+                AppSettingsStore.Save(appSettings);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Write("settings", ex, "最近使ったプロジェクトを保存できませんでした");
+            }
+            status.Text = $"プロジェクトファイルが見つからないため履歴から除きました: {Path.GetFileName(path)}";
+            return;
+        }
+
+        await OpenProjectFromPathAsync(path);
     }
 
     private bool ConfirmSaveChanges()
@@ -1453,6 +1609,7 @@ public sealed class MainForm : Form
             return;
         }
 
+        SaveWindowState();
         CancelAudioFolderScan();
         CancelPendingAudioLoad();
         libraryWatcher.StopWatching();
@@ -1474,7 +1631,8 @@ public sealed class MainForm : Form
             clipService.Dispose();
             playback.Dispose();
             uiToolTip.Dispose();
-            navIcon.Font.Dispose();
+            navWaveImage?.Dispose();
+            navWaveImageDisabled?.Dispose();
             navFileLabel.Font.Dispose();
             Font.Dispose();
         }
@@ -1501,7 +1659,9 @@ public sealed class MainForm : Form
     private void UpdateStatus()
     {
         status.Text = wave is null
-            ? "音声ファイルを読み込んでください"
+            ? project.AudioSources.Count == 0
+                ? "プロジェクトを開くか、音源を追加してください（Ctrl+F）"
+                : "音源を選択してください"
             : $"選択範囲: {cutView.SelectionStart:0.000}s - {cutView.SelectionEnd:0.000}s / {wave.DurationSeconds:0.000}s";
         UpdateWindowTitle();
     }
@@ -1522,7 +1682,7 @@ public sealed class MainForm : Form
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or COMException)
         {
             StopPlayback();
-            MessageBox.Show(this, $"音声を再生できませんでした。\n{ex.Message}", "再生エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ErrorReporting.ShowError(this, "音声を再生できませんでした", ex, "再生エラー");
         }
     }
 
@@ -1554,8 +1714,9 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            status.Text = $"音声を読み込めませんでした。音素情報は保持されています。{ex.Message}";
-            return new AudioLoadResult(false, false, ex.Message, false);
+            status.Text = $"音声を読み込めませんでした。音素情報は保持されています。{ErrorReporting.Describe(ex)}";
+            AppLog.Write("audio-load", ex);
+            return new AudioLoadResult(false, false, ErrorReporting.Describe(ex), false);
         }
         if (preloadedWave is null && wave is not null && string.Equals(fullPath, activeAudioPath, StringComparison.OrdinalIgnoreCase))
         {
@@ -1609,14 +1770,18 @@ public sealed class MainForm : Form
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
             if (IsStale())
-                return new AudioLoadResult(false, false, ex.Message, true);
+            {
+                AppLog.Write("audio-load", ex);
+                return new AudioLoadResult(false, false, ErrorReporting.Describe(ex), true);
+            }
 
             wave = null;
             cutView.ClearWave($"音声を読み込めません: {Path.GetFileName(fullPath)}");
             ApplyFilter();
-            status.Text = $"音声を読み込めませんでした。音素情報は保持されています。{ex.Message}";
+            status.Text = $"音声を読み込めませんでした。音素情報は保持されています。{ErrorReporting.Describe(ex)}";
+            AppLog.Write("audio-load", ex);
             afterLoad?.Invoke();
-            return new AudioLoadResult(false, false, ex.Message, false);
+            return new AudioLoadResult(false, false, ErrorReporting.Describe(ex), false);
         }
 
         if (IsStale())
@@ -1690,7 +1855,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException or COMException)
         {
-            MessageBox.Show(this, $"WAVを書き出せませんでした。\n{ex.Message}", "書き出しエラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ErrorReporting.ShowError(this, "WAVを書き出せませんでした", ex, "書き出しエラー");
         }
     }
 
@@ -1726,7 +1891,7 @@ public sealed class MainForm : Form
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or COMException)
         {
             StopPlayback();
-            MessageBox.Show(this, $"音声を再生できませんでした。\n{ex.Message}", "再生エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ErrorReporting.ShowError(this, "音声を再生できませんでした", ex, "再生エラー");
         }
     }
 
@@ -1763,7 +1928,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            status.Text = $"古い切り出しWAVの削除をスキップしました: {ex.Message}";
+            status.Text = ErrorReporting.StatusText("古い切り出しWAVの削除をスキップしました", ex);
         }
     }
 
@@ -1782,7 +1947,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            status.Text = $"切り出しWAVキャッシュの整理をスキップしました: {ex.Message}";
+            status.Text = ErrorReporting.StatusText("切り出しWAVキャッシュの整理をスキップしました", ex);
         }
     }
 
@@ -1806,7 +1971,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            MessageBox.Show(this, $"切り出しWAVキャッシュの整理に失敗しました。\n{ex.Message}", "整理エラー", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            ErrorReporting.ShowError(this, "切り出しWAVキャッシュの整理に失敗しました", ex, "整理エラー", MessageBoxIcon.Warning);
         }
     }
 

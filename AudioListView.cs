@@ -6,7 +6,7 @@ using OnsoDb.Models;
 namespace OnsoDb;
 
 /// <summary>
-/// Audio List 画面。素材フォルダー・音源一覧・ピッチプレビューの UI と処理を持つ。
+/// Audio List 画面。素材フォルダー・素材一覧・ピッチプレビューの UI と処理を持つ。
 /// 音声ロードや再生、プロジェクト保存はイベントで MainForm に依頼する。
 /// </summary>
 public sealed class AudioListView : UserControl
@@ -86,7 +86,7 @@ public sealed class AudioListView : UserControl
         lastPreviewedAudioPath = null;
         audioPitchPreview.SetPreview(null, null);
         audioPreviewTitle.Text = "音源未選択";
-        audioPreviewStatus.Text = "歌唱音源を追加してください。";
+        audioPreviewStatus.Text = "音源を追加してください。";
     }
 
     public void FocusFolderTree() => audioFolderTree.Focus();
@@ -114,7 +114,7 @@ public sealed class AudioListView : UserControl
         }
         catch (Exception ex)
         {
-            StatusMessage?.Invoke($"処理に失敗しました: {ex.Message}");
+            StatusMessage?.Invoke(ErrorReporting.StatusText("処理に失敗しました", ex));
             return;
         }
 
@@ -146,7 +146,7 @@ public sealed class AudioListView : UserControl
         audioListView.BackColor = UiTheme.GridBackground;
         audioListView.ForeColor = UiTheme.TextPrimary;
         audioListView.OwnerDraw = true;
-        audioListView.Columns.Add("歌唱音源", 160);
+        audioListView.Columns.Add("素材名", 160);
         audioListView.Columns.Add("形式", 48);
         audioListView.Columns.Add("長さ", 60);
         audioListView.Columns.Add("Hz", 55);
@@ -626,7 +626,7 @@ public sealed class AudioListView : UserControl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            StatusMessage?.Invoke($"サブフォルダーを表示できませんでした: {ex.Message}");
+            StatusMessage?.Invoke(ErrorReporting.StatusText("サブフォルダーを表示できませんでした", ex));
         }
     }
 
@@ -949,13 +949,13 @@ public sealed class AudioListView : UserControl
                         }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
                         {
-                            RecordWaveformFailure(path, expectedLastWriteUtc, ex.Message);
+                            RecordWaveformFailure(path, expectedLastWriteUtc, ErrorReporting.Describe(ex));
                         }
                     }
                 }
                 else if (completedTask.Exception?.GetBaseException() is { } error)
                 {
-                    RecordWaveformFailure(path, expectedLastWriteUtc, error.Message);
+                    RecordWaveformFailure(path, expectedLastWriteUtc, ErrorReporting.Describe(error));
                 }
 
                 audioListView.Invalidate();
@@ -1089,7 +1089,7 @@ public sealed class AudioListView : UserControl
         {
             var projectAtStart = session.Project;
             var searchFolders = session.Project.AudioFolders.ToArray();
-            StatusMessage?.Invoke("登録済みフォルダーから同名・同条件の候補を検索しています...");
+            StatusMessage?.Invoke("登録済みフォルダーから同名・同条件の候補を検索しています…");
             var ownerForm = FindForm();
             if (ownerForm is not null)
                 ownerForm.UseWaitCursor = true;
@@ -1115,7 +1115,7 @@ public sealed class AudioListView : UserControl
                         }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
                         {
-                            warnings.Add($"素材フォルダーを検索できません: {folder} ({ex.Message})");
+                            warnings.Add($"素材フォルダーを検索できません: {folder}（{ErrorReporting.Describe(ex)}）");
                         }
                     }
                     return (sources, warnings);
@@ -1123,7 +1123,7 @@ public sealed class AudioListView : UserControl
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                MessageBox.Show(OwnerWindow, $"登録済みフォルダーを検索できませんでした。\n{ex.Message}", "候補検索エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ErrorReporting.ShowError(OwnerWindow, "登録済みフォルダーを検索できませんでした", ex, "候補検索エラー");
                 return;
             }
             finally
@@ -1158,7 +1158,7 @@ public sealed class AudioListView : UserControl
             }
             catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException)
             {
-                MessageBox.Show(OwnerWindow, $"再リンク候補を判定できませんでした。\n{ex.Message}", "候補判定エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ErrorReporting.ShowError(OwnerWindow, "再リンク候補を判定できませんでした", ex, "候補判定エラー");
                 return;
             }
             if (candidates.Count > 0)
@@ -1192,7 +1192,7 @@ public sealed class AudioListView : UserControl
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
-            MessageBox.Show(OwnerWindow, $"対応する音声ファイルとして読み込めませんでした。\n{ex.Message}", "再リンクエラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ErrorReporting.ShowError(OwnerWindow, "対応する音声ファイルとして読み込めませんでした", ex, "再リンクエラー");
             return;
         }
 
@@ -1206,7 +1206,7 @@ public sealed class AudioListView : UserControl
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException or NotSupportedException)
         {
-            MessageBox.Show(OwnerWindow, ex.Message, "再リンクエラー", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            ErrorReporting.ShowError(OwnerWindow, "再リンクできませんでした", ex, "再リンクエラー", MessageBoxIcon.Warning);
             return;
         }
 
@@ -1291,7 +1291,7 @@ public sealed class AudioListView : UserControl
             WrapContents = false
         };
         var cancel = new Button { Text = "キャンセル", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var browse = new Button { Text = "別のファイルを選ぶ...", AutoSize = true, DialogResult = DialogResult.Retry };
+        var browse = new Button { Text = "別のファイルを選ぶ…", AutoSize = true, DialogResult = DialogResult.Retry };
         var useCandidate = new Button { Text = "選択候補を再リンク", AutoSize = true };
         useCandidate.Click += (_, _) =>
         {
@@ -1543,7 +1543,7 @@ public sealed class AudioListView : UserControl
         if (string.IsNullOrWhiteSpace(session.ActiveAudioPath))
         {
             audioPreviewTitle.Text = "音源未選択";
-            audioPreviewStatus.Text = "歌唱音源を追加してください。";
+            audioPreviewStatus.Text = "音源を追加してください。";
             audioPitchPreview.SetPreview(null, null);
             return;
         }
@@ -1552,7 +1552,7 @@ public sealed class AudioListView : UserControl
         if (source is null)
         {
             audioPreviewTitle.Text = Path.GetFileName(session.ActiveAudioPath);
-            audioPreviewStatus.Text = "プロジェクト内の音源情報がありません。";
+            audioPreviewStatus.Text = "プロジェクト内の素材情報がありません。";
             audioPitchPreview.SetPreview(null, null);
             return;
         }
@@ -1583,7 +1583,7 @@ public sealed class AudioListView : UserControl
         catch (Exception ex)
         {
             if (!IsDisposed && !Disposing)
-                audioPreviewStatus.Text = $"ピッチカーブを表示できませんでした: {ex.Message}";
+                audioPreviewStatus.Text = ErrorReporting.StatusText("ピッチカーブを表示できませんでした", ex);
         }
     }
 
@@ -1621,7 +1621,7 @@ public sealed class AudioListView : UserControl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            audioPreviewStatus.Text = $"音源の更新日時を確認できません: {ex.Message}";
+            audioPreviewStatus.Text = ErrorReporting.StatusText("音源の更新日時を確認できません", ex);
             audioPitchPreview.SetPreview(sourceWave, []);
             return;
         }
@@ -1638,7 +1638,7 @@ public sealed class AudioListView : UserControl
 
         audioPitchPreview.SetPreview(sourceWave, []);
         SyncPitchPreviewPlaybackPosition(sourcePath);
-        audioPreviewStatus.Text = "ピッチカーブを解析中...";
+        audioPreviewStatus.Text = "ピッチカーブを解析中…";
         try
         {
             var contour = await Task.Run(

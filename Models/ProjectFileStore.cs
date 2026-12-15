@@ -58,7 +58,7 @@ public static class ProjectFileStore
         foreach (var source in loaded.AudioSources)
         {
             if (source is null)
-                throw new InvalidDataException("音声素材情報にnullの項目があります。");
+                throw new InvalidDataException("素材情報にnullの項目があります。");
             source.Tags ??= [];
             source.Memo ??= string.Empty;
         }

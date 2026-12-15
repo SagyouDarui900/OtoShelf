@@ -6,6 +6,21 @@ internal static class Program
     private static void Main()
     {
         ApplicationConfiguration.Initialize();
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => ErrorReporting.ShowUnhandledError(e.Exception, canContinue: true);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.ExceptionObject is Exception exception)
+                ErrorReporting.ShowUnhandledError(exception, canContinue: false);
+            else
+                AppLog.Write("unhandled", null, e.ExceptionObject?.ToString());
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            AppLog.Write("unobserved-task", e.Exception);
+            e.SetObserved();
+        };
+
         Application.Run(new MainForm());
     }
 }

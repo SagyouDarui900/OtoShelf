@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>OtoShelf</AssemblyName>
+    <RootNamespace>OnsoDb</RootNamespace>
+    <Version>0.1.0</Version>
+    <Product>OtoShelf</Product>
+    <Company>🈂️行</Company>
+    <Copyright>Copyright (c) 2026 🈂️行</Copyright>
+    <Description>歌唱音声から音素を切り出して管理するWindows向けツール。日本語モーラ解析による歌詞割当、音素検索、DAWへのドラッグ&amp;ドロップに対応。</Description>
+    <ApplicationIcon>Assets\OtoShelf.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="tests\**\*.cs" />
+  </ItemGroup>
+</Project>

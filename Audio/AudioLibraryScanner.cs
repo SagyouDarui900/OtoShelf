@@ -38,7 +38,7 @@ public static class AudioLibraryScanner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                warnings.Add($"ファイルを列挙できません: {directory} ({ex.Message})");
+                warnings.Add($"ファイルを列挙できません: {directory}（{ErrorReporting.Describe(ex)}）");
             }
 
             try
@@ -53,7 +53,7 @@ public static class AudioLibraryScanner
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        warnings.Add($"サブフォルダーを確認できません: {child} ({ex.Message})");
+                        warnings.Add($"サブフォルダーを確認できません: {child}（{ErrorReporting.Describe(ex)}）");
                         continue;
                     }
                     directories.Push(child);
@@ -61,7 +61,7 @@ public static class AudioLibraryScanner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                warnings.Add($"サブフォルダーを列挙できません: {directory} ({ex.Message})");
+                warnings.Add($"サブフォルダーを列挙できません: {directory}（{ErrorReporting.Describe(ex)}）");
             }
         }
 
@@ -132,7 +132,7 @@ public static class AudioLibraryScanner
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
         {
             source.IsSupported = false;
-            source.StatusMessage = $"読み込み不可: {ex.Message}";
+            source.StatusMessage = $"読み込み不可: {ErrorReporting.Describe(ex)}";
         }
 
         return source;

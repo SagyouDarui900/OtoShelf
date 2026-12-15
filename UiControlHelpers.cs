@@ -3,6 +3,29 @@ namespace OnsoDb;
 /// <summary>各画面で共通するコントロール生成・装飾のヘルパー。</summary>
 internal static class UiControlHelpers
 {
+    private static Icon? cachedAppIcon;
+    private static bool appIconResolved;
+
+    /// <summary>実行ファイルのアイコンをフォームへ設定する。取得できない場合は何もしない。</summary>
+    public static void ApplyAppIcon(Form form)
+    {
+        if (!appIconResolved)
+        {
+            appIconResolved = true;
+            try
+            {
+                cachedAppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            }
+            catch
+            {
+                cachedAppIcon = null;
+            }
+        }
+
+        if (cachedAppIcon is not null)
+            form.Icon = cachedAppIcon;
+    }
+
     public static void EnableDoubleBuffering(Control control)
     {
         typeof(Control)

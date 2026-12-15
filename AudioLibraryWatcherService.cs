@@ -64,7 +64,7 @@ public sealed class AudioLibraryWatcherService : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                errors.Add($"フォルダーを監視できません: {folder} ({ex.Message})");
+                errors.Add($"フォルダーを監視できません: {folder}（{ErrorReporting.Describe(ex)}）");
             }
         }
 
@@ -113,7 +113,7 @@ public sealed class AudioLibraryWatcherService : IDisposable
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
                 {
-                    scans.Add(new AudioFolderScanResult([], [$"フォルダーをスキャンできません: {folder} ({ex.Message})"]));
+                    scans.Add(new AudioFolderScanResult([], [$"フォルダーをスキャンできません: {folder}（{ErrorReporting.Describe(ex)}）"]));
                 }
             }
             return scans;
@@ -136,7 +136,8 @@ public sealed class AudioLibraryWatcherService : IDisposable
     private void OnWatcherError(object sender, ErrorEventArgs e)
     {
         var exception = e.GetException();
-        PostToUi(() => WatcherError?.Invoke($"素材フォルダーの変更監視でエラーが発生しました。再スキャンします: {exception.Message}"));
+        AppLog.Write("watcher", exception, "素材フォルダーの変更監視でエラーが発生しました");
+        PostToUi(() => WatcherError?.Invoke("素材フォルダーの変更監視でエラーが発生しました。再スキャンします。"));
         ScheduleRefresh();
     }
 

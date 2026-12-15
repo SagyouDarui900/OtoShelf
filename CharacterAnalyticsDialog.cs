@@ -44,6 +44,7 @@ public sealed class CharacterAnalyticsDialog : Form
         ArgumentNullException.ThrowIfNull(project);
         this.project = project;
 
+        UiControlHelpers.ApplyAppIcon(this);
         Text = string.IsNullOrWhiteSpace(project.Name)
             ? "キャラクター分析 (音域・音節長)"
             : $"キャラクター分析 - {project.Name}";
@@ -280,7 +281,7 @@ public sealed class CharacterAnalyticsDialog : Form
         var pitch = result.Pitch;
         if (pitch.AnalyzedCount == 0 || pitch.MinMidicent is null || pitch.MaxMidicent is null)
         {
-            pitchSummaryLabel.Text = $"対象音素: {result.FilteredEntriesCount} 件 / ピッチデータなし（Audio Cut で「音程推定」または本家JSONを取り込むと音域を分析できます）";
+            pitchSummaryLabel.Text = $"対象音素: {result.FilteredEntriesCount} 件 / ピッチデータなし（Audio Cut で「音程推定」または音素DB形式JSONを取り込むと音域を分析できます）";
             pitchChart.Clear("ピッチデータがありません");
             return;
         }

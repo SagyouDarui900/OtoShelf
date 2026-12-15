@@ -2,7 +2,7 @@ using OnsoDb.Audio;
 using OnsoDb.Models;
 using Xunit.Abstractions;
 
-namespace onsoDB.Tests;
+namespace OtoShelf.Tests;
 
 public sealed class RealAudioValidationTests(ITestOutputHelper output)
 {

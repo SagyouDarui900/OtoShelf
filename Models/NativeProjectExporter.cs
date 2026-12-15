@@ -17,7 +17,7 @@ public static class NativeProjectExporter
                 Path.GetFullPath(project.NativeSourceJsonPath),
                 StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("インポート元の本家JSONファイルには上書き書き出しできません。別名で保存してください。");
+            throw new InvalidOperationException("インポート元の音素DB形式JSONファイルには上書き書き出しできません。別名で保存してください。");
         }
 
         var destinationDirectory = Path.GetDirectoryName(fullDestination) ?? string.Empty;

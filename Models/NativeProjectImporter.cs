@@ -13,7 +13,7 @@ public static class NativeProjectImporter
         var fullJsonPath = Path.GetFullPath(jsonPath);
         var fileInfo = new FileInfo(fullJsonPath);
         if (!fileInfo.Exists)
-            throw new FileNotFoundException("本家プロジェクトが見つかりません。", fullJsonPath);
+            throw new FileNotFoundException("音素DB形式のプロジェクトが見つかりません。", fullJsonPath);
         if (fileInfo.Length > MaximumFileSize)
             throw new InvalidDataException("プロジェクトファイルが大きすぎます。");
 
@@ -24,7 +24,7 @@ public static class NativeProjectImporter
         using var document = JsonDocument.Parse(jsonContent, new JsonDocumentOptions { MaxDepth = 64 });
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
-            throw new InvalidDataException("本家プロジェクトのルートはJSONオブジェクトである必要があります。");
+            throw new InvalidDataException("音素DB形式のプロジェクトのルートはJSONオブジェクトである必要があります。");
 
         var project = new OnsoProject
         {
@@ -36,7 +36,7 @@ public static class NativeProjectImporter
         };
 
         if (!root.TryGetProperty("SongData", out var songs) || songs.ValueKind != JsonValueKind.Array)
-            throw new InvalidDataException("本家プロジェクトにSongData配列がありません。");
+            throw new InvalidDataException("音素DB形式のプロジェクトにSongData配列がありません。");
 
         var sourceDirectory = Path.GetDirectoryName(fullJsonPath) ?? Environment.CurrentDirectory;
         var firstLyric = true;

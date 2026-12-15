@@ -3,7 +3,7 @@ using System.Text;
 using OnsoDb.Audio;
 using OnsoDb.Models;
 
-namespace onsoDB.Tests;
+namespace OtoShelf.Tests;
 
 public sealed class NativeParityFeatureTests
 {

@@ -128,7 +128,8 @@ public sealed class PhonemeClipService : IDisposable
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException or COMException)
         {
-            return new PhonemeClipResult(null, null, ex.Message, FromCache: false);
+            AppLog.Write("clip-generation", ex);
+            return new PhonemeClipResult(null, null, ErrorReporting.Describe(ex), FromCache: false);
         }
 
         if (generatedPath is null)

@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Test
+        run: dotnet test .\tests\OtoShelf.Tests\OtoShelf.Tests.csproj --configuration Release --nologo
+
+      - name: Determine version
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $version = $env:GITHUB_REF_NAME.TrimStart("v")
+          } else {
+            $version = "0.1.0-dev"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "zip=OtoShelf-v$version-win-x64.zip" >> $env:GITHUB_OUTPUT
+
+      - name: Publish (self-contained single file)
+        shell: pwsh
+        run: |
+          dotnet publish .\OtoShelf.csproj `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:Version=${{ steps.version.outputs.version }} `
+            --output publish --nologo
+
+      - name: Package ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item publish\OtoShelf.exe package\
+          Copy-Item LICENSE package\
+          Copy-Item THIRD-PARTY-NOTICES.txt package\
+          Copy-Item README.md package\
+          Compress-Archive -Path package\* -DestinationPath ${{ steps.version.outputs.zip }} -Force
+          Get-Item ${{ steps.version.outputs.zip }} | Select-Object Name, Length
+
+      - name: Upload artifact (manual run)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: OtoShelf-win-x64
+          path: ${{ steps.version.outputs.zip }}
+
+      - name: Extract release notes from CHANGELOG
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $lines = Get-Content CHANGELOG.md
+          $notes = @()
+          $inSection = $false
+          foreach ($line in $lines) {
+            if ($line -match "^## \[v?$([regex]::Escape($version))\]") { $inSection = $true; continue }
+            if ($inSection -and $line -match "^## \[") { break }
+            if ($inSection) { $notes += $line }
+          }
+          if ($notes.Count -eq 0) { $notes = @("OtoShelf v$version") }
+          $notes | Set-Content release-notes.md -Encoding utf8
+
+      - name: Create release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create $env:GITHUB_REF_NAME ${{ steps.version.outputs.zip }} `
+            --title "OtoShelf $env:GITHUB_REF_NAME" `
+            --notes-file release-notes.md

@@ -18,7 +18,7 @@ public static class AudioSourceRelinker
         if (SamePath(source.ResolvedPath, newPath))
             return false;
         if (project.AudioSources.Any(other => !ReferenceEquals(other, source) && SamePath(other.ResolvedPath, newPath)))
-            throw new InvalidOperationException("選択した音声ファイルは、すでに別の素材として登録されています。");
+            throw new InvalidOperationException("選択した音声ファイルは、すでに別の音源として登録されています。");
 
         if (oldPaths.Length > 0)
         {

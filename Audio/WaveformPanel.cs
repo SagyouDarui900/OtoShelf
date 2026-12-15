@@ -231,7 +231,7 @@ public sealed class WaveformPanel : Control
         if (currentPeaks is null || currentPeaks.Count == 0 || duration <= 0 || layoutModel.Rows.Count == 0)
         {
             using var emptyBrush = new SolidBrush(UiTheme.TextMuted);
-            e.Graphics.DrawString("Audio List または メニューから歌唱音源を読み込んでください", Font, emptyBrush, 16, 16);
+            e.Graphics.DrawString("Audio List または メニューから音源を読み込んでください", Font, emptyBrush, 16, 16);
             return;
         }
 

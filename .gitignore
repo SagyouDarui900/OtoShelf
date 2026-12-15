@@ -12,3 +12,7 @@ AI引き継ぎ.md
 マニュアル.pdf
 .github/agents/
 
+publish/
+*.log
+.idea/
+*.DotSettings.user

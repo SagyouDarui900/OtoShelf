@@ -22,7 +22,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\onsoDB.csproj" />
+    <ProjectReference Include="..\..\OtoShelf.csproj" />
   </ItemGroup>
 
 </Project>

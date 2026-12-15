@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Text;
 using OnsoDb.Audio;
 
-namespace onsoDB.Tests;
+namespace OtoShelf.Tests;
 
 public sealed class WaveFileTests
 {

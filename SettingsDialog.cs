@@ -21,6 +21,7 @@ public sealed class SettingsDialog : Form
         ResultSettings = current.Clone();
 
         Text = "設定";
+        UiControlHelpers.ApplyAppIcon(this);
         Width = 540;
         Height = 490;
         StartPosition = FormStartPosition.CenterParent;
@@ -157,7 +158,7 @@ public sealed class SettingsDialog : Form
             AutoGeneratePhonemeWav = autoGenerateWavBox.Checked,
             OrganizeClipsByProject = organizeByProjectBox.Checked,
             AutoPlayOnTableSelect = autoPlayTableBox.Checked,
-            WaveOutputPath = string.IsNullOrWhiteSpace(outputPathBox.Text) ? @".\waves" : outputPathBox.Text.Trim(),
+            WaveOutputPath = string.IsNullOrWhiteSpace(outputPathBox.Text) ? AppSettings.DefaultWaveOutputPath : outputPathBox.Text.Trim(),
             ClipMarginMilliseconds = decimal.ToInt32(marginMsBox.Value),
             CollapseAudioPitchGraph = ResultSettings.CollapseAudioPitchGraph,
             CollapseAudioPreviewPane = ResultSettings.CollapseAudioPreviewPane
