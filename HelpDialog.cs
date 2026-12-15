@@ -92,5 +92,6 @@ internal sealed class HelpDialog : Form
         "■ 困ったとき\n" +
         "・FLACが読み込めない場合は、Windows Media FoundationのFLACデコード対応が必要です（Windows N版ではMedia Feature Packが必要です）。\n" +
         "・設定は %LOCALAPPDATA%\\OtoShelf\\settings.json、切り出しWAVの既定出力先は %LOCALAPPDATA%\\OtoShelf\\waves です（設定で変更できます）。\n" +
+        "・文字が小さい場合は、設定画面の「表示」グループでUIフォントサイズ（9〜14）を変更してください。\n" +
         "・エラーが繰り返し発生する場合は、%LOCALAPPDATA%\\OtoShelf\\logs のログを添えて「ヘルプ → 問題を報告」からGitHub Issuesへ報告してください。";
 }
