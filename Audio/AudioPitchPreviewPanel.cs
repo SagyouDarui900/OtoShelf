@@ -130,6 +130,13 @@ public sealed class AudioPitchPreviewPanel : Control
         RebuildRenderCache();
     }
 
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        RebuildRenderCache();
+        Invalidate();
+    }
+
     private void RebuildRenderCache()
     {
         cachedPlot = GetPlotBounds();
@@ -257,8 +264,21 @@ public sealed class AudioPitchPreviewPanel : Control
         SeekRequested?.Invoke(this, targetSeconds);
     }
 
-    private Rectangle GetPlotBounds() =>
-        new(54, 28, Width - 68, Height - 54);
+    private Rectangle GetPlotBounds() => ComputePlotBounds(Width, Height, Font.Size);
+
+    /// <summary>
+    /// プロット領域をUIフォントサイズへ連動させる。基準値はフォント9pt時の従来値
+    /// （左54、上28、右14、下26）で、倍率（フォントサイズ / 9）を掛ける。
+    /// 軸ラベルの文字が余白へ収まるようにするための連動である。
+    /// </summary>
+    internal static Rectangle ComputePlotBounds(int width, int height, double fontSize)
+    {
+        var left = UiTheme.ScaleDimension(54, fontSize);
+        var top = UiTheme.ScaleDimension(28, fontSize);
+        var right = UiTheme.ScaleDimension(14, fontSize);
+        var bottom = UiTheme.ScaleDimension(26, fontSize);
+        return new Rectangle(left, top, width - left - right, height - top - bottom);
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {

@@ -32,7 +32,7 @@ internal sealed class HelpDialog : Form
         };
         var closeButton = new Button { Text = "閉じる", AutoSize = true, DialogResult = DialogResult.OK, Dock = DockStyle.Right };
         UiControlHelpers.StyleButton(closeButton, primary: true);
-        var buttonPanel = new Panel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(8) };
+        var buttonPanel = new Panel { Dock = DockStyle.Bottom, Height = UiTheme.ScaleDimension(44, UiTheme.BaseFontSize), Padding = new Padding(8) };
         buttonPanel.Controls.Add(closeButton);
 
         Controls.Add(text);

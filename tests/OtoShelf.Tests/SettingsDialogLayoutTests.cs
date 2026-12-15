@@ -58,6 +58,7 @@ public sealed class SettingsDialogLayoutTests
             try
             {
                 using var dialog = new SettingsDialog(new AppSettings { UiFontSize = 14 });
+                dialog.AutoScaleMode = AutoScaleMode.None;
                 dialog.CreateControl();
 
                 var groups = Descendants(dialog).OfType<GroupBox>().ToArray();

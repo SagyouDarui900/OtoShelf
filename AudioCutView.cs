@@ -75,6 +75,27 @@ public sealed class AudioCutView : UserControl
         UpdateZoomLabels();
     }
 
+    private Panel? lyricHeaderPanel;
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        ApplyScaledDimensions();
+    }
+
+    /// <summary>
+    /// 固定寸法をUIフォントサイズへ連動させる。基準値はフォント9pt時の従来値
+    /// （歌詞ヘッダー高さ26、音声ファイルラベル高さ28・幅148）である。
+    /// </summary>
+    private void ApplyScaledDimensions()
+    {
+        var fontSize = Font.Size;
+        if (lyricHeaderPanel is not null)
+            lyricHeaderPanel.Height = UiTheme.ScaleDimension(26, fontSize);
+        audioFileLabel.Height = UiTheme.ScaleDimension(28, fontSize);
+        audioFileLabel.Width = UiTheme.ScaleDimension(148, fontSize);
+    }
+
     private void BuildUi()
     {
         var cutLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = UiTheme.AppBackground };
@@ -115,7 +136,8 @@ public sealed class AudioCutView : UserControl
         header.Controls.Add(amplitudeZoomInButton);
 
         var lyricPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.SurfacePanel, Padding = new Padding(6, 3, 6, 3) };
-        var lyricHeader = new Panel { Dock = DockStyle.Top, Height = 26, BackColor = UiTheme.SurfacePanel };
+        var lyricHeader = new Panel { Dock = DockStyle.Top, Height = UiTheme.ScaleDimension(26, Font.Size), BackColor = UiTheme.SurfacePanel };
+        lyricHeaderPanel = lyricHeader;
         lyricHeader.Controls.Add(new Label
         {
             Text = "歌詞（ひらがな・カタカナ / 「息」「br」対応）",
@@ -276,6 +298,7 @@ public sealed class AudioCutView : UserControl
             AmplitudeScaleChanged?.Invoke(waveform.AmplitudeScale);
         };
         ApplyTabOrderAndAccessibleNames(header, lyricPanel, lyricHeader, lyricQuickButtons, cutTopArea, cutToolbar, cutSplitContainer, cutLayout);
+        ApplyScaledDimensions();
 
     }
 

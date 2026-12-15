@@ -387,26 +387,11 @@ public sealed class LyricTableView : UserControl
     /// <summary>行高さをフォント高さから算出する。既定フォント（高さ15）では従来の46になる。</summary>
     internal static int ComputeGridRowHeight(int fontHeight) => Math.Max(30, fontHeight + 31);
 
-    internal const int MinScaledColumnWidth = 20;
+    internal const int MinScaledColumnWidth = UiTheme.MinScaledColumnWidth;
 
-    /// <summary>
-    /// 列幅をUIフォントサイズへ連動させる。基準幅はフォント9pt時の幅で、
-    /// 倍率（フォントサイズ / 9）を掛ける。フォントサイズは設定範囲（9〜14）へ寄せ、
-    /// 結果は基準幅の0.5倍（最小20px）から2倍の範囲へ寄せる。
-    /// </summary>
-    internal static int ComputeScaledColumnWidth(int baseWidth, double fontSize)
-    {
-        var effectiveBase = Math.Max(1, baseWidth);
-        var clampedFontSize = double.IsFinite(fontSize)
-            ? Math.Clamp(fontSize, AppSettings.MinUiFontSize, AppSettings.MaxUiFontSize)
-            : AppSettings.DefaultUiFontSize;
-        var scaled = (int)Math.Round(
-            effectiveBase * clampedFontSize / AppSettings.DefaultUiFontSize,
-            MidpointRounding.AwayFromZero);
-        var minWidth = Math.Max(MinScaledColumnWidth, (int)Math.Ceiling(effectiveBase * 0.5));
-        var maxWidth = Math.Max(minWidth, effectiveBase * 2);
-        return Math.Clamp(scaled, minWidth, maxWidth);
-    }
+    /// <summary>列幅をUIフォントサイズへ連動させる。計算は UiTheme.ComputeScaledColumnWidth による。</summary>
+    internal static int ComputeScaledColumnWidth(int baseWidth, double fontSize) =>
+        UiTheme.ComputeScaledColumnWidth(baseWidth, fontSize);
 
     protected override void OnFontChanged(EventArgs e)
     {

@@ -52,6 +52,10 @@ public sealed class MainForm : Form
 
     private readonly Panel workArea = new() { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
 
+    private Panel? navigationPanel;
+
+    private Panel? statusPanel;
+
     private int activePageIndex;
 
     private readonly Label status = new() { AutoSize = true, Text = "プロジェクトを開くか、音源を追加してください（Ctrl+F）" };
@@ -213,7 +217,8 @@ public sealed class MainForm : Form
         var menu = mainMenu.Menu;
 
         var content = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
-        var navigation = new Panel { Dock = DockStyle.Left, Width = 115, BackColor = UiTheme.NavBackground, Padding = new Padding(8) };
+        var navigation = new Panel { Dock = DockStyle.Left, Width = ComputeNavDimensions(UiTheme.BaseFontSize).NavWidth, BackColor = UiTheme.NavBackground, Padding = new Padding(8) };
+        navigationPanel = navigation;
         var work = workArea;
         work.Controls.Add(listView);
         work.Controls.Add(lyricView);
@@ -258,16 +263,21 @@ public sealed class MainForm : Form
         var statusPanel = new Panel
         {
             Dock = DockStyle.Bottom,
-            Height = 26,
+            Height = ComputeNavDimensions(UiTheme.BaseFontSize).StatusBarHeight,
             BackColor = UiTheme.SurfaceElevated,
             Padding = new Padding(8, 0, 8, 0)
         };
+        this.statusPanel = statusPanel;
         status.Dock = DockStyle.Fill;
         status.AutoSize = false;
+        // 長い文は折り返して2行目が読めなくなるため、末尾を省略する。
+        status.AutoEllipsis = true;
         status.ForeColor = UiTheme.TextPrimary;
         status.TextAlign = ContentAlignment.MiddleLeft;
         statusPanel.Controls.Add(status);
         statusPanel.TabIndex = 1;
+
+        ApplyNavDimensions();
 
         Controls.Add(content);
         Controls.Add(statusPanel);
@@ -746,33 +756,121 @@ public sealed class MainForm : Form
         uiToolTip.SetToolTip(navFileLabel, tip);
     }
 
+    internal readonly record struct NavDimensions(
+        int NavWidth,
+        int NavButtonHeight,
+        int NavFileLabelHeight,
+        int StatusBarHeight,
+        int NavIconHeight);
+
+    /// <summary>
+    /// ナビゲーションとステータスバーの寸法をUIフォントサイズへ連動させる。
+    /// 基準値はフォント9pt時の従来値（幅115、ボタン高さ38、ファイル名ラベル24、
+    /// ステータスバー26、アイコン82）で、倍率（フォントサイズ / 9）を掛ける。
+    /// </summary>
+    internal static NavDimensions ComputeNavDimensions(double fontSize) => new(
+        UiTheme.ScaleDimension(115, fontSize),
+        UiTheme.ScaleDimension(38, fontSize),
+        UiTheme.ScaleDimension(24, fontSize),
+        UiTheme.ScaleDimension(26, fontSize),
+        UiTheme.ScaleDimension(82, fontSize));
+
+    private void ApplyNavDimensions()
+    {
+        var dimensions = ComputeNavDimensions(UiTheme.BaseFontSize);
+        if (navigationPanel is not null)
+            navigationPanel.Width = dimensions.NavWidth;
+        cutNavButton.Height = dimensions.NavButtonHeight;
+        lyricNavButton.Height = dimensions.NavButtonHeight;
+        audioListNavButton.Height = dimensions.NavButtonHeight;
+        navFileLabel.Height = dimensions.NavFileLabelHeight;
+        if (statusPanel is not null)
+            statusPanel.Height = dimensions.StatusBarHeight;
+
+        // アイコン領域は、再生成されるビットマップが収まる高さにする。
+        var layout = ComputeNavWaveImageLayout(UiTheme.BaseFontSize, MeasureNavWaveTextHeight());
+        navIcon.Height = Math.Max(
+            dimensions.NavIconHeight,
+            layout.Height + UiTheme.ScaleDimension(6, UiTheme.BaseFontSize));
+    }
+
+    internal readonly record struct NavWaveImageLayout(
+        int Width,
+        int Height,
+        int BarCenterY,
+        int BarWidth,
+        int BarGap,
+        int TextTop,
+        int TextHeight);
+
+    /// <summary>
+    /// ナビ画像の寸法をUIフォントサイズへ連動させる。基準値はフォント9pt時の従来値
+    /// （幅96、バー中心30、バー幅4、間隔3、文字上端52、文字高さ20、下余白4）で、
+    /// 倍率（フォントサイズ / 9）を掛ける。文字高さは実測値より小さくしないため、
+    /// 基本サイズを大きくしても文字が領域を超えない。
+    /// </summary>
+    internal static NavWaveImageLayout ComputeNavWaveImageLayout(double fontSize, int measuredTextHeight)
+    {
+        var textHeight = Math.Max(
+            UiTheme.ScaleDimension(20, fontSize),
+            Math.Max(0, measuredTextHeight));
+        var textTop = UiTheme.ScaleDimension(52, fontSize);
+        return new NavWaveImageLayout(
+            UiTheme.ScaleDimension(96, fontSize),
+            textTop + textHeight + UiTheme.ScaleDimension(4, fontSize),
+            UiTheme.ScaleDimension(30, fontSize),
+            UiTheme.ScaleDimension(4, fontSize),
+            UiTheme.ScaleDimension(3, fontSize),
+            textTop,
+            textHeight);
+    }
+
+    private static int MeasureNavWaveTextHeight()
+    {
+        using var font = UiTheme.CreateFont(1f, FontStyle.Bold);
+        return TextRenderer.MeasureText(".wav", font).Height;
+    }
+
+    /// <summary>フォント変更時にナビ画像を作り直す。旧ビットマップは差し替え後に破棄する。</summary>
+    private void RegenerateNavWaveImages()
+    {
+        var oldEnabled = navWaveImage;
+        var oldDisabled = navWaveImageDisabled;
+        navWaveImage = CreateNavWaveImage(enabled: true);
+        navWaveImageDisabled = CreateNavWaveImage(enabled: false);
+        UpdateNavWavBadge();
+        oldEnabled?.Dispose();
+        oldDisabled?.Dispose();
+    }
+
     private static Bitmap CreateNavWaveImage(bool enabled)
     {
-        var bitmap = new Bitmap(96, 76);
+        using var font = UiTheme.CreateFont(1f, FontStyle.Bold);
+        var layout = ComputeNavWaveImageLayout(
+            UiTheme.BaseFontSize,
+            TextRenderer.MeasureText(".wav", font).Height);
+        var bitmap = new Bitmap(layout.Width, layout.Height);
         using var graphics = Graphics.FromImage(bitmap);
         graphics.Clear(UiTheme.SurfaceElevated);
         graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
 
         var barColor = enabled ? UiTheme.TextPrimary : UiTheme.TextMuted;
         using var barBrush = new SolidBrush(barColor);
-        int[] heights = [10, 22, 34, 18, 40, 28, 44, 24, 36, 16, 30, 12];
-        const int barWidth = 4;
-        const int gap = 3;
-        var totalWidth = heights.Length * barWidth + (heights.Length - 1) * gap;
+        int[] baseHeights = [10, 22, 34, 18, 40, 28, 44, 24, 36, 16, 30, 12];
+        var totalWidth = baseHeights.Length * layout.BarWidth + (baseHeights.Length - 1) * layout.BarGap;
         var x = (bitmap.Width - totalWidth) / 2;
-        const int centerY = 30;
-        foreach (var height in heights)
+        foreach (var baseHeight in baseHeights)
         {
-            graphics.FillRectangle(barBrush, x, centerY - height / 2, barWidth, height);
-            x += barWidth + gap;
+            var height = UiTheme.ScaleDimension(baseHeight, UiTheme.BaseFontSize);
+            graphics.FillRectangle(barBrush, x, layout.BarCenterY - height / 2, layout.BarWidth, height);
+            x += layout.BarWidth + layout.BarGap;
         }
 
-        using var font = UiTheme.CreateFont(1f, FontStyle.Bold);
         TextRenderer.DrawText(
             graphics,
             ".wav",
             font,
-            new Rectangle(0, 52, bitmap.Width, 20),
+            new Rectangle(0, layout.TextTop, bitmap.Width, layout.TextHeight),
             barColor,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         return bitmap;
@@ -1401,6 +1499,8 @@ public sealed class MainForm : Form
         // （9→14 で19pt、14→9 で6pt）。再代入はせず、delta 適用へ一本化する。
         // 旧フォントの破棄は ApplyUiFontSizeDelta 側で行われる。
         UiControlHelpers.ApplyUiFontSizeDelta(this, delta);
+        ApplyNavDimensions();
+        RegenerateNavWaveImages();
     }
 
     private void OpenCharacterAnalyticsDialog()

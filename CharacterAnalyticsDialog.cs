@@ -77,8 +77,31 @@ public sealed class CharacterAnalyticsDialog : Form
         ForeColor = UiTheme.TextPrimary;
         Font = UiTheme.CreateFont();
 
+        ApplyScaledDimensions();
         BuildUi();
         RefreshAnalytics();
+    }
+
+    /// <summary>
+    /// 要約ラベルの高さをUIフォントサイズへ連動させる。基準値はフォント9pt時の
+    /// 従来値（比較なし44、比較あり62）で、倍率（フォントサイズ / 9）を掛ける。
+    /// </summary>
+    internal static int ComputeSummaryLabelHeight(bool hasComparison, double fontSize) =>
+        UiTheme.ScaleDimension(hasComparison ? 62 : 44, fontSize);
+
+    private void ApplyScaledDimensions()
+    {
+        var fontSize = UiTheme.BaseFontSize;
+        pitchSummaryLabel.Height = ComputeSummaryLabelHeight(false, fontSize);
+        durationSummaryLabel.Height = ComputeSummaryLabelHeight(false, fontSize);
+        bpmCoverageGrid.Height = UiTheme.ScaleDimension(152, fontSize);
+        vowelBox.Width = UiTheme.ScaleDimension(110, fontSize);
+        sourceBox.Width = UiTheme.ScaleDimension(220, fontSize);
+        pitchModeBox.Width = UiTheme.ScaleDimension(140, fontSize);
+        pitchBinBox.Width = UiTheme.ScaleDimension(80, fontSize);
+        durationMaxBox.Width = UiTheme.ScaleDimension(130, fontSize);
+        durationBinBox.Width = UiTheme.ScaleDimension(76, fontSize);
+        bpmBox.Width = UiTheme.ScaleDimension(74, fontSize);
     }
 
     private sealed record SourceChoice(string? Path, string Label)
@@ -408,6 +431,7 @@ public sealed class CharacterAnalyticsDialog : Form
         if (!hasPrimaryPitch && !hasComparisonPitch)
         {
             pitchSummaryLabel.Text = $"対象音素: {result.FilteredEntriesCount} 件 / ピッチデータなし（Audio Cut で「音程推定」または音素DB形式JSONを取り込むと音域を分析できます）";
+            pitchSummaryLabel.Height = ComputeSummaryLabelHeight(false, UiTheme.BaseFontSize);
             pitchChart.Clear("ピッチデータがありません");
             return;
         }
@@ -434,7 +458,7 @@ public sealed class CharacterAnalyticsDialog : Form
         }
 
         pitchSummaryLabel.Text = summary;
-        pitchSummaryLabel.Height = comparison is null ? 44 : 62;
+        pitchSummaryLabel.Height = ComputeSummaryLabelHeight(comparison is not null, UiTheme.BaseFontSize);
 
         // 棒グラフはピッチデータのある側（本プロジェクト優先）の分布を表示し、
         // 比較時は両プロジェクトのKDE曲線を共通範囲で重ねる。
@@ -492,6 +516,7 @@ public sealed class CharacterAnalyticsDialog : Form
         if (dur.AnalyzedCount == 0 || dur.MedianMs is null)
         {
             durationSummaryLabel.Text = $"対象音素: {result.FilteredEntriesCount} 件 / 有効な音節長データがありません";
+            durationSummaryLabel.Height = ComputeSummaryLabelHeight(false, UiTheme.BaseFontSize);
             durationChart.Clear("音節長データがありません");
             bpmCoverageGrid.Rows.Clear();
             return;
@@ -511,7 +536,7 @@ public sealed class CharacterAnalyticsDialog : Form
         }
 
         durationSummaryLabel.Text = summary;
-        durationSummaryLabel.Height = comparison is null ? 44 : 62;
+        durationSummaryLabel.Height = ComputeSummaryLabelHeight(comparison is not null, UiTheme.BaseFontSize);
 
         var bars = dur.HistogramBins
             .Select(bin => new AnalyticsBar(

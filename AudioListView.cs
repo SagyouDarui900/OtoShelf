@@ -139,6 +139,37 @@ public sealed class AudioListView : UserControl
         base.Dispose(disposing);
     }
 
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        ApplyColumnWidths(Font.Size);
+        ApplyScaledDimensions();
+    }
+
+    /// <summary>
+    /// 固定寸法をUIフォントサイズへ連動させる。基準値はフォント9pt時の従来値
+    /// （プレビューヘッダー高さ30、状態ラベル高さ26、素材情報パネル高さ142、
+    /// その行高さ30・32とラベル列幅72）である。
+    /// </summary>
+    private void ApplyScaledDimensions()
+    {
+        var fontSize = Font.Size;
+        if (previewHeaderPanel is not null)
+            previewHeaderPanel.Height = UiTheme.ScaleDimension(30, fontSize);
+        audioPreviewStatus.Height = UiTheme.ScaleDimension(26, fontSize);
+        if (sourcePropertiesPanel is not null)
+        {
+            sourcePropertiesPanel.Height = UiTheme.ScaleDimension(142, fontSize);
+            if (sourcePropertiesPanel.RowStyles.Count >= 3)
+            {
+                sourcePropertiesPanel.RowStyles[0].Height = UiTheme.ScaleDimension(30, fontSize);
+                sourcePropertiesPanel.RowStyles[2].Height = UiTheme.ScaleDimension(32, fontSize);
+            }
+            if (sourcePropertiesPanel.ColumnStyles.Count >= 1)
+                sourcePropertiesPanel.ColumnStyles[0].Width = UiTheme.ScaleDimension(72, fontSize);
+        }
+    }
+
     private void BuildUi()
     {
         ConfigureAudioListView();
@@ -315,22 +346,78 @@ public sealed class AudioListView : UserControl
             ? ListPaneMinSize
             : ListPaneMinSize + AudioListSplitterWidth + PreviewPaneMinSize;
 
+    // 列ごとの基準幅（フォント9pt時）。列の追加順に並ぶ。
+    private readonly List<int> columnBaseWidths = [];
+
+    // 手で幅を変えた列。フォント変更時に上書きしない。
+    private readonly HashSet<ColumnHeader> userResizedColumns = [];
+
+    private bool applyingColumnWidths;
+
+    private Panel? previewHeaderPanel;
+
+    private TableLayoutPanel? sourcePropertiesPanel;
+
+    /// <summary>列幅をUIフォントサイズへ連動させる。計算は UiTheme.ComputeScaledColumnWidth による。</summary>
+    internal static int ComputeScaledColumnWidth(int baseWidth, double fontSize) =>
+        UiTheme.ComputeScaledColumnWidth(baseWidth, fontSize);
+
+    private void AddAudioListColumn(string text, int baseWidth)
+    {
+        columnBaseWidths.Add(baseWidth);
+        audioListView.Columns.Add(text, ComputeScaledColumnWidth(baseWidth, Font.Size));
+    }
+
+    private void ApplyColumnWidths(double fontSize)
+    {
+        applyingColumnWidths = true;
+        try
+        {
+            for (var index = 0; index < audioListView.Columns.Count && index < columnBaseWidths.Count; index++)
+            {
+                var column = audioListView.Columns[index];
+                if (userResizedColumns.Contains(column))
+                    continue;
+                column.Width = ComputeScaledColumnWidth(columnBaseWidths[index], fontSize);
+            }
+        }
+        finally
+        {
+            applyingColumnWidths = false;
+        }
+    }
+
+    private void OnAudioListColumnWidthChanged(object? sender, ColumnWidthChangedEventArgs e)
+    {
+        // 手で変えた列幅はフォント変更時に上書きしない。
+        // 計算値と一致する変更は自前の適用として扱い、手動変更に数えない。
+        if (applyingColumnWidths || e.ColumnIndex < 0 || e.ColumnIndex >= audioListView.Columns.Count)
+            return;
+        var column = audioListView.Columns[e.ColumnIndex];
+        if (e.ColumnIndex < columnBaseWidths.Count
+            && column.Width == ComputeScaledColumnWidth(columnBaseWidths[e.ColumnIndex], Font.Size))
+            return;
+        userResizedColumns.Add(column);
+    }
+
     private void ConfigureAudioListView()
     {
         audioListView.BackColor = UiTheme.GridBackground;
         audioListView.ForeColor = UiTheme.TextPrimary;
         audioListView.OwnerDraw = true;
-        audioListView.Columns.Add("素材名", 160);
-        audioListView.Columns.Add("形式", 48);
-        audioListView.Columns.Add("長さ", 60);
-        audioListView.Columns.Add("Hz", 55);
-        audioListView.Columns.Add("bit", 38);
-        audioListView.Columns.Add("ch", 34);
-        audioListView.Columns.Add("音素", 44);
-        audioListView.Columns.Add("★", 30);
-        audioListView.Columns.Add("状態", 170);
-        audioListView.Columns.Add("一致音素", 96);
-        audioListView.Columns.Add("波形", 125);
+        AddAudioListColumn("素材名", 160);
+        AddAudioListColumn("形式", 48);
+        AddAudioListColumn("長さ", 60);
+        AddAudioListColumn("Hz", 55);
+        AddAudioListColumn("bit", 38);
+        AddAudioListColumn("ch", 34);
+        AddAudioListColumn("音素", 44);
+        AddAudioListColumn("★", 30);
+        AddAudioListColumn("状態", 170);
+        AddAudioListColumn("一致音素", 96);
+        AddAudioListColumn("波形", 125);
+        audioListView.ColumnWidthChanged += OnAudioListColumnWidthChanged;
+        ApplyColumnWidths(Font.Size);
         audioListView.DrawColumnHeader += (_, e) =>
         {
             using var bg = new SolidBrush(UiTheme.GridHeaderBackground);
@@ -767,7 +854,8 @@ public sealed class AudioListView : UserControl
     private Panel BuildPreviewPanel()
     {
         var preview = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground, Padding = new Padding(8) };
-        var previewHeader = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = UiTheme.AppBackground };
+        var previewHeader = new Panel { Dock = DockStyle.Top, Height = UiTheme.ScaleDimension(30, Font.Size), BackColor = UiTheme.AppBackground };
+        previewHeaderPanel = previewHeader;
         togglePitchGraphButton = new Button { Text = "▼ ピッチグラフ", Dock = DockStyle.Right, AutoSize = true };
         UiControlHelpers.StyleButton(togglePitchGraphButton);
         togglePitchGraphButton.Click += (_, _) => ToggleAudioPitchGraph();
@@ -780,12 +868,13 @@ public sealed class AudioListView : UserControl
         var sourceProperties = new TableLayoutPanel
         {
             Dock = DockStyle.Bottom,
-            Height = 142,
+            Height = UiTheme.ScaleDimension(142, Font.Size),
             ColumnCount = 2,
             RowCount = 3,
             BackColor = UiTheme.SurfacePanel,
             Padding = new Padding(6)
         };
+        sourcePropertiesPanel = sourceProperties;
         sourceProperties.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
         sourceProperties.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         sourceProperties.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
@@ -828,6 +917,7 @@ public sealed class AudioListView : UserControl
         audioSourceMemo.TabIndex = 1;
         audioSourceMemo.AccessibleName = "メモ";
         savePropertiesButton.TabIndex = 2;
+        ApplyScaledDimensions();
         return preview;
     }
 
@@ -2275,8 +2365,8 @@ public sealed class AudioListView : UserControl
         using var dialog = new Form
         {
             Text = "再リンク候補（確認して選択）",
-            Width = 820,
-            Height = 420,
+            Width = UiTheme.ScaleDimension(820, UiTheme.BaseFontSize),
+            Height = UiTheme.ScaleDimension(420, UiTheme.BaseFontSize),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.Sizable,
             MinimizeBox = false,
@@ -2294,9 +2384,9 @@ public sealed class AudioListView : UserControl
             Padding = new Padding(10),
             BackColor = UiTheme.AppBackground
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiTheme.ScaleDimension(40, UiTheme.BaseFontSize)));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiTheme.ScaleDimension(42, UiTheme.BaseFontSize)));
         var instructions = new Label
         {
             Text = "候補はファイル名・長さ・サンプルレート・チャンネル数で絞り込んでいます。選択した候補だけを明示的に再リンクします。",
@@ -2315,11 +2405,11 @@ public sealed class AudioListView : UserControl
             ForeColor = UiTheme.TextPrimary,
             BorderStyle = BorderStyle.FixedSingle
         };
-        list.Columns.Add("素材名", 150);
-        list.Columns.Add("長さ", 75);
-        list.Columns.Add("Hz", 75);
-        list.Columns.Add("ch", 45);
-        list.Columns.Add("パス", 410);
+        list.Columns.Add("素材名", ComputeScaledColumnWidth(150, UiTheme.BaseFontSize));
+        list.Columns.Add("長さ", ComputeScaledColumnWidth(75, UiTheme.BaseFontSize));
+        list.Columns.Add("Hz", ComputeScaledColumnWidth(75, UiTheme.BaseFontSize));
+        list.Columns.Add("ch", ComputeScaledColumnWidth(45, UiTheme.BaseFontSize));
+        list.Columns.Add("パス", ComputeScaledColumnWidth(410, UiTheme.BaseFontSize));
         foreach (var candidate in candidates)
         {
             var item = new ListViewItem(candidate.FileName) { Tag = candidate };
@@ -2430,8 +2520,8 @@ public sealed class AudioListView : UserControl
         using var dialog = new Form
         {
             Text = $"素材情報の一括編集（{selectedItems.Length}件）",
-            Width = 480,
-            Height = 300,
+            Width = UiTheme.ScaleDimension(480, UiTheme.BaseFontSize),
+            Height = UiTheme.ScaleDimension(300, UiTheme.BaseFontSize),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MinimizeBox = false,
@@ -2455,9 +2545,9 @@ public sealed class AudioListView : UserControl
             Padding = new Padding(12),
             BackColor = UiTheme.AppBackground
         };
-        fields.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        fields.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        fields.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        fields.RowStyles.Add(new RowStyle(SizeType.Absolute, UiTheme.ScaleDimension(26, UiTheme.BaseFontSize)));
+        fields.RowStyles.Add(new RowStyle(SizeType.Absolute, UiTheme.ScaleDimension(34, UiTheme.BaseFontSize)));
+        fields.RowStyles.Add(new RowStyle(SizeType.Absolute, UiTheme.ScaleDimension(26, UiTheme.BaseFontSize)));
         fields.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         fields.Controls.Add(applyTags, 0, 0);
         fields.Controls.Add(tagsInput, 0, 1);
@@ -2466,7 +2556,7 @@ public sealed class AudioListView : UserControl
         var buttons = new FlowLayoutPanel
         {
             Dock = DockStyle.Bottom,
-            Height = 42,
+            Height = UiTheme.ScaleDimension(42, UiTheme.BaseFontSize),
             FlowDirection = FlowDirection.RightToLeft,
             Padding = new Padding(8),
             BackColor = UiTheme.SurfacePanel

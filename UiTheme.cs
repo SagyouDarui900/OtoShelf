@@ -70,6 +70,27 @@ internal static class UiTheme
         return Math.Clamp(scaled, baseDimension, baseDimension * 2);
     }
 
+    internal const int MinScaledColumnWidth = 20;
+
+    /// <summary>
+    /// 列幅をUIフォントサイズへ連動させる。基準幅はフォント9pt時の幅で、
+    /// 倍率（フォントサイズ / 9）を掛ける。フォントサイズは設定範囲（9〜14）へ寄せ、
+    /// 結果は基準幅の0.5倍（最小20px）から2倍の範囲へ寄せる。
+    /// </summary>
+    internal static int ComputeScaledColumnWidth(int baseWidth, double fontSize)
+    {
+        var effectiveBase = Math.Max(1, baseWidth);
+        var clampedFontSize = double.IsFinite(fontSize)
+            ? Math.Clamp(fontSize, OtoShelf.Models.AppSettings.MinUiFontSize, OtoShelf.Models.AppSettings.MaxUiFontSize)
+            : OtoShelf.Models.AppSettings.DefaultUiFontSize;
+        var scaled = (int)Math.Round(
+            effectiveBase * clampedFontSize / OtoShelf.Models.AppSettings.DefaultUiFontSize,
+            MidpointRounding.AwayFromZero);
+        var minWidth = Math.Max(MinScaledColumnWidth, (int)Math.Ceiling(effectiveBase * 0.5));
+        var maxWidth = Math.Max(minWidth, effectiveBase * 2);
+        return Math.Clamp(scaled, minWidth, maxWidth);
+    }
+
     public static ToolStripRenderer CreateMenuRenderer() => new DarkToolStripRenderer();
 
     private sealed class DarkToolStripRenderer()
