@@ -113,6 +113,23 @@ public static class PhonemeCandidateFinder
             }
         }
 
+        // 目標ピッチが設定されている場合は、ピッチが近い音素ほど高く評価する。
+        // ピッチシフト量が小さい素材ほど音質が保たれるためである。
+        // 目標ピッチ未設定時は従来スコアと完全一致する。
+        if (context.TargetPitchMidi is { } targetPitch && double.IsFinite(targetPitch))
+        {
+            if (entry.PitchMidi is { } entryPitch && double.IsFinite(entryPitch))
+            {
+                var cents = (entryPitch - targetPitch) * 100.0;
+                score += PitchFitScore(cents);
+                reasons.Add(FormatPitchDifference(cents));
+            }
+            else
+            {
+                reasons.Add("ピッチ未推定");
+            }
+        }
+
         if (entry.IsFavorite)
         {
             score += 5;
@@ -123,6 +140,35 @@ public static class PhonemeCandidateFinder
             score += Math.Min(entry.UseCount, 10);
 
         return new PhonemeCandidate(entry, score, string.Join("・", reasons));
+    }
+
+    /// <summary>
+    /// 目標ピッチとのセント差（符号付き）に対する加点。差の絶対値で段階的に決まる。
+    /// 25セント以内+50、50以内+46、100以内+40、150以内+34、200以内+28、
+    /// 300以内+18、400以内+10、500以内+4、500超は+0。
+    /// </summary>
+    private static int PitchFitScore(double centsDifference)
+    {
+        var absolute = Math.Abs(centsDifference);
+        return absolute switch
+        {
+            <= 25 => 50,
+            <= 50 => 46,
+            <= 100 => 40,
+            <= 150 => 34,
+            <= 200 => 28,
+            <= 300 => 18,
+            <= 400 => 10,
+            <= 500 => 4,
+            _ => 0
+        };
+    }
+
+    private static string FormatPitchDifference(double centsDifference)
+    {
+        var rounded = (int)Math.Round(centsDifference);
+        var sign = rounded >= 0 ? "+" : "-";
+        return $"ピッチ差{sign}{Math.Abs(rounded)}セント";
     }
 
     private static VoiceUnitKind GetExpectedKind(MoraContext context)

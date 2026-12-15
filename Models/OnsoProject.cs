@@ -8,6 +8,8 @@ public sealed class OnsoProject
     public string? NativeSourceJsonPath { get; set; }
     public string? AudioFilePath { get; set; }
     public string Lyrics { get; set; } = string.Empty;
+    /// <summary>プロジェクト側歌詞に対するモーラ位置ごとの目標ピッチ（MIDIノート番号、null は未設定）。</summary>
+    public List<double?> TargetPitches { get; set; } = [];
     public List<PhonemeEntry> Phonemes { get; set; } = [];
     public List<AudioSourceInfo> AudioSources { get; set; } = [];
     public List<string> AudioFolders { get; set; } = [];

@@ -303,6 +303,14 @@ public sealed class ProjectSession
         var normalizedSequencePath = AudioPaths.Normalize(LyricSequenceAudioPath);
         var maxPosition = LyricUnits.Count;
 
+        // 目標ピッチはモーラ位置で対応するため、モーラ数に合わせて長さを調整する。
+        // 歌詞の変更で位置がずれる場合がある（位置対応は仕様として許容する）。
+        var pitchSource = FindSourceByPath(LyricSequenceAudioPath);
+        if (pitchSource is not null)
+            ResizeTargetPitches(pitchSource.TargetPitches, maxPosition);
+        if (pitchSource is null || IsPrimaryLyricSequence())
+            ResizeTargetPitches(Project.TargetPitches, maxPosition);
+
         foreach (var entry in Project.Phonemes.Where(entry =>
                      entry.LyricPosition.HasValue
                      && entry.LyricPosition.Value >= maxPosition
@@ -336,6 +344,62 @@ public sealed class ProjectSession
 
         LyricIndex = FindNextUnassignedLyricPosition();
         CandidateEntries = null;
+    }
+
+    /// <summary>現在の歌詞シーケンスの指定モーラ位置の目標ピッチ（MIDIノート番号）。未設定はnull。</summary>
+    public double? GetTargetPitch(int position)
+    {
+        if (position < 0)
+            return null;
+
+        var source = FindSourceByPath(LyricSequenceAudioPath);
+        if (source is not null
+            && position < source.TargetPitches.Count
+            && source.TargetPitches[position] is { } sourcePitch)
+            return sourcePitch;
+
+        if (source is null || IsPrimaryLyricSequence())
+            return position < Project.TargetPitches.Count ? Project.TargetPitches[position] : null;
+
+        return null;
+    }
+
+    /// <summary>
+    /// 現在の歌詞シーケンスの指定モーラ位置へ目標ピッチを設定する（nullで解除）。
+    /// 歌詞テキストと同じ保存先へ書き、変更フラグを立てる。
+    /// </summary>
+    public void SetTargetPitch(int position, double? pitchMidi)
+    {
+        if (position < 0 || position >= LyricUnits.Count)
+            return;
+
+        var source = FindSourceByPath(LyricSequenceAudioPath);
+        if (source is not null)
+        {
+            ResizeTargetPitches(source.TargetPitches, LyricUnits.Count);
+            source.TargetPitches[position] = pitchMidi;
+        }
+
+        if (source is null || IsPrimaryLyricSequence())
+        {
+            ResizeTargetPitches(Project.TargetPitches, LyricUnits.Count);
+            Project.TargetPitches[position] = pitchMidi;
+        }
+
+        IsDirty = true;
+    }
+
+    private bool IsPrimaryLyricSequence() =>
+        LyricSequenceAudioPath is null
+        || (!string.IsNullOrWhiteSpace(Project.AudioFilePath)
+            && AudioPaths.Same(LyricSequenceAudioPath, Project.AudioFilePath));
+
+    private static void ResizeTargetPitches(List<double?> targetPitches, int count)
+    {
+        while (targetPitches.Count > count)
+            targetPitches.RemoveAt(targetPitches.Count - 1);
+        while (targetPitches.Count < count)
+            targetPitches.Add(null);
     }
 }
 

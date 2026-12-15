@@ -9,7 +9,8 @@ public sealed record MoraContext(
     int Position,
     MoraUnit Current,
     string PreviousVowel,
-    string NextConsonant);
+    string NextConsonant,
+    double? TargetPitchMidi = null);
 
 public enum MoraicNasalAllophone
 {

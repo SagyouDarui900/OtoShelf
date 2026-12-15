@@ -110,6 +110,13 @@ public sealed class LyricTableView : UserControl
         UiControlHelpers.AddButton(filterRow2, "現在モーラ候補", ShowMoraCandidates);
         UiControlHelpers.AddButton(filterRow2, "選択候補を割当", UseSelectedCandidate);
         UiControlHelpers.AddButton(filterRow2, "候補解除", ClearCandidateFilter);
+        filterRow2.Controls.Add(new Label { Text = "目標ピッチ", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
+        UiControlHelpers.StyleInput(targetPitchBox);
+        targetPitchBox.ValueChanged += (_, _) => UpdateTargetPitchNoteLabel();
+        filterRow2.Controls.Add(targetPitchBox);
+        filterRow2.Controls.Add(targetPitchNoteLabel);
+        UiControlHelpers.AddButton(filterRow2, "ピッチ設定", ApplyTargetPitch);
+        UiControlHelpers.AddButton(filterRow2, "ピッチ解除", ClearTargetPitch);
         filter.Controls.Add(filterRow1, 0, 0);
         filter.Controls.Add(filterRow2, 0, 1);
 
@@ -198,6 +205,7 @@ public sealed class LyricTableView : UserControl
         exactBox.AccessibleName = "完全一致で絞り込み";
         autoPlayTableBox.AccessibleName = "行選択で試聴";
         searchBox.AccessibleName = "フリー検索";
+        targetPitchBox.AccessibleName = "目標ピッチ（MIDIノート番号）";
         grid.AccessibleName = "音素一覧";
 
         var row2TabIndex = 0;
@@ -301,6 +309,14 @@ public sealed class LyricTableView : UserControl
 
     private readonly CheckBox exactBox = new() { Text = "完全一致", AutoSize = true };
 
+    private readonly NumericUpDown targetPitchBox = new() { Minimum = 36, Maximum = 84, Value = 69, Increment = 1, Width = 64 };
+
+    private readonly Label targetPitchNoteLabel = new() { Text = "未設定", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(2, 7, 0, 0) };
+
+    private int targetPitchShownPosition = -1;
+
+    private double? targetPitchShownValue;
+
     private readonly System.Windows.Forms.Timer filterDebounceTimer = new() { Interval = 200 };
 
     private bool suppressFilterEvents;
@@ -382,6 +398,7 @@ public sealed class LyricTableView : UserControl
 
     public void RefreshPhonemeTable(Guid? selectedEntryId, Guid? exactPhonemeId = null, bool forcePopulateTable = false)
     {
+        RefreshTargetPitchControls();
         var selectedAttribute = (phoneticAttributeBox.SelectedItem as PhoneticAttributeChoice)?.Filter
             ?? PhoneticAttributeFilter.All;
         var criteria = new PhonemeFilterCriteria(
@@ -702,6 +719,63 @@ public sealed class LyricTableView : UserControl
         }
     }
 
+    private void RefreshTargetPitchControls()
+    {
+        var position = session.LyricIndex;
+        var current = position < session.LyricUnits.Count ? session.GetTargetPitch(position) : null;
+        if (position == targetPitchShownPosition && current == targetPitchShownValue)
+            return;
+
+        targetPitchShownPosition = position;
+        targetPitchShownValue = current;
+        if (current is { } pitch)
+            targetPitchBox.Value = Math.Clamp((decimal)Math.Round(pitch), targetPitchBox.Minimum, targetPitchBox.Maximum);
+        UpdateTargetPitchNoteLabel();
+    }
+
+    private void UpdateTargetPitchNoteLabel()
+    {
+        var current = session.LyricIndex < session.LyricUnits.Count
+            ? session.GetTargetPitch(session.LyricIndex)
+            : null;
+        targetPitchNoteLabel.Text = current is { } pitch
+            ? WaveformTimelineLayout.FormatMidiNoteName(pitch)
+            : $"未設定（{WaveformTimelineLayout.FormatMidiNoteName((double)targetPitchBox.Value)}）";
+    }
+
+    private void ApplyTargetPitch()
+    {
+        CommitLyricEditRequested?.Invoke();
+        if (session.LyricIndex >= session.LyricUnits.Count)
+        {
+            MessageBox.Show(OwnerWindow, "目標ピッチを設定する歌詞モーラがありません。", "目標ピッチ", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var pitch = (double)targetPitchBox.Value;
+        session.SetTargetPitch(session.LyricIndex, pitch);
+        targetPitchShownPosition = session.LyricIndex;
+        targetPitchShownValue = pitch;
+        UpdateTargetPitchNoteLabel();
+        StatusMessage?.Invoke($"歌詞{session.LyricIndex + 1}モーラ目の目標ピッチを {WaveformTimelineLayout.FormatMidiNoteName(pitch)} に設定しました。");
+        if (session.CandidateEntries is not null)
+            ShowMoraCandidates();
+    }
+
+    private void ClearTargetPitch()
+    {
+        CommitLyricEditRequested?.Invoke();
+        if (session.LyricIndex >= session.LyricUnits.Count)
+            return;
+
+        session.SetTargetPitch(session.LyricIndex, null);
+        targetPitchShownPosition = session.LyricIndex;
+        targetPitchShownValue = null;
+        UpdateTargetPitchNoteLabel();
+        StatusMessage?.Invoke($"歌詞{session.LyricIndex + 1}モーラ目の目標ピッチを解除しました。");
+        if (session.CandidateEntries is not null)
+            ShowMoraCandidates();
+    }
     private void ShowMoraCandidates()
     {
         CommitLyricEditRequested?.Invoke();
@@ -711,7 +785,8 @@ public sealed class LyricTableView : UserControl
             return;
         }
 
-        var context = JapaneseMoraParser.CreateContexts(session.LyricUnits)[session.LyricIndex];
+        var targetPitch = session.GetTargetPitch(session.LyricIndex);
+        var context = JapaneseMoraParser.CreateContexts(session.LyricUnits)[session.LyricIndex] with { TargetPitchMidi = targetPitch };
         var candidates = PhonemeCandidateFinder.Find(session.Project.Phonemes, context);
         session.CandidateEntries = candidates
             .Select(candidate => candidate.Entry)
@@ -720,6 +795,7 @@ public sealed class LyricTableView : UserControl
         StatusMessage?.Invoke($"モーラ「{context.Current.Text}」候補: {session.CandidateEntries.Count}件"
             + (context.PreviousVowel.Length > 0 ? $" / 前母音 {context.PreviousVowel}" : string.Empty)
             + (context.NextConsonant.Length > 0 ? $" / 次子音 {context.NextConsonant}" : string.Empty)
+            + (targetPitch is { } pitch ? $" / 目標ピッチ {WaveformTimelineLayout.FormatMidiNoteName(pitch)}" : string.Empty)
             + (candidates.Count > 0 ? $" / 上位候補: {candidates[0].Reason}" : string.Empty));
     }
 

@@ -55,12 +55,14 @@ public static class ProjectFileStore
         loaded.AudioSources ??= [];
         loaded.AudioFolders ??= [];
         loaded.LyricAssignments ??= [];
+        loaded.TargetPitches ??= [];
         foreach (var source in loaded.AudioSources)
         {
             if (source is null)
                 throw new InvalidDataException("素材情報にnullの項目があります。");
             source.Tags ??= [];
             source.Memo ??= string.Empty;
+            source.TargetPitches ??= [];
         }
         foreach (var entry in loaded.Phonemes)
         {
