@@ -118,7 +118,7 @@ public static class AudioRangeExporter
         var byteBuffer = ArrayPool<byte>.Shared.Rent(logicalSampleCount * bytesPerSample);
         try
         {
-            reader.CurrentTime = TimeSpan.FromSeconds((double)firstFrame / sampleRate);
+            SeekToFrame(reader, sampleProvider, firstFrame, channels);
             using var writer = new WaveFileWriter(destinationPath, format);
             var frameIndex = 0L;
             while (samplesRemaining > 0)
@@ -258,6 +258,39 @@ public static class AudioRangeExporter
         return FindSnappedBoundary(sums, readFrom, targetFrame, windowFrames, totalFrames, preferHigher) ?? targetFrame;
     }
 
+    /// <summary>
+    /// 指定フレームへシークする。CurrentTime 経由のシークは秒の浮動小数点変換で
+    /// 1フレームずれる場合があるため、バイト位置でシークし、到達位置を読み戻す。
+    /// 目標より手前に着いた場合は差分を読み捨てて合わせ、行き過ぎた場合は例外にする。
+    /// </summary>
+    private static void SeekToFrame(WaveStream reader, ISampleProvider sampleProvider, long frame, int channels)
+    {
+        var blockAlign = Math.Max(1, reader.WaveFormat.BlockAlign);
+        reader.Position = checked(frame * blockAlign);
+        var actualFrame = reader.Position / blockAlign;
+        if (actualFrame > frame)
+            throw new InvalidDataException("音声のシーク位置が指定範囲を超えました。");
+        if (actualFrame == frame)
+            return;
+
+        var discardSamples = checked((frame - actualFrame) * channels);
+        var buffer = ArrayPool<float>.Shared.Rent((int)Math.Min(discardSamples, BufferFrames * channels));
+        try
+        {
+            while (discardSamples > 0)
+            {
+                var count = sampleProvider.Read(buffer, 0, (int)Math.Min(buffer.Length, discardSamples));
+                if (count == 0)
+                    throw new EndOfStreamException("音声の終端が指定範囲より前に到達しました。");
+                discardSamples -= count;
+            }
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
     private static double[]? TryReadFrameSums(
         WaveStream reader,
         ISampleProvider sampleProvider,
@@ -273,7 +306,7 @@ public static class AudioRangeExporter
         var buffer = ArrayPool<float>.Shared.Rent(sampleCount);
         try
         {
-            reader.CurrentTime = TimeSpan.FromSeconds((double)fromFrame / sampleRate);
+            SeekToFrame(reader, sampleProvider, fromFrame, channels);
             var read = 0;
             while (read < sampleCount)
             {
