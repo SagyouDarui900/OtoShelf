@@ -217,6 +217,8 @@ public sealed class SplitterLayoutTests
             host.Controls.Add(view);
             host.CreateControl();
             host.Show();
+            // 表示時のDPIスケーリングで幅が変わる環境があるため、表示後に意図した幅へ戻す。
+            host.ClientSize = new Size(1285, 700);
             host.PerformLayout();
 
             var outer = view.Controls.OfType<SplitContainer>().Single();
@@ -345,6 +347,8 @@ public sealed class SplitterLayoutTests
             host.Controls.Add(view);
             host.CreateControl();
             host.Show();
+            // 表示時のDPIスケーリングで幅が変わる環境があるため、表示後に意図した幅へ戻す。
+            host.ClientSize = new Size(1285, 700);
             host.PerformLayout();
 
             var outer = view.Controls.OfType<SplitContainer>().Single();
