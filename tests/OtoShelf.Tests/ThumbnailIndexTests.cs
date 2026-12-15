@@ -39,8 +39,8 @@ public sealed class ThumbnailIndexTests
         && string.Equals(row.StateNormalizedPath, queryPath, StringComparison.OrdinalIgnoreCase);
 
     private static Dictionary<string, List<Row>> BuildIndex() =>
-        AudioListView.BuildThumbnailIndex(
-            Rows.Select(row => (row, AudioListView.ThumbnailIndexKey(row.ResolvedPath, row.StateNormalizedPath))));
+        AudioThumbnailCache.BuildThumbnailIndex(
+            Rows.Select(row => (row, AudioThumbnailCache.ThumbnailIndexKey(row.ResolvedPath, row.StateNormalizedPath))));
 
     [Fact]
     public void IndexLookupMatchesFullScanForInvalidateTargets()
@@ -50,21 +50,21 @@ public sealed class ThumbnailIndexTests
         // 手計算: a.wav の対象は row1、row2（同じ音源の2行）と row7（正規化パス一致）。
         Assert.Equal(
             ["row1", "row2", "row7"],
-            Names(AudioListView.LookupThumbnailIndex(index, @"C:\music\a.wav")));
+            Names(AudioThumbnailCache.LookupThumbnailIndex(index, @"C:\music\a.wav")));
         // 大文字小文字が違う問い合わせでも同じ対象になる。
         Assert.Equal(
             ["row1", "row2", "row7"],
-            Names(AudioListView.LookupThumbnailIndex(index, @"c:\MUSIC\A.WAV")));
+            Names(AudioThumbnailCache.LookupThumbnailIndex(index, @"c:\MUSIC\A.WAV")));
         // 状態がない row4 は解決済みパスで引ける。
-        Assert.Equal(["row4"], Names(AudioListView.LookupThumbnailIndex(index, @"C:\music\c.wav")));
+        Assert.Equal(["row4"], Names(AudioThumbnailCache.LookupThumbnailIndex(index, @"C:\music\c.wav")));
         // 未正規化の解決済みパスは正規化済みの問い合わせでは引けない（従来走査と同じ）。
-        Assert.Empty(AudioListView.LookupThumbnailIndex(index, @"C:\music\d.wav"));
+        Assert.Empty(AudioThumbnailCache.LookupThumbnailIndex(index, @"C:\music\d.wav"));
         Assert.Equal(
             ["row5"],
-            Names(AudioListView.LookupThumbnailIndex(index, @"C:\music\..\music\d.wav")));
+            Names(AudioThumbnailCache.LookupThumbnailIndex(index, @"C:\music\..\music\d.wav")));
         // 解決済みパスが空白の row6 は対象にならない。
-        Assert.Empty(AudioListView.LookupThumbnailIndex(index, @"C:\music\e.wav"));
-        Assert.Empty(AudioListView.LookupThumbnailIndex(index, @"C:\music\missing.wav"));
+        Assert.Empty(AudioThumbnailCache.LookupThumbnailIndex(index, @"C:\music\e.wav"));
+        Assert.Empty(AudioThumbnailCache.LookupThumbnailIndex(index, @"C:\music\missing.wav"));
 
         // 全ての問い合わせで索引経由の対象集合が従来走査の対象集合と一致する。
         string[] queries =
@@ -76,14 +76,14 @@ public sealed class ThumbnailIndexTests
         foreach (var query in queries)
         {
             var scanTargets = Rows.Where(row => OldInvalidateMatch(row, query)).Select(row => row.Name).ToArray();
-            var indexTargets = Names(AudioListView.LookupThumbnailIndex(index, query));
+            var indexTargets = Names(AudioThumbnailCache.LookupThumbnailIndex(index, query));
             Assert.Equal(scanTargets, indexTargets);
             // 索引の判定関数も従来走査と同じ結果を返す。
             foreach (var row in Rows)
             {
                 Assert.Equal(
                     OldInvalidateMatch(row, query),
-                    AudioListView.ThumbnailPathMatches(row.ResolvedPath, row.StateNormalizedPath, query));
+                    AudioThumbnailCache.ThumbnailPathMatches(row.ResolvedPath, row.StateNormalizedPath, query));
             }
         }
     }
@@ -136,7 +136,7 @@ public sealed class ThumbnailIndexTests
     }
 
     private static string[] TooltipTargets(Dictionary<string, List<Row>> index, string queryPath) =>
-        AudioListView.LookupThumbnailIndex(index, queryPath)
+        AudioThumbnailCache.LookupThumbnailIndex(index, queryPath)
             .Where(row => row.StateNormalizedPath is not null
                 && string.Equals(row.StateNormalizedPath, queryPath, StringComparison.OrdinalIgnoreCase))
             .Select(row => row.Name)

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using OtoShelf.Audio;
 using OtoShelf.Models;
@@ -128,10 +127,7 @@ public sealed class AudioListView : UserControl
         if (disposing)
         {
             CancelAudioPitchPreview();
-            thumbnailGeneration++;
-            thumbnailGenerationCancellation?.Cancel();
-            thumbnailGenerationCancellation?.Dispose();
-            thumbnailGenerationCancellation = null;
+            thumbnailCache.DisposeGeneration();
             audioSearchDebounceTimer.Dispose();
             toolTip.Dispose();
             waveformThumbnailPen.Dispose();
@@ -963,89 +959,22 @@ public sealed class AudioListView : UserControl
 
     private long pitchPreviewGeneration;
 
-    private readonly Dictionary<string, (DateTime LastWriteUtc, DateTime LastAccessUtc, IReadOnlyList<PitchPoint> Contour)> pitchContourCache =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    private readonly Dictionary<string, (DateTime LastWriteUtc, long Length, DateTime LastAccessUtc, WaveformPeak[] Peaks)> audioWaveformCache =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    private readonly ThumbnailFailureCache audioWaveformFailures = new();
-
-    private readonly ConcurrentDictionary<string, long> pendingAudioWaveforms =
-        new(StringComparer.OrdinalIgnoreCase);
+    private readonly AudioThumbnailCache thumbnailCache = new();
 
 
     private readonly System.Windows.Forms.Timer audioSearchDebounceTimer = new() { Interval = 200 };
 
     private bool suppressAudioSearchEvents;
 
-    private CancellationTokenSource? thumbnailGenerationCancellation;
-
-    private long thumbnailGeneration;
-
-    private sealed record ThumbnailFileState(string NormalizedPath, bool Exists, DateTime LastWriteUtc, long Length, bool StatFailed);
-
-    private readonly Dictionary<string, ThumbnailFileState> thumbnailFileStates =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    private readonly HashSet<string> pendingThumbnailStateRefreshes = new(StringComparer.OrdinalIgnoreCase);
-
     // サムネイル完了時の対象行を引くための索引（照合キー→行リスト）。
     // 一覧の再構築時とサムネイル状態の更新時に作り直す。
     private Dictionary<string, List<ListViewItem>> thumbnailItemIndex = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// サムネイル照合のキー。状態がある場合は正規化パス、ない場合は解決済みパスそのもの。
-    /// 解決済みパスが空の場合は対象外として null を返す。
-    /// </summary>
-    internal static string? ThumbnailIndexKey(string? resolvedPath, string? stateNormalizedPath) =>
-        string.IsNullOrWhiteSpace(resolvedPath) ? null : stateNormalizedPath ?? resolvedPath;
-
-    /// <summary>従来の全件走査と同じ判定で、行が照合対象のパスに一致するかどうか。</summary>
-    internal static bool ThumbnailPathMatches(string? resolvedPath, string? stateNormalizedPath, string queryPath) =>
-        ThumbnailIndexKey(resolvedPath, stateNormalizedPath) is { } key
-        && string.Equals(key, queryPath, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>照合キーから行リストへの索引を作る。キーが null の行は含めない。</summary>
-    internal static Dictionary<string, List<TItem>> BuildThumbnailIndex<TItem>(
-        IEnumerable<(TItem Item, string? IndexKey)> entries)
-    {
-        var index = new Dictionary<string, List<TItem>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (item, key) in entries)
-        {
-            if (key is null)
-                continue;
-            if (!index.TryGetValue(key, out var items))
-            {
-                items = [];
-                index[key] = items;
-            }
-
-            items.Add(item);
-        }
-
-        return index;
-    }
-
-    /// <summary>索引から照合対象の行リストを引く。該当がなければ空を返す。</summary>
-    internal static IReadOnlyList<TItem> LookupThumbnailIndex<TItem>(
-        IReadOnlyDictionary<string, List<TItem>> index,
-        string queryPath) =>
-        index.TryGetValue(queryPath, out var items) ? items : [];
-
-    private string? ThumbnailIndexKeyForItem(ListViewItem item)
-    {
-        if (item.Tag is not AudioSourceInfo source)
-            return null;
-        var stateNormalizedPath = !string.IsNullOrWhiteSpace(source.ResolvedPath)
-            && thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state)
-            ? state.NormalizedPath
-            : null;
-        return ThumbnailIndexKey(source.ResolvedPath, stateNormalizedPath);
-    }
+    private string? ThumbnailIndexKeyForItem(ListViewItem item) =>
+        item.Tag is AudioSourceInfo source ? thumbnailCache.IndexKeyFor(source.ResolvedPath) : null;
 
     private void RebuildThumbnailItemIndex() =>
-        thumbnailItemIndex = BuildThumbnailIndex(
+        thumbnailItemIndex = AudioThumbnailCache.BuildThumbnailIndex(
             audioListView.Items.Cast<ListViewItem>()
                 .Select(item => (item, ThumbnailIndexKeyForItem(item))));
 
@@ -1598,7 +1527,7 @@ public sealed class AudioListView : UserControl
     public void RefreshAudioSourceList(string? selectedPath)
     {
         audioSearchDebounceTimer.Stop();
-        CancelThumbnailGeneration();
+        thumbnailCache.CancelGeneration();
         suppressAudioListSelection = true;
         audioListView.BeginUpdate();
         try
@@ -1660,7 +1589,7 @@ public sealed class AudioListView : UserControl
             foreach (var source in session.Project.AudioSources.Where(IsInSelectedAudioFolder))
             {
                 var exists = !string.IsNullOrWhiteSpace(source.ResolvedPath) && File.Exists(source.ResolvedPath);
-                RefreshThumbnailFileState(source, exists);
+                thumbnailCache.RefreshFileState(source, exists);
                 var sourceSearchText = AudioSourceSearch.BuildSourceSearchText(source, exists);
                 var sourceMatches = AudioSourceSearch.Matches(source, null, preparedQuery, exists, sourceSearchText);
                 var sourcePhonemes = new[] { source.ResolvedPath, source.OriginalPath }
@@ -1746,45 +1675,12 @@ public sealed class AudioListView : UserControl
         UpdateAudioFolderTreeCounts();
     }
 
-    private void RefreshThumbnailFileState(AudioSourceInfo source, bool exists)
-    {
-        if (string.IsNullOrWhiteSpace(source.ResolvedPath))
-            return;
-
-        try
-        {
-            var normalized = Path.GetFullPath(source.ResolvedPath);
-            var lastWriteUtc = default(DateTime);
-            var length = 0L;
-            if (exists)
-            {
-                var info = new FileInfo(normalized);
-                lastWriteUtc = info.LastWriteTimeUtc;
-                length = info.Length;
-            }
-
-            thumbnailFileStates[source.ResolvedPath] = new ThumbnailFileState(normalized, exists, lastWriteUtc, length, StatFailed: false);
-            if (exists)
-            {
-                if (audioWaveformCache.TryGetValue(normalized, out var cached)
-                    && (cached.LastWriteUtc != lastWriteUtc || cached.Length != length))
-                    audioWaveformCache.Remove(normalized);
-                audioWaveformFailures.RemoveIfStale(normalized, lastWriteUtc, length);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            AppLog.Write("AudioListView.UpdateThumbnailFileState", ex);
-            thumbnailFileStates[source.ResolvedPath] = new ThumbnailFileState(source.ResolvedPath, Exists: false, default, 0, StatFailed: true);
-        }
-    }
-
     private void ApplyWaveformErrorTooltip(ListViewItem item, AudioSourceInfo source)
     {
         if (string.IsNullOrWhiteSpace(source.ResolvedPath)
-            || !thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state)
+            || !thumbnailCache.TryGetFileState(source.ResolvedPath, out var state)
             || !state.Exists
-            || !audioWaveformFailures.TryGetCurrentError(state.NormalizedPath, state.LastWriteUtc, state.Length, out var error))
+            || !thumbnailCache.TryGetCurrentError(state.NormalizedPath, state.LastWriteUtc, state.Length, out var error))
         {
             SetWaveformErrorTooltip(item, null);
             return;
@@ -1815,16 +1711,16 @@ public sealed class AudioListView : UserControl
             return;
         }
 
-        if (!thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state))
+        if (!thumbnailCache.TryGetFileState(source.ResolvedPath, out var state))
         {
             DrawWaveformPlaceholder(e, "…", Color.Gainsboro);
-            if (pendingThumbnailStateRefreshes.Add(source.ResolvedPath))
+            if (thumbnailCache.TryBeginStateRefresh(source.ResolvedPath))
             {
                 UiControlHelpers.PostToUi(this, () =>
                 {
-                    pendingThumbnailStateRefreshes.Remove(source.ResolvedPath);
+                    thumbnailCache.EndStateRefresh(source.ResolvedPath);
                     var exists = File.Exists(source.ResolvedPath);
-                    RefreshThumbnailFileState(source, exists);
+                    thumbnailCache.RefreshFileState(source, exists);
                     RebuildThumbnailItemIndex();
                     InvalidateThumbnailRows(source.ResolvedPath);
                 });
@@ -1848,17 +1744,13 @@ public sealed class AudioListView : UserControl
         var path = state.NormalizedPath;
         var lastWriteUtc = state.LastWriteUtc;
         var length = state.Length;
-        if (audioWaveformCache.TryGetValue(path, out var cached)
-            && cached.LastWriteUtc == lastWriteUtc
-            && cached.Length == length)
+        if (thumbnailCache.TryGetWaveform(path, lastWriteUtc, length, out var peaks))
         {
-            if (DateTime.UtcNow - cached.LastAccessUtc > TimeSpan.FromSeconds(30))
-                audioWaveformCache[path] = (cached.LastWriteUtc, cached.Length, DateTime.UtcNow, cached.Peaks);
-            DrawWaveformPeaks(e, cached.Peaks);
+            DrawWaveformPeaks(e, peaks);
             return;
         }
 
-        if (audioWaveformFailures.IsFailureCurrent(path, lastWriteUtc, length))
+        if (thumbnailCache.IsFailureCurrent(path, lastWriteUtc, length))
         {
             DrawWaveformPlaceholder(e, "!", Color.OrangeRed);
             return;
@@ -1913,31 +1805,19 @@ public sealed class AudioListView : UserControl
         }
     }
 
-    private void CancelThumbnailGeneration()
-    {
-        thumbnailGeneration++;
-        thumbnailGenerationCancellation?.Cancel();
-        thumbnailGenerationCancellation?.Dispose();
-        thumbnailGenerationCancellation = new CancellationTokenSource();
-        pendingAudioWaveforms.Clear();
-    }
-
     /// <summary>再スキャン時に生成失敗の記録を消し、サムネイルを再試行できるようにする。</summary>
     public void ClearThumbnailFailures()
     {
-        audioWaveformFailures.Clear();
+        thumbnailCache.ClearFailures();
         audioListView.Invalidate();
     }
 
-    private void RequestAudioWaveformThumbnail(string path, DateTime expectedLastWriteUtc, long expectedLength)
-    {
-        var generation = thumbnailGeneration;
-        if (!pendingAudioWaveforms.TryAdd(path, generation))
-            return;
-
-        var token = thumbnailGenerationCancellation?.Token ?? CancellationToken.None;
-        _ = LoadAudioWaveformThumbnailAsync(path, expectedLastWriteUtc, expectedLength, generation, token);
-    }
+    private void RequestAudioWaveformThumbnail(string path, DateTime expectedLastWriteUtc, long expectedLength) =>
+        thumbnailCache.RequestWaveform(
+            path,
+            expectedLastWriteUtc,
+            expectedLength,
+            (generation, token) => LoadAudioWaveformThumbnailAsync(path, expectedLastWriteUtc, expectedLength, generation, token));
 
     private async Task LoadAudioWaveformThumbnailAsync(
         string path,
@@ -1955,7 +1835,7 @@ public sealed class AudioListView : UserControl
 
             try
             {
-                stillCurrent = IsThumbnailFileCurrent(path, expectedLastWriteUtc, expectedLength);
+                stillCurrent = AudioThumbnailCache.IsThumbnailFileCurrent(path, expectedLastWriteUtc, expectedLength);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
@@ -1972,7 +1852,7 @@ public sealed class AudioListView : UserControl
             error = ErrorReporting.Describe(ex);
             try
             {
-                stillCurrent = IsThumbnailFileCurrent(path, expectedLastWriteUtc, expectedLength);
+                stillCurrent = AudioThumbnailCache.IsThumbnailFileCurrent(path, expectedLastWriteUtc, expectedLength);
             }
             catch (Exception statEx) when (statEx is IOException or UnauthorizedAccessException or ArgumentException)
             {
@@ -1983,25 +1863,18 @@ public sealed class AudioListView : UserControl
 
         UiControlHelpers.PostToUi(this, () =>
         {
-            if (generation != thumbnailGeneration)
+            if (generation != thumbnailCache.Generation)
                 return;
 
-            if (pendingAudioWaveforms.TryGetValue(path, out var pendingGeneration) && pendingGeneration == generation)
-                pendingAudioWaveforms.TryRemove(path, out _);
+            thumbnailCache.CompletePending(path, generation);
 
             if (peaks is not null && stillCurrent)
             {
-                if (audioWaveformCache.Count >= 256 && !audioWaveformCache.ContainsKey(path))
-                {
-                    var oldest = audioWaveformCache.MinBy(item => item.Value.LastAccessUtc);
-                    audioWaveformCache.Remove(oldest.Key);
-                }
-                audioWaveformCache[path] = (expectedLastWriteUtc, expectedLength, DateTime.UtcNow, peaks);
-                audioWaveformFailures.Remove(path);
+                thumbnailCache.StoreWaveform(path, expectedLastWriteUtc, expectedLength, peaks);
             }
             else if (error is not null && stillCurrent)
             {
-                audioWaveformFailures.RecordFailure(path, expectedLastWriteUtc, expectedLength, error);
+                thumbnailCache.RecordFailure(path, expectedLastWriteUtc, expectedLength, error);
             }
             else if (!stillCurrent)
             {
@@ -2013,36 +1886,20 @@ public sealed class AudioListView : UserControl
         });
     }
 
-    private static bool IsThumbnailFileCurrent(string path, DateTime expectedLastWriteUtc, long expectedLength)
-    {
-        var info = new FileInfo(path);
-        return info.Exists && info.LastWriteTimeUtc == expectedLastWriteUtc && info.Length == expectedLength;
-    }
-
     private void RefreshThumbnailStatesForPath(string normalizedPath)
     {
         // 表示外の音源も対象とするため、表示行だけの索引では代替できず走査のままにする。
-        foreach (var source in session.Project.AudioSources)
-        {
-            if (string.IsNullOrWhiteSpace(source.ResolvedPath))
-                continue;
-            if (!thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state)
-                || !string.Equals(state.NormalizedPath, normalizedPath, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            RefreshThumbnailFileState(source, File.Exists(source.ResolvedPath));
-        }
-
+        thumbnailCache.RefreshFileStatesForPath(normalizedPath, session.Project.AudioSources);
         RebuildThumbnailItemIndex();
     }
 
     private void UpdateWaveformTooltipsForPath(string normalizedPath)
     {
-        foreach (var item in LookupThumbnailIndex(thumbnailItemIndex, normalizedPath))
+        foreach (var item in AudioThumbnailCache.LookupThumbnailIndex(thumbnailItemIndex, normalizedPath))
         {
             if (item.Tag is AudioSourceInfo source
                 && !string.IsNullOrWhiteSpace(source.ResolvedPath)
-                && thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state)
+                && thumbnailCache.TryGetFileState(source.ResolvedPath, out var state)
                 && string.Equals(state.NormalizedPath, normalizedPath, StringComparison.OrdinalIgnoreCase))
             {
                 ApplyWaveformErrorTooltip(item, source);
@@ -2053,7 +1910,7 @@ public sealed class AudioListView : UserControl
     private void InvalidateThumbnailRows(string path)
     {
         var invalidated = false;
-        foreach (var item in LookupThumbnailIndex(thumbnailItemIndex, path))
+        foreach (var item in AudioThumbnailCache.LookupThumbnailIndex(thumbnailItemIndex, path))
         {
             var bounds = item.Bounds;
             if (bounds.Width > 0 && bounds.Height > 0)
@@ -2613,7 +2470,7 @@ public sealed class AudioListView : UserControl
         item.SubItems[5].Text = source.Channels?.ToString() ?? "—";
         var exists = !string.IsNullOrWhiteSpace(source.ResolvedPath) && File.Exists(source.ResolvedPath);
         item.SubItems[8].Text = GetAudioSourceStatus(source, exists);
-        RefreshThumbnailFileState(source, exists);
+        thumbnailCache.RefreshFileState(source, exists);
         ApplyWaveformErrorTooltip(item, source);
         if (item.Bounds.Width > 0 && item.Bounds.Height > 0)
             audioListView.Invalidate(item.Bounds);
@@ -2770,13 +2627,11 @@ public sealed class AudioListView : UserControl
             return;
         }
 
-        if (pitchContourCache.TryGetValue(sourcePath, out var cached)
-            && cached.LastWriteUtc == lastWriteUtc)
+        if (thumbnailCache.TryGetPitchContour(sourcePath, lastWriteUtc, out var cachedContour))
         {
-            pitchContourCache[sourcePath] = (cached.LastWriteUtc, DateTime.UtcNow, cached.Contour);
-            audioPitchPreview.SetPreview(sourceWave, cached.Contour);
+            audioPitchPreview.SetPreview(sourceWave, cachedContour);
             SyncPitchPreviewPlaybackPosition(sourcePath);
-            audioPreviewStatus.Text = $"F0カーブ: {cached.Contour.Count} voiced frames。音源をDAWへドラッグできます。";
+            audioPreviewStatus.Text = $"F0カーブ: {cachedContour.Count} voiced frames。音源をDAWへドラッグできます。";
             return;
         }
 
@@ -2789,12 +2644,7 @@ public sealed class AudioListView : UserControl
             if (cancellationToken.IsCancellationRequested || generation != pitchPreviewGeneration)
                 return;
 
-            if (pitchContourCache.Count >= 256 && !pitchContourCache.ContainsKey(sourcePath))
-            {
-                var oldest = pitchContourCache.MinBy(item => item.Value.LastAccessUtc);
-                pitchContourCache.Remove(oldest.Key);
-            }
-            pitchContourCache[sourcePath] = (lastWriteUtc, DateTime.UtcNow, contour);
+            thumbnailCache.StorePitchContour(sourcePath, lastWriteUtc, contour);
             audioPitchPreview.SetPreview(sourceWave, contour);
             SyncPitchPreviewPlaybackPosition(sourcePath);
             audioPreviewStatus.Text = contour.Count == 0
