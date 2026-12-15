@@ -1,0 +1,807 @@
+﻿using System.Globalization;
+using OnsoDb.Audio;
+using OnsoDb.Models;
+
+namespace OnsoDb;
+
+/// <summary>
+/// Audio Cut 画面。波形・歌詞入力・音素登録の UI と処理を持つ。
+/// プロジェクト保存や画面横断の更新はイベントで MainForm に依頼する。
+/// </summary>
+public sealed class AudioCutView : UserControl
+{
+    private readonly ProjectSession session;
+
+    public event Action? UndoSnapshotRequested;
+    public event Action? UndoRequested;
+    public event Action? RedoRequested;
+    public event Action? ProjectDirty;
+    public event Action? FilterRefreshRequested;
+    public event Action? AudioSourceListRefreshRequested;
+    public event Action<PhonemeEntry>? ClipGenerationRequested;
+    public event Action? PlayRequested;
+    public event Action? StatusRefreshRequested;
+    public event Action<string>? StatusMessage;
+    public event Action? NavBadgeRefreshRequested;
+    public event Action<Guid?>? GridSelectionSyncRequested;
+    public event Action<string>? AudioSourceSelected;
+    public event Action<string, Action?>? AudioLoadRequested;
+    public event Action<string>? LyricCommitted;
+    public event Action? EntryEditRequested;
+    public event Action? EntryDeleteRequested;
+
+    public Func<PhonemeEntry?>? SelectedEntryProvider { get; set; }
+
+    private IWin32Window OwnerWindow => (IWin32Window?)FindForm() ?? this;
+
+    public double SelectionStart => waveform.SelectionStart;
+    public double SelectionEnd => waveform.SelectionEnd;
+    public string LabelText => labelBox.Text;
+    public string PrevText => prevBox.Text;
+    public string NextText => nextBox.Text;
+    public string MemoText => memoBox.Text;
+    public int UseCountValue => decimal.ToInt32(useCountBox.Value);
+    public VoiceUnitKind SelectedKind => ParseKind();
+    public bool HasTextInputFocus => lyricInputBox.Focused || labelBox.Focused || prevBox.Focused || nextBox.Focused
+        || pitchBox.Focused || cueBox.Focused || memoBox.Focused || useCountBox.Focused || kindBox.Focused;
+
+    public AudioCutView(ProjectSession session)
+    {
+        this.session = session;
+        Dock = DockStyle.Fill;
+        BackColor = UiTheme.AppBackground;
+        kindBox.Items.AddRange(Enum.GetNames<VoiceUnitKind>());
+        kindBox.SelectedItem = VoiceUnitKind.CV.ToString();
+        BuildUi();
+    }
+
+    private void BuildUi()
+    {
+        var cutLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = UiTheme.AppBackground };
+        cutLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        cutLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        cutLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var header = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, BackColor = UiTheme.SurfacePanel, Padding = new Padding(6, 4, 4, 3) };
+        UiControlHelpers.StyleInput(audioSourceSelector);
+        audioSourceSelector.SelectedIndexChanged += (_, _) => SelectAudioSource();
+        audioFileLabel.Width = 210;
+        audioFileLabel.ForeColor = UiTheme.TextMuted;
+        UiControlHelpers.StyleInput(rowDurationSelector);
+        rowDurationSelector.Items.AddRange(["4秒", "5秒", "6秒", "8秒", "10秒"]);
+        rowDurationSelector.SelectedItem = "5秒";
+        rowDurationSelector.SelectedIndexChanged += (_, _) =>
+        {
+            if (suppressRowDurationSync)
+                return;
+            var seconds = rowDurationSelector.SelectedItem?.ToString() switch
+            {
+                "4秒" => 4.0,
+                "6秒" => 6.0,
+                "8秒" => 8.0,
+                "10秒" => 10.0,
+                _ => 5.0
+            };
+            waveform.RowDurationSeconds = seconds;
+        };
+        header.Controls.Add(audioSourceSelector);
+        header.Controls.Add(audioFileLabel);
+        header.Controls.Add(lyricProgress);
+        header.Controls.Add(new Label { Text = "1段幅", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(10, 6, 2, 0) });
+        header.Controls.Add(rowDurationSelector);
+
+        var lyricPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.SurfacePanel, Padding = new Padding(6, 3, 6, 3) };
+        var lyricHeader = new Panel { Dock = DockStyle.Top, Height = 26, BackColor = UiTheme.SurfacePanel };
+        lyricHeader.Controls.Add(new Label
+        {
+            Text = "歌詞（ひらがな・カタカナ / 「息」「br」対応）",
+            Dock = DockStyle.Fill,
+            ForeColor = UiTheme.TextMuted,
+            TextAlign = ContentAlignment.MiddleLeft
+        });
+        var lyricQuickButtons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            WrapContents = false,
+            BackColor = UiTheme.SurfacePanel,
+            Padding = Padding.Empty
+        };
+        UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "+ 息", OnQuickBreathClicked);
+        UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "→ わ", () => ApplyQuickLyricReplacement("わ"));
+        UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "→ お", () => ApplyQuickLyricReplacement("お"));
+        UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "→ を", () => ApplyQuickLyricReplacement("を"));
+        UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "Del", () => ApplyQuickLyricReplacement(string.Empty));
+        lyricHeader.Controls.Add(lyricQuickButtons);
+        lyricInputBox.TextChanged += (_, _) => OnLyricInputChanged();
+        lyricInputBox.Leave += (_, _) => CommitPendingLyricEdit();
+        lyricPanel.Controls.Add(lyricInputBox);
+        lyricPanel.Controls.Add(lyricHeader);
+
+        var cutToolbar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            BackColor = UiTheme.SurfacePanel,
+            Padding = new Padding(4, 3, 4, 3)
+        };
+        UiControlHelpers.AddButton(cutToolbar, "再生 (Space)", () => PlayRequested?.Invoke());
+        UiControlHelpers.AddButton(cutToolbar, "登録 (Shift)", AddPhoneme, primary: true);
+        UiControlHelpers.AddButton(cutToolbar, "更新", () => EntryEditRequested?.Invoke());
+        UiControlHelpers.AddButton(cutToolbar, "削除", () => EntryDeleteRequested?.Invoke());
+        UiControlHelpers.AddButton(cutToolbar, "★", ToggleFavorite);
+        UiControlHelpers.AddButton(cutToolbar, "音程推定", FillPitchEstimate);
+        UiControlHelpers.AddButton(cutToolbar, "Undo", () => UndoRequested?.Invoke());
+        UiControlHelpers.AddButton(cutToolbar, "Redo", () => RedoRequested?.Invoke());
+        UiControlHelpers.StyleInput(labelBox);
+        UiControlHelpers.StyleInput(kindBox);
+        UiControlHelpers.StyleInput(prevBox);
+        UiControlHelpers.StyleInput(nextBox);
+        UiControlHelpers.StyleInput(pitchBox);
+        UiControlHelpers.StyleInput(cueBox);
+        UiControlHelpers.StyleInput(useCountBox);
+        UiControlHelpers.StyleInput(memoBox);
+        UiControlHelpers.AddLabeledControl(cutToolbar, "発音", labelBox);
+        UiControlHelpers.AddLabeledControl(cutToolbar, "種別", kindBox);
+        UiControlHelpers.AddLabeledControl(cutToolbar, "前母音", prevBox);
+        UiControlHelpers.AddLabeledControl(cutToolbar, "次子音", nextBox);
+        UiControlHelpers.AddLabeledControl(cutToolbar, "音程", pitchBox);
+        UiControlHelpers.AddLabeledControl(cutToolbar, "cue(s)", cueBox);
+        UiControlHelpers.AddLabeledControl(cutToolbar, "回数", useCountBox);
+        UiControlHelpers.AddLabeledControl(cutToolbar, "メモ", memoBox);
+
+        var cutTopArea = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.SurfacePanel };
+        cutTopArea.Controls.Add(lyricPanel);
+        cutTopArea.Controls.Add(cutToolbar);
+
+        var cutSplitContainer = new SplitContainer
+        {
+            Dock = DockStyle.Fill,
+            Orientation = Orientation.Horizontal,
+            BackColor = UiTheme.GridLine,
+            SplitterWidth = 4,
+            FixedPanel = FixedPanel.Panel1
+        };
+        var splitterInitialized = false;
+        cutSplitContainer.SizeChanged += (_, _) =>
+        {
+            if (splitterInitialized)
+                return;
+
+            const int desiredPanel1Min = 96;
+            const int desiredPanel2Min = 160;
+            var available = cutSplitContainer.Height - cutSplitContainer.SplitterWidth;
+            if (available < desiredPanel1Min + desiredPanel2Min)
+                return;
+
+            splitterInitialized = true;
+            cutSplitContainer.Panel1MinSize = desiredPanel1Min;
+            cutSplitContainer.Panel2MinSize = desiredPanel2Min;
+            cutSplitContainer.SplitterDistance = Math.Clamp(118, desiredPanel1Min, available - desiredPanel2Min);
+        };
+        cutSplitContainer.Panel1.Controls.Add(cutTopArea);
+        waveform.Dock = DockStyle.Fill;
+        cutSplitContainer.Panel2.Controls.Add(waveform);
+
+        cutLayout.Controls.Add(header, 0, 0);
+        cutLayout.Controls.Add(cutSplitContainer, 0, 1);
+        Controls.Add(cutLayout);
+        cueBox.TextChanged += (_, _) =>
+        {
+            if (!suppressCueBoxChange)
+                cueBoxModifiedByUser = true;
+        };
+        waveform.SelectionChanged += (_, _) =>
+        {
+            if (suppressWaveformSelection)
+                return;
+            if (waveform.SelectionEnd <= waveform.SelectionStart && session.SelectedPhonemeId.HasValue)
+            {
+                session.SelectedPhonemeId = null;
+                waveform.SelectPhoneme(null);
+                GridSelectionSyncRequested?.Invoke(null);
+                NavBadgeRefreshRequested?.Invoke();
+            }
+            pitchBox.Clear();
+            SetCueBoxValue(waveform.SelectionStart, userModified: false);
+            StatusRefreshRequested?.Invoke();
+        };
+        waveform.SelectionPlayRequested += (_, _) => PlayRequested?.Invoke();
+        waveform.PhonemeSelected += (_, args) => OnWaveformPhonemeSelected(args.Entry);
+        waveform.PhonemePlayRequested += (_, args) =>
+        {
+            OnWaveformPhonemeSelected(args.Entry);
+            PlayRequested?.Invoke();
+        };
+        waveform.PhonemeBoundaryEdited += (_, args) => OnWaveformBoundaryEdited(args);
+        waveform.RowDurationChanged += (_, _) => SyncRowDurationSelector();
+
+    }
+
+    public void SetWave(WaveFile wave)
+    {
+        waveform.SetWave(wave);
+        audioFileLabel.Text = Path.GetFileName(session.ActiveAudioPath);
+    }
+
+    public void ClearWave(string labelText)
+    {
+        waveform.ClearWave();
+        audioFileLabel.Text = labelText;
+    }
+
+    public void SetWaveformPlaybackPosition(double? seconds) => waveform.SetPlaybackPosition(seconds);
+
+    public void InvalidateWaveform() => waveform.Invalidate();
+
+    public void ClearEntryBoxes()
+    {
+        pitchBox.Clear();
+        SetCueBoxValue(0, userModified: false);
+        memoBox.Clear();
+        useCountBox.Value = 0;
+    }
+
+    public void SetUseCount(int value) =>
+        useCountBox.Value = Math.Clamp(value, (int)useCountBox.Minimum, (int)useCountBox.Maximum);
+
+    public void SyncEntryBoxesFromGrid(PhonemeEntry entry)
+    {
+        memoBox.Text = entry.Memo;
+        SetUseCount(entry.UseCount);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            lyricInputBox.Font.Dispose();
+
+        base.Dispose(disposing);
+    }
+
+    private readonly WaveformPanel waveform = new() { Dock = DockStyle.Fill };
+
+    private readonly TextBox labelBox = new() { Width = 76 };
+
+    private readonly ComboBox kindBox = new() { Width = 64, DropDownStyle = ComboBoxStyle.DropDownList };
+
+    private readonly TextBox prevBox = new() { Width = 44 };
+
+    private readonly TextBox nextBox = new() { Width = 44 };
+
+    private readonly TextBox pitchBox = new() { Width = 50 };
+
+    private readonly TextBox cueBox = new() { Width = 58 };
+
+    private readonly TextBox memoBox = new() { Width = 96 };
+
+    private readonly NumericUpDown useCountBox = new() { Width = 52, Minimum = 0, Maximum = int.MaxValue };
+
+    private readonly TextBox lyricInputBox = new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, BackColor = UiTheme.InputBackground, ForeColor = UiTheme.TextPrimary, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Yu Gothic UI", 10F) };
+
+    private readonly ComboBox rowDurationSelector = new() { Width = 68, DropDownStyle = ComboBoxStyle.DropDownList };
+
+    private readonly ComboBox audioSourceSelector = new() { Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+
+    private readonly Label lyricProgress = new() { AutoSize = true, Text = "歌詞: 未登録" };
+
+    private readonly Label audioFileLabel = new() { Text = "音声ファイル未選択", AutoEllipsis = true, Width = 300, Height = 28, TextAlign = ContentAlignment.MiddleLeft };
+
+    private bool suppressWaveformSelection;
+
+    private bool suppressLyricInputChange;
+
+    private bool hasPendingLyricEdit;
+
+    private bool suppressRowDurationSync;
+
+    private bool cueBoxModifiedByUser;
+
+    private bool suppressCueBoxChange;
+
+    private bool suppressAudioSourceSelection;
+
+    private sealed record AudioSourceChoice(AudioSourceInfo Source, string DisplayName);
+
+    private void OnLyricInputChanged()
+    {
+        if (suppressLyricInputChange)
+            return;
+
+        hasPendingLyricEdit = true;
+        session.LyricUnits = JapaneseMoraParser.Parse(lyricInputBox.Text, session.Settings.RegisterAllCharacters).ToList();
+        session.LyricIndex = session.FindNextUnassignedLyricPosition();
+        UpdateLyricProgress();
+    }
+
+    private void OnQuickBreathClicked()
+    {
+        if (session.Wave is not null && waveform.SelectionEnd > waveform.SelectionStart)
+        {
+            InsertBreath();
+            return;
+        }
+
+        CommitPendingLyricEdit();
+        var span = JapaneseMoraParser.FindMoraTextSpan(lyricInputBox.Text, session.LyricIndex, session.Settings.RegisterAllCharacters);
+        UndoSnapshotRequested?.Invoke();
+        var updatedText = span is { } target
+            ? lyricInputBox.Text.Insert(target.StartIndex, "息")
+            : lyricInputBox.Text + "息";
+        LyricCommitted?.Invoke(updatedText);
+        ProjectDirty?.Invoke();
+        StatusMessage?.Invoke("歌詞に「息」を挿入しました。");
+    }
+
+    private void ApplyQuickLyricReplacement(string replacement)
+    {
+        CommitPendingLyricEdit();
+        var currentText = lyricInputBox.Text;
+        string updatedText;
+
+        if (lyricInputBox.Focused && lyricInputBox.SelectionLength > 0)
+        {
+            var start = lyricInputBox.SelectionStart;
+            updatedText = currentText.Remove(start, lyricInputBox.SelectionLength).Insert(start, replacement);
+        }
+        else if (lyricInputBox.Focused && currentText.Length > 0)
+        {
+            var caret = lyricInputBox.SelectionStart;
+            if (replacement.Length == 0)
+            {
+                if (caret > 0)
+                    updatedText = currentText.Remove(caret - 1, 1);
+                else if (caret < currentText.Length)
+                    updatedText = currentText.Remove(caret, 1);
+                else
+                    return;
+            }
+            else
+            {
+                var replaceIndex = caret < currentText.Length ? caret : caret - 1;
+                updatedText = currentText.Remove(replaceIndex, 1).Insert(replaceIndex, replacement);
+            }
+        }
+        else
+        {
+            var span = JapaneseMoraParser.FindMoraTextSpan(currentText, session.LyricIndex, session.Settings.RegisterAllCharacters);
+            if (span is not { } target)
+            {
+                if (replacement.Length == 0)
+                    return;
+                updatedText = currentText + replacement;
+            }
+            else
+            {
+                updatedText = currentText.Remove(target.StartIndex, target.Length).Insert(target.StartIndex, replacement);
+            }
+        }
+
+        if (string.Equals(updatedText, currentText, StringComparison.Ordinal))
+            return;
+
+        UndoSnapshotRequested?.Invoke();
+        LyricCommitted?.Invoke(updatedText);
+        ProjectDirty?.Invoke();
+        StatusMessage?.Invoke(replacement.Length == 0
+            ? "歌詞の該当文字を削除しました。"
+            : $"歌詞を「{replacement}」へ更新しました。");
+    }
+
+    public void CommitPendingLyricEdit()
+    {
+        if (!hasPendingLyricEdit)
+            return;
+
+        hasPendingLyricEdit = false;
+        var newLyrics = lyricInputBox.Text.Trim();
+        if (string.Equals(newLyrics, session.ActiveLyrics, StringComparison.Ordinal))
+            return;
+
+        UndoSnapshotRequested?.Invoke();
+        LyricCommitted?.Invoke(newLyrics);
+        ProjectDirty?.Invoke();
+    }
+
+    private void SyncRowDurationSelector()
+    {
+        var label = $"{Math.Round(waveform.RowDurationSeconds):0}秒";
+        if (!rowDurationSelector.Items.Contains(label))
+            return;
+
+        suppressRowDurationSync = true;
+        try
+        {
+            rowDurationSelector.SelectedItem = label;
+        }
+        finally
+        {
+            suppressRowDurationSync = false;
+        }
+    }
+
+    public void UpdateLyricProgress()
+    {
+        if (session.LyricUnits.Count == 0)
+        {
+            labelBox.Clear();
+            lyricProgress.Text = "歌詞: 未登録";
+            return;
+        }
+
+        if (session.LyricIndex >= session.LyricUnits.Count)
+        {
+            labelBox.Clear();
+            lyricProgress.Text = $"歌詞: 完了 ({session.LyricUnits.Count}/{session.LyricUnits.Count}モーラ)";
+            return;
+        }
+
+        var current = session.LyricUnits[session.LyricIndex];
+        labelBox.Text = current.Text;
+        var hint = string.Empty;
+        if (current.Text == "ん")
+        {
+            var nextUnit = session.LyricIndex + 1 < session.LyricUnits.Count ? session.LyricUnits[session.LyricIndex + 1] : null;
+            var allophone = JapaneseMoraParser.GetMoraicNasalAllophone(nextUnit?.Consonant, nextUnit?.Vowel);
+            var tag = JapaneseMoraParser.FormatNasalAllophoneLabel(allophone);
+            if (!string.IsNullOrEmpty(tag))
+                hint = $" {tag}";
+        }
+        else if (JapaneseMoraParser.IsVoicedConsonant(current.Consonant))
+        {
+            hint = " (有声)";
+        }
+        lyricProgress.Text = $"歌詞 {session.LyricIndex + 1}/{session.LyricUnits.Count}モーラ: {current.Text}{hint}";
+    }
+
+    public void AddPhoneme()
+    {
+        CommitPendingLyricEdit();
+        if (session.LyricIndex < session.LyricUnits.Count && session.LyricUnits[session.LyricIndex].IsBreath)
+        {
+            InsertBreath();
+            return;
+        }
+        if (!HasValidSelection())
+            return;
+        if (!TryGetPitch(out var pitchMidi, out var pitchHz))
+            return;
+        if (!TryGetCue(out var cueSeconds))
+            return;
+
+        UndoSnapshotRequested?.Invoke();
+        var label = string.IsNullOrWhiteSpace(labelBox.Text) ? "(未設定)" : labelBox.Text.Trim();
+        session.Project.Phonemes.Add(new PhonemeEntry
+        {
+            Label = label,
+            Pronunciation = label,
+            FileName = session.ActiveAudioPath is null ? string.Empty : Path.GetFileNameWithoutExtension(session.ActiveAudioPath),
+            SourceAudioPath = session.ActiveAudioPath ?? session.Project.AudioFilePath ?? string.Empty,
+            Consonant = ExtractConsonant(label),
+            Vowel = ExtractVowel(label),
+            Kind = ParseKind(),
+            PreviousVowel = prevBox.Text.Trim(),
+            NextConsonant = nextBox.Text.Trim(),
+            LyricPosition = session.LyricIndex < session.LyricUnits.Count ? session.LyricIndex : null,
+            StartSeconds = waveform.SelectionStart,
+            CueSeconds = cueSeconds,
+            EndSeconds = waveform.SelectionEnd,
+            PitchHz = pitchHz,
+            PitchMidi = pitchMidi,
+            PitchSortValue = pitchMidi
+        });
+        if (session.LyricIndex < session.LyricUnits.Count)
+        {
+            session.AssignLyricPosition(session.Project.Phonemes[^1], session.LyricIndex);
+            session.LyricIndex = session.FindNextUnassignedLyricPosition();
+        }
+        session.SelectedPhonemeId = null;
+        UpdateLyricProgress();
+        session.CandidateEntries = null;
+        ProjectDirty?.Invoke();
+        FilterRefreshRequested?.Invoke();
+        AudioSourceListRefreshRequested?.Invoke();
+    }
+
+    private void ToggleFavorite()
+    {
+        var entry = SelectedEntryProvider?.Invoke();
+        if (entry is null)
+        {
+            MessageBox.Show(OwnerWindow, "お気に入りにする音素を一覧から選択してください。", "音素未選択", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        UndoSnapshotRequested?.Invoke();
+        entry.IsFavorite = !entry.IsFavorite;
+        ProjectDirty?.Invoke();
+        FilterRefreshRequested?.Invoke();
+    }
+
+    private void InsertBreath()
+    {
+        CommitPendingLyricEdit();
+        if (!HasValidSelection())
+            return;
+
+        UndoSnapshotRequested?.Invoke();
+        var breath = new PhonemeEntry
+        {
+            Label = "br",
+            Pronunciation = "息",
+            IsBreath = true,
+            Kind = VoiceUnitKind.Other,
+            FileName = session.ActiveAudioPath is null ? string.Empty : Path.GetFileNameWithoutExtension(session.ActiveAudioPath),
+            SourceAudioPath = session.ActiveAudioPath ?? session.Project.AudioFilePath ?? string.Empty,
+            LyricPosition = session.LyricIndex < session.LyricUnits.Count && session.LyricUnits[session.LyricIndex].IsBreath ? session.LyricIndex : null,
+            StartSeconds = waveform.SelectionStart,
+            CueSeconds = waveform.SelectionStart,
+            EndSeconds = waveform.SelectionEnd
+        };
+        session.Project.Phonemes.Add(breath);
+        if (session.LyricIndex < session.LyricUnits.Count && session.LyricUnits[session.LyricIndex].IsBreath)
+        {
+            session.AssignLyricPosition(breath, session.LyricIndex);
+            session.LyricIndex = session.FindNextUnassignedLyricPosition();
+        }
+        session.SelectedPhonemeId = null;
+        UpdateLyricProgress();
+        session.CandidateEntries = null;
+        ProjectDirty?.Invoke();
+        FilterRefreshRequested?.Invoke();
+        AudioSourceListRefreshRequested?.Invoke();
+    }
+
+    public bool HasValidSelection()
+    {
+        if (session.Wave is null || waveform.SelectionEnd <= waveform.SelectionStart)
+        {
+            MessageBox.Show(OwnerWindow, "音声を開き、波形上で範囲を選択してください。", "範囲未選択", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
+        }
+
+        return true;
+    }
+
+    public bool TryGetPitch(out double? midi, out double? hertz)
+    {
+        midi = null;
+        hertz = null;
+        if (!string.IsNullOrWhiteSpace(pitchBox.Text))
+        {
+            if (!double.TryParse(pitchBox.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var enteredMidi)
+                || !double.IsFinite(enteredMidi)
+                || enteredMidi is < 0 or > 127)
+            {
+                MessageBox.Show(OwnerWindow, "音程は0～127のMIDIノート番号で入力してください。", "音程の入力エラー", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                pitchBox.Focus();
+                return false;
+            }
+
+            midi = enteredMidi;
+            hertz = 440 * Math.Pow(2, (enteredMidi - 69) / 12);
+            return true;
+        }
+
+        hertz = EstimatePitchHz();
+        if (hertz.HasValue)
+            midi = 69 + 12 * Math.Log2(hertz.Value / 440);
+        return true;
+    }
+
+    private void SetCueBoxValue(double seconds, bool userModified)
+    {
+        suppressCueBoxChange = true;
+        try
+        {
+            cueBox.Text = seconds.ToString("0.000", CultureInfo.CurrentCulture);
+            cueBoxModifiedByUser = userModified;
+        }
+        finally
+        {
+            suppressCueBoxChange = false;
+        }
+    }
+
+    public bool TryGetCue(out double cueSeconds)
+    {
+        if (!cueBoxModifiedByUser)
+        {
+            cueSeconds = waveform.SelectionStart;
+            return true;
+        }
+
+        const double roundingTolerance = 0.001;
+        if (!double.TryParse(cueBox.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var enteredCue)
+            || !double.IsFinite(enteredCue)
+            || enteredCue < waveform.SelectionStart - roundingTolerance
+            || enteredCue > waveform.SelectionEnd + roundingTolerance)
+        {
+            MessageBox.Show(OwnerWindow, "cueは選択範囲の開始から終了までの秒数で入力してください。", "cueの入力エラー", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            cueBox.Focus();
+            cueSeconds = 0;
+            return false;
+        }
+
+        cueSeconds = Math.Clamp(enteredCue, waveform.SelectionStart, waveform.SelectionEnd);
+        return true;
+    }
+
+    private double? EstimatePitchHz() => session.Wave is null
+        ? null
+        : PitchEstimator.EstimatePitchHz(session.Wave, waveform.SelectionStart, waveform.SelectionEnd);
+
+    private void FillPitchEstimate()
+    {
+        if (!HasValidSelection())
+            return;
+
+        var pitchHz = EstimatePitchHz();
+        if (pitchHz is null)
+        {
+            pitchBox.Clear();
+            StatusMessage?.Invoke("選択範囲から有効な音程を推定できませんでした。");
+            return;
+        }
+
+        var midi = 69 + 12 * Math.Log2(pitchHz.Value / 440d);
+        pitchBox.Text = midi.ToString("0.##", CultureInfo.CurrentCulture);
+        StatusMessage?.Invoke($"推定音程: MIDI {midi:0.##} / {pitchHz.Value:0.0} Hz（必要なら修正してください）");
+    }
+
+    private VoiceUnitKind ParseKind() => Enum.TryParse<VoiceUnitKind>(kindBox.SelectedItem?.ToString(), out var value) ? value : VoiceUnitKind.CV;
+
+    public static string ExtractVowel(string text) => JapaneseMoraParser.Parse(text).LastOrDefault(unit => unit.Vowel.Length > 0)?.Vowel ?? string.Empty;
+
+    public static string ExtractConsonant(string text) => JapaneseMoraParser.Parse(text).LastOrDefault(unit => unit.Consonant.Length > 0)?.Consonant ?? string.Empty;
+
+    private void OnWaveformPhonemeSelected(PhonemeEntry entry)
+    {
+        session.SelectedPhonemeId = entry.Id;
+        GridSelectionSyncRequested?.Invoke(entry.Id);
+        LoadPhonemeEntry(entry);
+        ClipGenerationRequested?.Invoke(entry);
+        NavBadgeRefreshRequested?.Invoke();
+        StatusMessage?.Invoke($"音素選択: {WaveformTimelineLayout.FormatBarLabel(entry)} ({entry.StartSeconds:0.000}s - {entry.EndSeconds:0.000}s)");
+    }
+
+    private void OnWaveformBoundaryEdited(PhonemeBoundaryEditedEventArgs args)
+    {
+        var entry = session.Project.Phonemes.FirstOrDefault(candidate => candidate.Id == args.Entry.Id);
+        if (entry is null)
+            return;
+
+        UndoSnapshotRequested?.Invoke();
+        entry.StartSeconds = args.NewStartSeconds;
+        entry.EndSeconds = args.NewEndSeconds;
+        entry.CueSeconds = Math.Clamp(entry.CueSeconds, entry.StartSeconds, entry.EndSeconds);
+        session.SelectedPhonemeId = entry.Id;
+        ProjectDirty?.Invoke();
+        session.CandidateEntries = null;
+        LoadPhonemeEntry(entry);
+        ClipGenerationRequested?.Invoke(entry);
+        FilterRefreshRequested?.Invoke();
+        StatusMessage?.Invoke($"音素「{entry.Pronunciation}」の範囲を更新しました: {entry.StartSeconds:0.000}s - {entry.EndSeconds:0.000}s");
+    }
+
+    public void LoadPhonemeEntry(PhonemeEntry entry, bool scrollToPhoneme = false, Action? afterSelectionApplied = null)
+    {
+        labelBox.Text = entry.Pronunciation;
+        kindBox.SelectedItem = entry.Kind.ToString();
+        prevBox.Text = entry.PreviousVowel;
+        nextBox.Text = entry.NextConsonant;
+        pitchBox.Text = entry.PitchMidi?.ToString("0.##", CultureInfo.CurrentCulture) ?? string.Empty;
+        SetCueBoxValue(entry.CueSeconds, userModified: Math.Abs(entry.CueSeconds - entry.StartSeconds) > 0.0005);
+        memoBox.Text = entry.Memo;
+        useCountBox.Value = Math.Clamp(entry.UseCount, (int)useCountBox.Minimum, (int)useCountBox.Maximum);
+
+        var entryId = entry.Id;
+        void ApplySelection()
+        {
+            if (session.SelectedPhonemeId != entryId)
+                return;
+
+            suppressWaveformSelection = true;
+            try
+            {
+                waveform.SetSelection(entry.StartSeconds, entry.EndSeconds);
+            }
+            finally
+            {
+                suppressWaveformSelection = false;
+            }
+            waveform.SelectPhoneme(entryId, scrollToPhoneme);
+            StatusRefreshRequested?.Invoke();
+            afterSelectionApplied?.Invoke();
+        }
+
+        if (!string.IsNullOrWhiteSpace(entry.SourceAudioPath))
+            AudioLoadRequested?.Invoke(entry.SourceAudioPath, ApplySelection);
+        else
+            ApplySelection();
+    }
+
+    public void RefreshAudioCutTimeline(Guid? selectedEntryId)
+    {
+        var timelineEntries = string.IsNullOrWhiteSpace(session.ActiveAudioPath)
+            ? []
+            : session.Project.Phonemes
+                .Where(entry => AudioPaths.Same(entry.SourceAudioPath, session.ActiveAudioPath))
+                .OrderBy(entry => entry.StartSeconds)
+                .ThenBy(entry => entry.EndSeconds)
+                .ToList();
+
+        var validSelection = selectedEntryId is { } id && timelineEntries.Any(entry => entry.Id == id)
+            ? selectedEntryId
+            : null;
+        waveform.SetPhonemes(timelineEntries, validSelection);
+    }
+
+    private void SelectAudioSource()
+    {
+        if (suppressAudioSourceSelection || audioSourceSelector.SelectedItem is not AudioSourceChoice choice
+            || string.IsNullOrWhiteSpace(choice.Source.ResolvedPath))
+            return;
+
+        CommitPendingLyricEdit();
+        AudioSourceSelected?.Invoke(choice.Source.ResolvedPath);
+    }
+
+    public void SetLyricInputText(string value)
+    {
+        hasPendingLyricEdit = false;
+        suppressLyricInputChange = true;
+        try
+        {
+            lyricInputBox.Text = value;
+        }
+        finally
+        {
+            suppressLyricInputChange = false;
+        }
+    }
+
+    public void RefreshAudioSourceSelector(string? selectedPath)
+    {
+        suppressAudioSourceSelection = true;
+        try
+        {
+            var choices = session.Project.AudioSources.Select(source =>
+            {
+                var fileName = Path.GetFileName(source.ResolvedPath);
+                var displayName = string.IsNullOrWhiteSpace(fileName)
+                    ? string.IsNullOrWhiteSpace(source.FileName) ? source.OriginalPath : source.FileName
+                    : fileName;
+                return new AudioSourceChoice(source, displayName);
+            }).ToList();
+            audioSourceSelector.DisplayMember = nameof(AudioSourceChoice.DisplayName);
+            audioSourceSelector.DataSource = choices;
+            audioSourceSelector.SelectedItem = string.IsNullOrWhiteSpace(selectedPath)
+                ? null
+                : choices.FirstOrDefault(choice => AudioPaths.Same(choice.Source.ResolvedPath, selectedPath));
+        }
+        finally
+        {
+            suppressAudioSourceSelection = false;
+        }
+
+    }
+
+    public void SelectAudioSourceItem(string? selectedPath)
+    {
+        suppressAudioSourceSelection = true;
+        try
+        {
+            var choices = audioSourceSelector.Items.Cast<AudioSourceChoice>();
+            audioSourceSelector.SelectedItem = string.IsNullOrWhiteSpace(selectedPath)
+                ? null
+                : choices.FirstOrDefault(choice => AudioPaths.Same(choice.Source.ResolvedPath, selectedPath));
+        }
+        finally
+        {
+            suppressAudioSourceSelection = false;
+        }
+
+    }
+}

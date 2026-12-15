@@ -127,7 +127,7 @@ public static class NativeProjectImporter
                     Pronunciation = pronunciation,
                     FileName = source.FileName,
                     SourceAudioPath = resolvedPath,
-                    ExportedAudioPath = GetOptionalString(child, "Path") ?? string.Empty,
+                    ExportedAudioPath = ResolveAudioPath(GetOptionalString(child, "Path") ?? string.Empty, sourceDirectory),
                     Consonant = finalMora?.Consonant ?? string.Empty,
                     Vowel = finalMora?.Vowel ?? string.Empty,
                     Kind = kind,

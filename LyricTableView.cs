@@ -1,0 +1,581 @@
+﻿using System.Globalization;
+using OnsoDb.Audio;
+using OnsoDb.Models;
+
+namespace OnsoDb;
+
+/// <summary>
+/// Lyric Table 画面。音素一覧の検索・表示・編集の UI と処理を持つ。
+/// 選択時の音素読み込みや画面横断の更新はイベントで MainForm に依頼する。
+/// </summary>
+public sealed class LyricTableView : UserControl
+{
+    private readonly ProjectSession session;
+
+    public event Action<bool>? ApplyFilterRequested;
+    public event Action<PhonemeEntry>? EntrySelected;
+    public event Action<PhonemeEntry>? GridEntryEdited;
+    public event Action<EditorState>? PushUndoStateRequested;
+    public event Action? UndoSnapshotRequested;
+    public event Action? ProjectDirty;
+    public event Action<string>? StatusMessage;
+    public event Action? CommitLyricEditRequested;
+    public event Action? LyricProgressRefreshRequested;
+
+    public Func<EditorState>? CaptureStateProvider { get; set; }
+    public Func<PhonemeEntry?>? SelectedEntryProvider { get; set; }
+
+    private IWin32Window OwnerWindow => (IWin32Window?)FindForm() ?? this;
+
+    public bool PhonemeTableDirty { get; set; } = true;
+
+    public PhonemeEntry? SelectedGridEntry =>
+        grid.SelectedRows.Count > 0 ? grid.SelectedRows[0].DataBoundItem as PhonemeEntry : null;
+
+    public bool HasTextInputFocus => searchBox.Focused || fileNameSearch.Focused || vowelSearch.Focused
+        || consonantSearch.Focused || prevVowelSearch.Focused || nextConsonantSearch.Focused;
+
+    public LyricTableView(ProjectSession session)
+    {
+        this.session = session;
+        Dock = DockStyle.Fill;
+        BackColor = UiTheme.AppBackground;
+        BuildUi();
+    }
+
+    private void BuildUi()
+    {
+        var filter = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = UiTheme.SurfacePanel,
+            Padding = new Padding(6, 4, 6, 4)
+        };
+        var filterRow1 = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = UiTheme.SurfacePanel };
+        var filterRow2 = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = UiTheme.SurfacePanel };
+        UiControlHelpers.StyleInput(fileNameSearch);
+        UiControlHelpers.StyleInput(vowelSearch);
+        UiControlHelpers.StyleInput(consonantSearch);
+        UiControlHelpers.StyleInput(prevVowelSearch);
+        UiControlHelpers.StyleInput(nextConsonantSearch);
+        UiControlHelpers.StyleInput(searchBox);
+        phoneticAttributeBox.Items.AddRange([
+            new PhoneticAttributeChoice(PhoneticAttributeFilter.All, "すべて"),
+            new PhoneticAttributeChoice(PhoneticAttributeFilter.VoicedConsonant, "有声子音"),
+            new PhoneticAttributeChoice(PhoneticAttributeFilter.VoicelessConsonant, "無声子音"),
+            new PhoneticAttributeChoice(PhoneticAttributeFilter.DevoicedOnly, "無声化(子音のみ)"),
+            new PhoneticAttributeChoice(PhoneticAttributeFilter.NasalAllophone, "「ん」異音"),
+            new PhoneticAttributeChoice(PhoneticAttributeFilter.VowelOnly, "母音"),
+            new PhoneticAttributeChoice(PhoneticAttributeFilter.Breath, "ブレス")
+        ]);
+        phoneticAttributeBox.SelectedIndex = 0;
+        UiControlHelpers.StyleInput(phoneticAttributeBox);
+        exactBox.ForeColor = UiTheme.TextPrimary;
+        autoPlayTableBox.ForeColor = UiTheme.TextPrimary;
+        autoPlayTableBox.Checked = session.Settings.AutoPlayOnTableSelect;
+        autoPlayTableBox.CheckedChanged += (_, _) =>
+        {
+            session.Settings.AutoPlayOnTableSelect = autoPlayTableBox.Checked;
+            AppSettingsStore.Save(session.Settings);
+        };
+        filterRow1.Controls.Add(new Label { Text = "ファイル名", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(2, 7, 0, 0) });
+        filterRow1.Controls.Add(fileNameSearch);
+        filterRow1.Controls.Add(new Label { Text = "母音", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
+        filterRow1.Controls.Add(vowelSearch);
+        filterRow1.Controls.Add(new Label { Text = "子音", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
+        filterRow1.Controls.Add(consonantSearch);
+        filterRow1.Controls.Add(new Label { Text = "前の母音", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
+        filterRow1.Controls.Add(prevVowelSearch);
+        filterRow1.Controls.Add(new Label { Text = "次の子音", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
+        filterRow1.Controls.Add(nextConsonantSearch);
+        filterRow1.Controls.Add(new Label { Text = "属性", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
+        filterRow1.Controls.Add(phoneticAttributeBox);
+        filterRow1.Controls.Add(exactBox);
+        filterRow1.Controls.Add(autoPlayTableBox);
+
+        filterRow2.Controls.Add(new Label { Text = "フリー検索 (|| でOR)", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(2, 7, 0, 0) });
+        filterRow2.Controls.Add(searchBox);
+        UiControlHelpers.AddButton(filterRow2, "検索", () => ApplyFilterRequested?.Invoke(true), primary: true);
+        UiControlHelpers.AddButton(filterRow2, "クリア", ClearFilters);
+        UiControlHelpers.AddButton(filterRow2, "現在モーラ候補", ShowMoraCandidates);
+        UiControlHelpers.AddButton(filterRow2, "選択候補を割当", UseSelectedCandidate);
+        UiControlHelpers.AddButton(filterRow2, "候補解除", ClearCandidateFilter);
+        filter.Controls.Add(filterRow1, 0, 0);
+        filter.Controls.Add(filterRow2, 0, 1);
+
+        searchBox.TextChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
+        fileNameSearch.TextChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
+        vowelSearch.TextChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
+        consonantSearch.TextChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
+        prevVowelSearch.TextChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
+        nextConsonantSearch.TextChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
+        phoneticAttributeBox.SelectedIndexChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
+        exactBox.CheckedChanged += (_, _) => ApplyFilterRequested?.Invoke(false);
+        ConfigureGrid();
+        grid.ReadOnly = false;
+        grid.EditMode = DataGridViewEditMode.EditOnEnter;
+        grid.BorderStyle = BorderStyle.None;
+        grid.BackgroundColor = UiTheme.GridBackground;
+        grid.ForeColor = UiTheme.TextPrimary;
+        grid.DefaultCellStyle.BackColor = UiTheme.GridBackground;
+        grid.DefaultCellStyle.ForeColor = UiTheme.TextPrimary;
+        grid.DefaultCellStyle.SelectionBackColor = UiTheme.SelectionBackground;
+        grid.DefaultCellStyle.SelectionForeColor = UiTheme.TextPrimary;
+        grid.AlternatingRowsDefaultCellStyle.BackColor = UiTheme.GridAlternateRow;
+        grid.AlternatingRowsDefaultCellStyle.ForeColor = UiTheme.TextPrimary;
+        grid.GridColor = UiTheme.GridLine;
+        grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+        grid.ColumnHeadersDefaultCellStyle.BackColor = UiTheme.GridHeaderBackground;
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = UiTheme.TextPrimary;
+        grid.EnableHeadersVisualStyles = false;
+        grid.CellFormatting += OnGridCellFormatting;
+        grid.ColumnHeaderMouseClick += OnGridColumnHeaderMouseClick;
+        grid.CellMouseDown += OnGridCellMouseDown;
+        grid.CellBeginEdit += (_, _) => pendingGridEditBeforeState ??= CaptureStateProvider?.Invoke();
+        grid.CurrentCellDirtyStateChanged += (_, _) =>
+        {
+            if (grid.IsCurrentCellDirty && grid.CurrentCell is DataGridViewCheckBoxCell)
+                grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+        };
+        grid.CellValueChanged += OnGridCellValueChanged;
+        grid.CellEndEdit += (_, _) => pendingGridEditBeforeState = null;
+        grid.DataError += (_, e) =>
+        {
+            e.ThrowException = false;
+            pendingGridEditBeforeState = null;
+            StatusMessage?.Invoke("入力値が不正です（使用回数は 0 以上の整数を入力してください）。");
+        };
+        grid.SelectionChanged += (_, _) =>
+        {
+            if (!suppressSelectionLoad && SelectedGridEntry is { } entry)
+                EntrySelected?.Invoke(entry);
+        };
+        UiControlHelpers.EnableDoubleBuffering(grid);
+        Controls.Add(grid);
+        Controls.Add(filter);
+    }
+
+    public void SelectRow(Guid entryId)
+    {
+        var row = grid.Rows
+            .Cast<DataGridViewRow>()
+            .FirstOrDefault(candidate => candidate.DataBoundItem is PhonemeEntry entry && entry.Id == entryId);
+        if (row is not null)
+        {
+            row.Selected = true;
+            if (row.Cells.Count > 0)
+                grid.CurrentCell = row.Cells[0];
+        }
+    }
+
+    public void ClearFilterInputs()
+    {
+        searchBox.Clear();
+        fileNameSearch.Clear();
+        vowelSearch.Clear();
+        consonantSearch.Clear();
+        exactBox.Checked = false;
+    }
+
+    public void SetAutoPlayChecked(bool value) => autoPlayTableBox.Checked = value;
+
+    private readonly DataGridView grid = new() { Dock = DockStyle.Fill, AutoGenerateColumns = false, ReadOnly = true, AllowUserToAddRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None, RowHeadersVisible = false, AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None };
+
+    private readonly TextBox searchBox = new() { Width = 260 };
+
+    private readonly TextBox fileNameSearch = new() { Width = 140 };
+
+    private readonly TextBox vowelSearch = new() { Width = 72 };
+
+    private readonly TextBox consonantSearch = new() { Width = 72 };
+
+    private readonly TextBox prevVowelSearch = new() { Width = 72 };
+
+    private readonly TextBox nextConsonantSearch = new() { Width = 72 };
+
+    private readonly CheckBox autoPlayTableBox = new() { Text = "行選択で試聴", AutoSize = true };
+
+    private readonly ComboBox phoneticAttributeBox = new() { Width = 122, DropDownStyle = ComboBoxStyle.DropDownList };
+
+    private readonly CheckBox exactBox = new() { Text = "完全一致", AutoSize = true };
+
+    private bool suppressSelectionLoad;
+
+    private bool suppressGridCellEvents;
+
+    private string? gridSortKey;
+
+    private bool gridSortAscending = true;
+
+    private EditorState? pendingGridEditBeforeState;
+
+    private sealed record PhoneticAttributeChoice(PhoneticAttributeFilter Filter, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private void ConfigureGrid()
+    {
+        grid.RowTemplate.Height = 46;
+        AddColumn("ファイル名", nameof(PhonemeEntry.FileName), 150, sortKey: "FileName");
+        AddColumn("番号", string.Empty, 54, sortKey: "SequenceNumber");
+        AddColumn("音程", string.Empty, 56, sortKey: "PitchName");
+        AddColumn("発音", nameof(PhonemeEntry.Pronunciation), 72, sortKey: "Pronunciation");
+        AddColumn("子音", nameof(PhonemeEntry.Consonant), 64, sortKey: "Consonant");
+        AddColumn("母音", nameof(PhonemeEntry.Vowel), 52, sortKey: "Vowel");
+        AddColumn("前の母音", nameof(PhonemeEntry.PreviousVowel), 70, sortKey: "PreviousVowel");
+        AddColumn("次の子音", nameof(PhonemeEntry.NextConsonant), 70, sortKey: "NextConsonant");
+        AddColumn("音程(ソート用)", string.Empty, 98, sortKey: "Midicent");
+        AddColumn("長さ", nameof(PhonemeEntry.DurationSeconds), 62, sortKey: "Duration");
+        var waveColumn = new WaveformThumbnailColumn(_ => session.Wave)
+        {
+            Width = 170,
+            ReadOnly = true,
+            SortMode = DataGridViewColumnSortMode.NotSortable
+        };
+        grid.Columns.Add(waveColumn);
+        grid.Columns.Add(new DataGridViewCheckBoxColumn
+        {
+            HeaderText = "お気に入り",
+            DataPropertyName = nameof(PhonemeEntry.IsFavorite),
+            Width = 72,
+            ReadOnly = false,
+            Tag = "IsFavorite",
+            SortMode = DataGridViewColumnSortMode.Programmatic
+        });
+        AddColumn("使用回数", nameof(PhonemeEntry.UseCount), 68, sortKey: "UseCount", readOnly: false);
+        AddColumn("メモ", nameof(PhonemeEntry.Memo), 140, sortKey: "Memo", readOnly: false);
+        AddColumn("開始", nameof(PhonemeEntry.StartSeconds), 64, sortKey: "StartSeconds");
+        AddColumn("cue", nameof(PhonemeEntry.CueSeconds), 64, sortKey: "CueSeconds");
+        AddColumn("終了", nameof(PhonemeEntry.EndSeconds), 64, sortKey: "EndSeconds");
+        AddColumn("種別", nameof(PhonemeEntry.Kind), 56, sortKey: "Kind");
+        AddColumn("音声学", string.Empty, 76, sortKey: "PhoneticBadge");
+    }
+
+    private void AddColumn(string header, string property, int width, string sortKey, bool readOnly = true)
+    {
+        var column = new DataGridViewTextBoxColumn
+        {
+            HeaderText = header,
+            DataPropertyName = property,
+            Width = width,
+            ReadOnly = readOnly,
+            Tag = sortKey,
+            SortMode = DataGridViewColumnSortMode.Programmatic
+        };
+        grid.Columns.Add(column);
+    }
+
+    public void RefreshPhonemeTable(Guid? selectedEntryId, Guid? exactPhonemeId = null, bool forcePopulateTable = false)
+    {
+        var selectedAttribute = (phoneticAttributeBox.SelectedItem as PhoneticAttributeChoice)?.Filter
+            ?? PhoneticAttributeFilter.All;
+        var criteria = new PhonemeFilterCriteria(
+            FileName: fileNameSearch.Text.Trim(),
+            Vowel: vowelSearch.Text.Trim(),
+            Consonant: consonantSearch.Text.Trim(),
+            PreviousVowel: prevVowelSearch.Text.Trim(),
+            NextConsonant: nextConsonantSearch.Text.Trim(),
+            FreeText: searchBox.Text.Trim(),
+            ExactMatch: exactBox.Checked,
+            ShowAllWhenEmpty: session.Settings.ShowAllRowsWhenSearchEmpty,
+            PhoneticAttribute: selectedAttribute);
+
+        List<PhonemeEntry> rows;
+        if (!forcePopulateTable
+            && !criteria.ShowAllWhenEmpty
+            && criteria.IsAllEmpty
+            && session.CandidateEntries is null
+            && exactPhonemeId is null)
+        {
+            rows = [];
+        }
+        else
+        {
+            IEnumerable<PhonemeEntry> source = exactPhonemeId is { } id
+                ? session.Project.Phonemes.Where(entry => entry.Id == id)
+                : session.CandidateEntries ?? session.Project.Phonemes;
+            var filtered = source.Where(entry => PhonemeSearch.Matches(entry, criteria));
+            rows = ApplyGridSorting(filtered).ToList();
+        }
+
+        suppressSelectionLoad = true;
+        suppressGridCellEvents = true;
+        try
+        {
+            grid.DataSource = new BindingSource { DataSource = rows };
+            grid.ClearSelection();
+            UpdateGridSortGlyphs();
+        }
+        finally
+        {
+            suppressGridCellEvents = false;
+            suppressSelectionLoad = false;
+        }
+        PhonemeTableDirty = false;
+        SyncGridSelection(selectedEntryId);
+        StatusMessage?.Invoke($"表示中: {rows.Count} / {session.Project.Phonemes.Count} 件");
+    }
+
+    private IEnumerable<PhonemeEntry> ApplyGridSorting(IEnumerable<PhonemeEntry> source)
+    {
+        if (string.IsNullOrWhiteSpace(gridSortKey))
+            return session.CandidateEntries is null ? source.OrderBy(entry => entry.StartSeconds) : source;
+
+        var ascending = gridSortAscending;
+        return gridSortKey switch
+        {
+            "FileName" => OrderByDirection(source, entry => entry.FileName, StringComparer.OrdinalIgnoreCase, ascending),
+            "SequenceNumber" => OrderByDirection(source, session.GetPhonemeSequenceIndex, ascending),
+            "PitchName" => OrderByDirection(source, entry => WaveformTimelineLayout.FormatNoteName(entry), StringComparer.OrdinalIgnoreCase, ascending),
+            "Pronunciation" => OrderByDirection(source, entry => entry.Pronunciation, StringComparer.OrdinalIgnoreCase, ascending),
+            "Consonant" => OrderByDirection(source, FormatConsonantForDisplay, StringComparer.OrdinalIgnoreCase, ascending),
+            "Vowel" => OrderByDirection(source, entry => entry.Vowel, StringComparer.OrdinalIgnoreCase, ascending),
+            "PreviousVowel" => OrderByDirection(source, entry => entry.PreviousVowel, StringComparer.OrdinalIgnoreCase, ascending),
+            "NextConsonant" => OrderByDirection(source, entry => entry.NextConsonant, StringComparer.OrdinalIgnoreCase, ascending),
+            "Midicent" => OrderByDirection(source, GetMidicentSortValue, ascending),
+            "Duration" => OrderByDirection(source, entry => entry.DurationSeconds, ascending),
+            "IsFavorite" => OrderByDirection(source, entry => entry.IsFavorite, ascending),
+            "UseCount" => OrderByDirection(source, entry => entry.UseCount, ascending),
+            "Memo" => OrderByDirection(source, entry => entry.Memo, StringComparer.OrdinalIgnoreCase, ascending),
+            "StartSeconds" => OrderByDirection(source, entry => entry.StartSeconds, ascending),
+            "CueSeconds" => OrderByDirection(source, entry => entry.CueSeconds, ascending),
+            "EndSeconds" => OrderByDirection(source, entry => entry.EndSeconds, ascending),
+            "Kind" => OrderByDirection(source, entry => entry.Kind.ToString(), StringComparer.OrdinalIgnoreCase, ascending),
+            "PhoneticBadge" => OrderByDirection(source, PhonemeSearch.FormatPhoneticBadge, StringComparer.OrdinalIgnoreCase, ascending),
+            _ => source
+        };
+    }
+
+    private static IOrderedEnumerable<PhonemeEntry> OrderByDirection<TKey>(
+        IEnumerable<PhonemeEntry> source,
+        Func<PhonemeEntry, TKey> keySelector,
+        IComparer<TKey> comparer,
+        bool ascending) =>
+        ascending ? source.OrderBy(keySelector, comparer) : source.OrderByDescending(keySelector, comparer);
+
+    private static IOrderedEnumerable<PhonemeEntry> OrderByDirection<TKey>(
+        IEnumerable<PhonemeEntry> source,
+        Func<PhonemeEntry, TKey> keySelector,
+        bool ascending) =>
+        ascending ? source.OrderBy(keySelector) : source.OrderByDescending(keySelector);
+
+    private void UpdateGridSortGlyphs()
+    {
+        foreach (DataGridViewColumn column in grid.Columns)
+        {
+            if (column.Tag is string key && string.Equals(key, gridSortKey, StringComparison.Ordinal))
+                column.HeaderCell.SortGlyphDirection = gridSortAscending ? SortOrder.Ascending : SortOrder.Descending;
+            else
+                column.HeaderCell.SortGlyphDirection = SortOrder.None;
+        }
+    }
+
+    private void OnGridColumnHeaderMouseClick(object? sender, DataGridViewCellMouseEventArgs e)
+    {
+        if (e.ColumnIndex < 0 || e.ColumnIndex >= grid.Columns.Count)
+            return;
+
+        if (grid.Columns[e.ColumnIndex].Tag is not string key || string.IsNullOrEmpty(key))
+            return;
+
+        if (string.Equals(gridSortKey, key, StringComparison.Ordinal))
+            gridSortAscending = !gridSortAscending;
+        else
+        {
+            gridSortKey = key;
+            gridSortAscending = true;
+        }
+
+        ApplyFilterRequested?.Invoke(true);
+    }
+
+    private void OnGridCellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.RowIndex >= grid.Rows.Count
+            || grid.Rows[e.RowIndex].DataBoundItem is not PhonemeEntry entry)
+            return;
+
+        if (grid.Columns[e.ColumnIndex].Tag is not string key)
+            return;
+
+        switch (key)
+        {
+            case "SequenceNumber":
+                e.Value = session.PhonemeIndexMap.TryGetValue(entry.Id, out var index)
+                    ? index.ToString("0000", CultureInfo.InvariantCulture)
+                    : "—";
+                e.FormattingApplied = true;
+                break;
+            case "PitchName":
+                e.Value = WaveformTimelineLayout.FormatNoteName(entry);
+                e.FormattingApplied = true;
+                break;
+            case "Consonant":
+                e.Value = FormatConsonantForDisplay(entry);
+                e.FormattingApplied = true;
+                break;
+            case "Midicent":
+                var midicent = GetMidicentSortValue(entry);
+                e.Value = midicent > 0 ? midicent.ToString("0", CultureInfo.InvariantCulture) : string.Empty;
+                e.FormattingApplied = true;
+                break;
+            case "Duration" or "StartSeconds" or "CueSeconds" or "EndSeconds":
+                if (e.Value is double seconds)
+                {
+                    e.Value = seconds.ToString("0.000", CultureInfo.InvariantCulture);
+                    e.FormattingApplied = true;
+                }
+                break;
+            case "PhoneticBadge":
+                var badge = PhonemeSearch.FormatPhoneticBadge(entry);
+                e.Value = badge;
+                e.FormattingApplied = true;
+                if (e.CellStyle is not null)
+                {
+                    e.CellStyle.ForeColor = badge switch
+                    {
+                        "有声" => Color.FromArgb(118, 226, 178),
+                        "無声化" => Color.FromArgb(245, 194, 96),
+                        _ when badge.StartsWith("ん", StringComparison.Ordinal) => Color.FromArgb(132, 206, 250),
+                        _ => UiTheme.TextMuted
+                    };
+                }
+                break;
+        }
+    }
+
+    private void OnGridCellMouseDown(object? sender, DataGridViewCellMouseEventArgs e)
+    {
+        if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && grid.Columns[e.ColumnIndex] is DataGridViewCheckBoxColumn)
+            pendingGridEditBeforeState ??= CaptureStateProvider?.Invoke();
+    }
+
+    private void OnGridCellValueChanged(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (suppressGridCellEvents || e.RowIndex < 0 || e.RowIndex >= grid.Rows.Count
+            || grid.Rows[e.RowIndex].DataBoundItem is not PhonemeEntry entry)
+            return;
+
+        if (pendingGridEditBeforeState is not null)
+        {
+            PushUndoStateRequested?.Invoke(pendingGridEditBeforeState);
+            pendingGridEditBeforeState = null;
+        }
+
+        if (entry.UseCount < 0)
+            entry.UseCount = 0;
+        entry.Memo ??= string.Empty;
+
+        GridEntryEdited?.Invoke(entry);
+    }
+
+    private string FormatConsonantForDisplay(PhonemeEntry entry)
+    {
+        if (session.Settings.ShowSingleConsonant)
+            return entry.Consonant;
+
+        var variants = JapaneseMoraParser.GetConsonantVariants(entry.Pronunciation);
+        return variants.Count > 1 ? string.Join(" / ", variants) : entry.Consonant;
+    }
+
+    private static double GetMidicentSortValue(PhonemeEntry entry) =>
+        entry.NativeMidicent
+        ?? (entry.PitchMidi is { } midi && double.IsFinite(midi)
+            ? Math.Round(midi * 100.0, MidpointRounding.AwayFromZero)
+            : 0.0);
+
+    public void SyncGridSelection(Guid? entryId)
+    {
+        suppressSelectionLoad = true;
+        try
+        {
+            grid.ClearSelection();
+            if (entryId is not { } id)
+                return;
+
+            var row = grid.Rows
+                .Cast<DataGridViewRow>()
+                .FirstOrDefault(candidate => candidate.DataBoundItem is PhonemeEntry candidateEntry && candidateEntry.Id == id);
+            if (row is not null)
+            {
+                row.Selected = true;
+                if (row.Cells.Count > 0)
+                    grid.CurrentCell = row.Cells[0];
+            }
+        }
+        finally
+        {
+            suppressSelectionLoad = false;
+        }
+    }
+
+    private void ShowMoraCandidates()
+    {
+        CommitLyricEditRequested?.Invoke();
+        if (session.LyricIndex >= session.LyricUnits.Count)
+        {
+            MessageBox.Show(OwnerWindow, "候補を表示する未登録の歌詞モーラがありません。", "候補なし", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var context = JapaneseMoraParser.CreateContexts(session.LyricUnits)[session.LyricIndex];
+        var candidates = PhonemeCandidateFinder.Find(session.Project.Phonemes, context);
+        session.CandidateEntries = candidates
+            .Select(candidate => candidate.Entry)
+            .ToList();
+        ApplyFilterRequested?.Invoke(false);
+        StatusMessage?.Invoke($"モーラ「{context.Current.Text}」候補: {session.CandidateEntries.Count}件"
+            + (context.PreviousVowel.Length > 0 ? $" / 前母音 {context.PreviousVowel}" : string.Empty)
+            + (context.NextConsonant.Length > 0 ? $" / 次子音 {context.NextConsonant}" : string.Empty)
+            + (candidates.Count > 0 ? $" / 上位候補: {candidates[0].Reason}" : string.Empty));
+    }
+
+    private void UseSelectedCandidate()
+    {
+        var entry = SelectedEntryProvider?.Invoke();
+        if (session.CandidateEntries is null || entry is null || session.LyricIndex >= session.LyricUnits.Count || !session.CandidateEntries.Contains(entry))
+        {
+            MessageBox.Show(OwnerWindow, "候補一覧から割り当てる音素を選択してください。", "候補未選択", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        UndoSnapshotRequested?.Invoke();
+        session.AssignLyricPosition(entry, session.LyricIndex);
+        if (entry.UseCount < int.MaxValue)
+            entry.UseCount++;
+        var assignedPosition = session.LyricIndex;
+        session.LyricIndex++;
+        session.CandidateEntries = null;
+        ProjectDirty?.Invoke();
+        LyricProgressRefreshRequested?.Invoke();
+        ApplyFilterRequested?.Invoke(false);
+        StatusMessage?.Invoke($"音素「{entry.Pronunciation}」を歌詞{assignedPosition + 1}モーラ目に割り当てました。");
+    }
+
+    private void ClearCandidateFilter()
+    {
+        session.CandidateEntries = null;
+        ApplyFilterRequested?.Invoke(false);
+    }
+
+    private void ClearFilters()
+    {
+        fileNameSearch.Clear();
+        vowelSearch.Clear();
+        consonantSearch.Clear();
+        prevVowelSearch.Clear();
+        nextConsonantSearch.Clear();
+        searchBox.Clear();
+        phoneticAttributeBox.SelectedIndex = 0;
+        exactBox.Checked = false;
+        session.CandidateEntries = null;
+        gridSortKey = null;
+        gridSortAscending = true;
+        ApplyFilterRequested?.Invoke(true);
+    }
+}

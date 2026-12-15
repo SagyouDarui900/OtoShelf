@@ -141,6 +141,186 @@ public sealed class NativeParityFeatureTests
     }
 
     [Fact]
+    public void ResolveExpectedClipPathKeepsDotDotProjectFolderInsideOutputRoot()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"otoshelf-clip-dotdot-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var outputRoot = Path.Combine(directory, "waves");
+        try
+        {
+            var entry = new PhonemeEntry
+            {
+                FileName = "voice",
+                SourceAudioPath = Path.Combine(directory, "voice.wav"),
+                Pronunciation = "こ",
+                PitchMidi = 74
+            };
+
+            foreach (var projectFolderName in new[] { "..", ".", "...", "  ..  " })
+            {
+                var resolved = PhonemeClipGenerator.ResolveExpectedClipPath(entry, sequenceNumber: 0, outputRoot, projectFolderName);
+
+                Assert.Equal(Path.Combine(outputRoot, "default", "voice", "こ_D5_0.wav"), resolved);
+                Assert.StartsWith(Path.GetFullPath(outputRoot) + Path.DirectorySeparatorChar, resolved);
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ResolveExpectedClipPathReplacesReservedAndDotOnlySegments()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"otoshelf-clip-sanitize-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var outputRoot = Path.Combine(directory, "waves");
+        try
+        {
+            var entry = new PhonemeEntry
+            {
+                FileName = "voice",
+                SourceAudioPath = Path.Combine(directory, "voice.wav"),
+                Pronunciation = "こ",
+                PitchMidi = 74
+            };
+
+            Assert.Equal(
+                Path.Combine(outputRoot, "CON_", "voice", "こ_D5_0.wav"),
+                PhonemeClipGenerator.ResolveExpectedClipPath(entry, sequenceNumber: 0, outputRoot, "CON"));
+            Assert.Equal(
+                Path.Combine(outputRoot, "con_.txt", "voice", "こ_D5_0.wav"),
+                PhonemeClipGenerator.ResolveExpectedClipPath(entry, sequenceNumber: 0, outputRoot, "con.txt"));
+            Assert.Equal(
+                Path.Combine(outputRoot, "COM1_", "voice", "こ_D5_0.wav"),
+                PhonemeClipGenerator.ResolveExpectedClipPath(entry, sequenceNumber: 0, outputRoot, "COM1"));
+            Assert.Equal(
+                Path.Combine(outputRoot, "myproj", "voice", "こ_D5_0.wav"),
+                PhonemeClipGenerator.ResolveExpectedClipPath(entry, sequenceNumber: 0, outputRoot, "myproj... "));
+
+            entry.FileName = "NUL";
+            Assert.Equal(
+                Path.Combine(outputRoot, "NUL_", "こ_D5_0.wav"),
+                PhonemeClipGenerator.ResolveExpectedClipPath(entry, sequenceNumber: 0, outputRoot));
+
+            entry.FileName = "...";
+            Assert.Equal(
+                Path.Combine(outputRoot, "audio", "こ_D5_0.wav"),
+                PhonemeClipGenerator.ResolveExpectedClipPath(entry, sequenceNumber: 0, outputRoot));
+
+            entry.FileName = "voice. ";
+            Assert.Equal(
+                Path.Combine(outputRoot, "voice", "こ_D5_0.wav"),
+                PhonemeClipGenerator.ResolveExpectedClipPath(entry, sequenceNumber: 0, outputRoot));
+
+            var dotPronunciation = new PhonemeEntry
+            {
+                FileName = "voice",
+                SourceAudioPath = Path.Combine(directory, "voice.wav"),
+                Pronunciation = "..",
+                Label = "あ"
+            };
+            Assert.Equal("phoneme_0.wav", PhonemeClipGenerator.BuildClipFileName(dotPronunciation, sequenceNumber: 0));
+
+            var request = new PhonemeClipRequest(
+                Path.Combine(directory, "voice.wav"), 0.05, 0.25, "voice", "こ", "こ", "..");
+            Assert.Equal("こ_0.wav", PhonemeClipGenerator.BuildClipFileName(request, sequenceNumber: 0));
+            Assert.Equal(
+                "こ_A4_0.wav",
+                PhonemeClipGenerator.BuildClipFileName(request with { NoteName = "A4." }, sequenceNumber: 0));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GenerateClipWithDotDotAndReservedProjectFoldersWritesInsideOutputRoot()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"otoshelf-clip-write-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var sourcePath = Path.Combine(directory, "voice.wav");
+        var outputRoot = Path.Combine(directory, "waves");
+        const int sampleRate = 8000;
+        var samples = Enumerable.Range(0, sampleRate)
+            .Select(i => (short)(Math.Sin(2 * Math.PI * 220 * i / sampleRate) * 16000))
+            .ToArray();
+        File.WriteAllBytes(sourcePath, CreateWave(samples, sampleRate));
+
+        try
+        {
+            var entry = new PhonemeEntry
+            {
+                FileName = "voice",
+                SourceAudioPath = sourcePath,
+                Pronunciation = "こ",
+                PitchMidi = 74,
+                StartSeconds = 0.05,
+                EndSeconds = 0.25
+            };
+
+            var dotDotClipPath = PhonemeClipGenerator.GenerateClip(entry, sequenceNumber: 0, sourceDurationSeconds: 1.0, outputRoot, marginMilliseconds: 100, projectFolderName: "..");
+            Assert.Equal(Path.Combine(outputRoot, "default", "voice", "こ_D5_0.wav"), dotDotClipPath);
+            Assert.True(File.Exists(dotDotClipPath));
+            Assert.False(Directory.Exists(Path.Combine(directory, "voice")));
+
+            var reservedClipPath = PhonemeClipGenerator.GenerateClip(entry, sequenceNumber: 0, sourceDurationSeconds: 1.0, outputRoot, marginMilliseconds: 100, projectFolderName: "CON");
+            Assert.Equal(Path.Combine(outputRoot, "CON_", "voice", "こ_D5_0.wav"), reservedClipPath);
+            Assert.True(File.Exists(reservedClipPath));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PhonemeClipRequestOverloadsMatchEntryOverloads()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"otoshelf-clip-request-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var sourcePath = Path.Combine(directory, "voice.wav");
+        var outputRoot = Path.Combine(directory, "waves");
+        const int sampleRate = 8000;
+        var samples = Enumerable.Range(0, sampleRate)
+            .Select(i => (short)(Math.Sin(2 * Math.PI * 220 * i / sampleRate) * 16000))
+            .ToArray();
+        File.WriteAllBytes(sourcePath, CreateWave(samples, sampleRate));
+
+        try
+        {
+            var entry = new PhonemeEntry
+            {
+                FileName = "voice",
+                SourceAudioPath = sourcePath,
+                Pronunciation = "こ",
+                Label = "こ",
+                PitchMidi = 74,
+                StartSeconds = 0.05,
+                EndSeconds = 0.25
+            };
+            var request = new PhonemeClipRequest(sourcePath, 0.05, 0.25, "voice", "こ", "こ", "D5");
+
+            Assert.Equal(
+                PhonemeClipGenerator.BuildClipFileName(entry, sequenceNumber: 3),
+                PhonemeClipGenerator.BuildClipFileName(request, sequenceNumber: 3));
+            Assert.Equal(
+                PhonemeClipGenerator.ResolveExpectedClipPath(entry, sequenceNumber: 3, outputRoot, "chiyoko"),
+                PhonemeClipGenerator.ResolveExpectedClipPath(request, sequenceNumber: 3, outputRoot, "chiyoko"));
+
+            var clipPath = PhonemeClipGenerator.GenerateClip(request, sequenceNumber: 3, sourceDurationSeconds: 1.0, outputRoot, marginMilliseconds: 100, projectFolderName: "chiyoko");
+            Assert.Equal(Path.Combine(outputRoot, "chiyoko", "voice", "こ_D5_3.wav"), clipPath);
+            Assert.True(File.Exists(clipPath));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void ExportsNativeProjectJsonWithoutOverwritingImportSource()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"otoshelf-native-export-{Guid.NewGuid():N}");
@@ -148,6 +328,7 @@ public sealed class NativeParityFeatureTests
         var importPath = Path.Combine(directory, "source_native.json");
         var exportPath = Path.Combine(directory, "exported_native.json");
         var wavPath = Path.Combine(directory, "vocal.wav");
+        var clipPath = Path.Combine(directory, "cuts", "a.wav");
         File.WriteAllBytes(wavPath, CreateWave(new short[800], 8000));
 
         try
@@ -177,6 +358,7 @@ public sealed class NativeParityFeatureTests
                     {
                         Pronunciation = "あ",
                         SourceAudioPath = wavPath,
+                        ExportedAudioPath = clipPath,
                         StartSeconds = 0.01,
                         EndSeconds = 0.04,
                         PitchMidi = 69,
@@ -195,6 +377,8 @@ public sealed class NativeParityFeatureTests
 
             Assert.Equal("chiyoko", reimported.Name);
             var item = Assert.Single(reimported.Phonemes);
+            Assert.Equal(clipPath, item.ExportedAudioPath);
+            Assert.True(Path.IsPathRooted(item.ExportedAudioPath));
             Assert.Equal("あ", item.Pronunciation);
             Assert.Equal(0.01, item.StartSeconds, 6);
             Assert.Equal(0.04, item.EndSeconds, 6);

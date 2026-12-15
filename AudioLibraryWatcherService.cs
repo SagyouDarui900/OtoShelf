@@ -1,0 +1,183 @@
+﻿using OnsoDb.Audio;
+
+namespace OnsoDb;
+
+/// <summary>
+/// 素材フォルダーの FileSystemWatcher 管理、変更通知のデバウンス、
+/// 非同期スキャンの実行を担う。スキャン結果のプロジェクトへの統合と
+/// 画面更新は呼び出し側が行う。
+/// UIスレッドで生成すること（変更通知は内部コントロール経由でUIスレッドへ戻す）。
+/// </summary>
+public sealed class AudioLibraryWatcherService : IDisposable
+{
+    private readonly System.Windows.Forms.Timer debounceTimer = new() { Interval = 800 };
+    private readonly List<FileSystemWatcher> watchers = [];
+    private readonly Control marshaler = new();
+    private CancellationTokenSource? scanCancellation;
+    private bool disposed;
+
+    public AudioLibraryWatcherService()
+    {
+        _ = marshaler.Handle;
+        debounceTimer.Tick += (_, _) =>
+        {
+            debounceTimer.Stop();
+            RescanRequested?.Invoke();
+        };
+    }
+
+    /// <summary>フォルダー変更のデバウンスが終わり、再スキャンが必要なときに発生する。</summary>
+    public event Action? RescanRequested;
+
+    /// <summary>監視エラーが発生したときに、表示用メッセージを渡して発生する。</summary>
+    public event Action<string>? WatcherError;
+
+    /// <summary>
+    /// 指定フォルダー群の監視を再構成し、監視できなかったフォルダーの
+    /// エラーメッセージ一覧を返す。
+    /// </summary>
+    public IReadOnlyList<string> Configure(IEnumerable<string> folders)
+    {
+        debounceTimer.Stop();
+        DisposeWatchers();
+
+        var errors = new List<string>();
+        foreach (var folder in folders.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(folder))
+                continue;
+
+            try
+            {
+                var watcher = new FileSystemWatcher(folder, "*.*")
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size
+                };
+                watcher.Created += OnFileChanged;
+                watcher.Changed += OnFileChanged;
+                watcher.Deleted += OnFileChanged;
+                watcher.Renamed += OnRenamed;
+                watcher.Error += OnWatcherError;
+                watcher.EnableRaisingEvents = true;
+                watchers.Add(watcher);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                errors.Add($"フォルダーを監視できません: {folder} ({ex.Message})");
+            }
+        }
+
+        return errors;
+    }
+
+    public void StopWatching()
+    {
+        debounceTimer.Stop();
+        DisposeWatchers();
+    }
+
+    public CancellationTokenSource BeginScan()
+    {
+        scanCancellation?.Cancel();
+        var cancellation = new CancellationTokenSource();
+        scanCancellation = cancellation;
+        return cancellation;
+    }
+
+    public bool IsCurrentScan(CancellationTokenSource cancellation) =>
+        ReferenceEquals(scanCancellation, cancellation);
+
+    public void EndScan(CancellationTokenSource cancellation)
+    {
+        if (ReferenceEquals(scanCancellation, cancellation))
+            scanCancellation = null;
+        cancellation.Dispose();
+    }
+
+    public void CancelScan() => scanCancellation?.Cancel();
+
+    public async Task<IReadOnlyList<AudioFolderScanResult>> ScanAsync(
+        IReadOnlyList<string> folders,
+        CancellationToken cancellationToken)
+    {
+        return await Task.Run(() =>
+        {
+            var scans = new List<AudioFolderScanResult>();
+            foreach (var folder in folders)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    scans.Add(AudioLibraryScanner.Scan(folder, cancellationToken));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    scans.Add(new AudioFolderScanResult([], [$"フォルダーをスキャンできません: {folder} ({ex.Message})"]));
+                }
+            }
+            return scans;
+        }, cancellationToken);
+    }
+
+    private void OnFileChanged(object sender, FileSystemEventArgs e)
+    {
+        if (AudioFileFormats.IsSupportedExtension(Path.GetExtension(e.FullPath)))
+            ScheduleRefresh();
+    }
+
+    private void OnRenamed(object sender, RenamedEventArgs e)
+    {
+        if (AudioFileFormats.IsSupportedExtension(Path.GetExtension(e.FullPath))
+            || AudioFileFormats.IsSupportedExtension(Path.GetExtension(e.OldFullPath)))
+            ScheduleRefresh();
+    }
+
+    private void OnWatcherError(object sender, ErrorEventArgs e)
+    {
+        var exception = e.GetException();
+        PostToUi(() => WatcherError?.Invoke($"素材フォルダーの変更監視でエラーが発生しました。再スキャンします: {exception.Message}"));
+        ScheduleRefresh();
+    }
+
+    private void ScheduleRefresh() => PostToUi(() =>
+    {
+        debounceTimer.Stop();
+        debounceTimer.Start();
+    });
+
+    private void PostToUi(Action action)
+    {
+        if (marshaler.IsDisposed || marshaler.Disposing)
+            return;
+
+        try
+        {
+            marshaler.BeginInvoke(action);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private void DisposeWatchers()
+    {
+        foreach (var watcher in watchers)
+            watcher.Dispose();
+        watchers.Clear();
+    }
+
+    public void Dispose()
+    {
+        if (disposed)
+            return;
+
+        disposed = true;
+        StopWatching();
+        CancelScan();
+        scanCancellation?.Dispose();
+        scanCancellation = null;
+        debounceTimer.Dispose();
+        marshaler.Dispose();
+    }
+}

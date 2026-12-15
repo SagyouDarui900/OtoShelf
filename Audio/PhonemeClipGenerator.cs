@@ -2,6 +2,8 @@ using OnsoDb.Models;
 
 namespace OnsoDb.Audio;
 
+public sealed record PhonemeClipRequest(string SourceAudioPath, double StartSeconds, double EndSeconds, string FileName, string Pronunciation, string Label, string NoteName);
+
 public static class PhonemeClipGenerator
 {
     public static string? GenerateClip(
@@ -13,34 +15,48 @@ public static class PhonemeClipGenerator
         string? projectFolderName = null)
     {
         ArgumentNullException.ThrowIfNull(entry);
+        return GenerateClip(ToRequest(entry), sequenceNumber, sourceDurationSeconds, outputRootDirectory, marginMilliseconds, projectFolderName);
+    }
+
+    public static string? GenerateClip(
+        PhonemeClipRequest request,
+        int sequenceNumber,
+        double? sourceDurationSeconds,
+        string outputRootDirectory,
+        int marginMilliseconds,
+        string? projectFolderName = null)
+    {
+        ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputRootDirectory);
 
-        var sourcePath = entry.SourceAudioPath;
+        var sourcePath = request.SourceAudioPath;
         if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
             return null;
-        if (!double.IsFinite(entry.StartSeconds) || !double.IsFinite(entry.EndSeconds) || entry.EndSeconds <= entry.StartSeconds)
+        if (!double.IsFinite(request.StartSeconds) || !double.IsFinite(request.EndSeconds) || request.EndSeconds <= request.StartSeconds)
             return null;
 
         var marginSeconds = Math.Max(0, marginMilliseconds) / 1000.0;
         var maxDuration = sourceDurationSeconds is { } d && double.IsFinite(d) && d > 0
             ? d
-            : entry.EndSeconds + marginSeconds;
-        var clipStart = Math.Max(0, entry.StartSeconds - marginSeconds);
-        var clipEnd = Math.Min(maxDuration, entry.EndSeconds + marginSeconds);
+            : request.EndSeconds + marginSeconds;
+        var clipStart = Math.Max(0, request.StartSeconds - marginSeconds);
+        var clipEnd = Math.Min(maxDuration, request.EndSeconds + marginSeconds);
         if (clipEnd <= clipStart)
             return null;
 
         var sourceFolderName = SanitizeSegment(
-            string.IsNullOrWhiteSpace(entry.FileName)
+            string.IsNullOrWhiteSpace(request.FileName)
                 ? Path.GetFileNameWithoutExtension(sourcePath)
-                : entry.FileName,
+                : request.FileName,
             "audio");
         var rootDirectory = Path.GetFullPath(outputRootDirectory);
         var destinationDirectory = string.IsNullOrWhiteSpace(projectFolderName)
             ? Path.Combine(rootDirectory, sourceFolderName)
             : Path.Combine(rootDirectory, SanitizeSegment(projectFolderName, "default"), sourceFolderName);
-        var fileName = BuildClipFileName(entry, sequenceNumber);
-        var destinationPath = Path.Combine(destinationDirectory, fileName);
+        var fileName = BuildClipFileName(request, sequenceNumber);
+        var destinationPath = Path.GetFullPath(Path.Combine(destinationDirectory, fileName));
+        if (!IsSubPath(destinationPath, rootDirectory))
+            return null;
 
         if (string.Equals(Path.GetFullPath(sourcePath), destinationPath, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("切り出しWAVの出力先が元音声ファイルと重複しています。");
@@ -51,10 +67,17 @@ public static class PhonemeClipGenerator
 
     public static string BuildClipFileName(PhonemeEntry entry, int sequenceNumber)
     {
+        ArgumentNullException.ThrowIfNull(entry);
+        return BuildClipFileName(ToRequest(entry), sequenceNumber);
+    }
+
+    public static string BuildClipFileName(PhonemeClipRequest request, int sequenceNumber)
+    {
+        ArgumentNullException.ThrowIfNull(request);
         var pronunciation = SanitizeSegment(
-            string.IsNullOrWhiteSpace(entry.Pronunciation) ? entry.Label : entry.Pronunciation,
+            string.IsNullOrWhiteSpace(request.Pronunciation) ? request.Label : request.Pronunciation,
             "phoneme");
-        var note = SanitizeSegment(WaveformTimelineLayout.FormatNoteName(entry), string.Empty);
+        var note = SanitizeSegment(request.NoteName, string.Empty);
         var stem = string.IsNullOrEmpty(note)
             ? $"{pronunciation}_{sequenceNumber}"
             : $"{pronunciation}_{note}_{sequenceNumber}";
@@ -68,20 +91,40 @@ public static class PhonemeClipGenerator
         string? projectFolderName = null)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        if (string.IsNullOrWhiteSpace(outputRootDirectory) || string.IsNullOrWhiteSpace(entry.SourceAudioPath))
+        return ResolveExpectedClipPath(ToRequest(entry), sequenceNumber, outputRootDirectory, projectFolderName);
+    }
+
+    public static string? ResolveExpectedClipPath(
+        PhonemeClipRequest request,
+        int sequenceNumber,
+        string outputRootDirectory,
+        string? projectFolderName = null)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (string.IsNullOrWhiteSpace(outputRootDirectory) || string.IsNullOrWhiteSpace(request.SourceAudioPath))
             return null;
 
         var sourceFolderName = SanitizeSegment(
-            string.IsNullOrWhiteSpace(entry.FileName)
-                ? Path.GetFileNameWithoutExtension(entry.SourceAudioPath)
-                : entry.FileName,
+            string.IsNullOrWhiteSpace(request.FileName)
+                ? Path.GetFileNameWithoutExtension(request.SourceAudioPath)
+                : request.FileName,
             "audio");
         var rootDirectory = Path.GetFullPath(outputRootDirectory);
         var destinationDirectory = string.IsNullOrWhiteSpace(projectFolderName)
             ? Path.Combine(rootDirectory, sourceFolderName)
             : Path.Combine(rootDirectory, SanitizeSegment(projectFolderName, "default"), sourceFolderName);
-        return Path.Combine(destinationDirectory, BuildClipFileName(entry, sequenceNumber));
+        var destinationPath = Path.GetFullPath(Path.Combine(destinationDirectory, BuildClipFileName(request, sequenceNumber)));
+        return IsSubPath(destinationPath, rootDirectory) ? destinationPath : null;
     }
+
+    private static PhonemeClipRequest ToRequest(PhonemeEntry entry) => new(
+        entry.SourceAudioPath,
+        entry.StartSeconds,
+        entry.EndSeconds,
+        entry.FileName,
+        entry.Pronunciation,
+        entry.Label,
+        WaveformTimelineLayout.FormatNoteName(entry));
 
     public static bool DeleteClipIfManaged(
         string? clipPath,
@@ -203,7 +246,36 @@ public static class PhonemeClipGenerator
             return fallback;
 
         var invalid = Path.GetInvalidFileNameChars().ToHashSet();
+        invalid.Add('/');
+        invalid.Add('\\');
         var sanitized = string.Concat(value.Trim().Select(ch => invalid.Contains(ch) ? '_' : ch));
-        return string.IsNullOrWhiteSpace(sanitized) ? fallback : sanitized;
+        sanitized = sanitized.Trim().TrimEnd('.', ' ');
+        if (string.IsNullOrWhiteSpace(sanitized) || sanitized.All(ch => ch == '.'))
+            return fallback;
+
+        var dotIndex = sanitized.IndexOf('.');
+        var baseName = (dotIndex >= 0 ? sanitized[..dotIndex] : sanitized).TrimEnd('.', ' ');
+        if (IsReservedDeviceName(baseName))
+        {
+            sanitized = dotIndex >= 0
+                ? baseName + "_" + sanitized[dotIndex..]
+                : sanitized + "_";
+        }
+
+        return sanitized;
+    }
+
+    private static bool IsReservedDeviceName(string baseName)
+    {
+        if (baseName.Equals("CON", StringComparison.OrdinalIgnoreCase)
+            || baseName.Equals("PRN", StringComparison.OrdinalIgnoreCase)
+            || baseName.Equals("AUX", StringComparison.OrdinalIgnoreCase)
+            || baseName.Equals("NUL", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return baseName.Length == 4
+            && (baseName.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
+                || baseName.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))
+            && baseName[3] is >= '1' and <= '9';
     }
 }

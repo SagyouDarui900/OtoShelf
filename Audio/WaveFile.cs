@@ -11,6 +11,7 @@ public sealed class WaveFile
 {
     private const int MaximumPreviewBins = 8192;
     private const int MaximumDetailedPreviewBins = 1_048_576;
+    private const int MaximumFlacInitialCapacity = 16_777_216;
 
     private WaveFile(short channels, int sampleRate, short bitsPerSample, float[] samples)
     {
@@ -79,7 +80,11 @@ public sealed class WaveFile
             }
             else if (chunkId == "data")
             {
+                if (chunkSize > int.MaxValue)
+                    throw new InvalidDataException("WAVのdataチャンクが2GBを超えているため読み込めません。");
                 data = reader.ReadBytes((int)chunkSize);
+                if (data.Length != chunkSize)
+                    throw new InvalidDataException("WAVのdataチャンクが途中で終わっているため読み込めません。");
             }
             else
             {
@@ -137,7 +142,7 @@ public sealed class WaveFile
             var sampleProvider = new WaveToSampleProvider(reader);
             var channelCount = reader.WaveFormat.Channels;
             var buffer = new float[8192 * channelCount];
-            var samples = new List<float>();
+            var samples = new List<float>(EstimateFlacInitialCapacity(metadata.TotalSamples, path));
             while (true)
             {
                 var samplesRead = sampleProvider.Read(buffer, 0, buffer.Length);
@@ -164,6 +169,21 @@ public sealed class WaveFile
         {
             throw new NotSupportedException("このWindows環境ではFLAC音声をデコードできません。", ex);
         }
+    }
+
+    private static int EstimateFlacInitialCapacity(ulong totalSamples, string path)
+    {
+        if (totalSamples == 0)
+            return 0;
+
+        // TotalSamples はフレーム数（モノラル化後の samples の要素数と一致する）で、0 は不明を表す。
+        // 初期容量はファイルサイズ（1フレーム=1バイト換算）と固定上限でも抑える。高圧縮な無音区間では
+        // 実フレーム数がファイルサイズを超える場合があるが、不足分は List が拡張するため結果は変わらない。
+        // 異常な TotalSamples による巨大確保を防ぐための上限である。
+        var fileLength = new FileInfo(path).Length;
+        var byFileSize = fileLength <= 0 ? 0UL : (ulong)fileLength;
+        var capped = Math.Min(totalSamples, byFileSize);
+        return capped > MaximumFlacInitialCapacity ? MaximumFlacInitialCapacity : (int)capped;
     }
 
     private static int ReadInt24LittleEndian(ReadOnlySpan<byte> bytes)

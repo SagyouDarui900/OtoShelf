@@ -1,0 +1,1760 @@
+﻿using System.Collections.Concurrent;
+using System.Globalization;
+using OnsoDb.Audio;
+using OnsoDb.Models;
+
+namespace OnsoDb;
+
+/// <summary>
+/// Audio List 画面。素材フォルダー・音源一覧・ピッチプレビューの UI と処理を持つ。
+/// 音声ロードや再生、プロジェクト保存はイベントで MainForm に依頼する。
+/// </summary>
+public sealed class AudioListView : UserControl
+{
+    public const string BookmarksFolderTag = "onso-db://bookmarks";
+
+    private readonly ProjectSession session;
+
+    public event Action<string, Action?>? AudioLoadRequested;
+    public event Action<string, WaveFile, Action?>? AudioLoadWithWaveRequested;
+    public event Action<AudioSourceInfo, double>? PlaySourceRequested;
+    public event Action? StopPlaybackRequested;
+    public event Action<double>? SeekRequested;
+    public event Action? PlayButtonClicked;
+    public event Action? EscapePressed;
+    public event Action? UndoSnapshotRequested;
+    public event Action<string>? StatusMessage;
+    public event Action? RegisterFolderRequested;
+    public event Action? RescanRequested;
+    public event Action<AudioSourceInfo, PhonemeEntry>? MatchedPhonemeOpenRequested;
+    public event Action<AudioSourceInfo>? OpenSelectionRequested;
+    public event Action<string[]>? LibraryPathsDropped;
+    public event Action? CommitLyricEditRequested;
+    public event Action<string?>? AudioSourceSelectorRefreshRequested;
+
+    public Func<bool>? IsActivePageProvider { get; set; }
+    public Func<(string? Path, double? Position)>? PlaybackStateProvider { get; set; }
+
+    private IWin32Window OwnerWindow => (IWin32Window?)FindForm() ?? this;
+
+    public AudioSourceInfo? SelectedLibrarySource => selectedLibrarySource;
+
+    public AudioSourceInfo? SelectedItemSource =>
+        audioListView.SelectedItems.Count > 0 ? audioListView.SelectedItems[0].Tag as AudioSourceInfo : null;
+
+    public string? LastPreviewedAudioPath => lastPreviewedAudioPath;
+    public string? SelectedFolderPath => selectedAudioFolderPath;
+
+    private readonly ToolTip toolTip = new();
+
+    public void ResetPreviewedPath() => lastPreviewedAudioPath = null;
+    public bool PitchPreviewVisible => audioPitchPreview.Visible;
+    public bool ContinuousChecked => audioListContinuousBox.Checked;
+    public bool LoopChecked => audioListLoopBox.Checked;
+
+    public bool HasTextInputFocus => audioLibrarySearch.Focused || audioSourceTags.Focused || audioSourceMemo.Focused;
+
+    public AudioListView(ProjectSession session)
+    {
+        this.session = session;
+        Dock = DockStyle.Fill;
+        BackColor = UiTheme.AppBackground;
+        BuildUi();
+        UiControlHelpers.EnableDoubleBuffering(audioListView);
+        UiControlHelpers.EnableDoubleBuffering(audioFolderTree);
+    }
+
+    public void SetPlayButtonPlaying(bool playing)
+    {
+        if (audioListPlayButton is not null)
+            audioListPlayButton.Text = playing ? "■ 停止" : "▶ 再生";
+    }
+
+    public void SetPitchPlaybackPosition(double? seconds) => audioPitchPreview.SetPlaybackPosition(seconds);
+
+    public List<string> GetSelectedSourcePaths() => audioListView.SelectedItems
+        .Cast<ListViewItem>()
+        .Select(item => item.Tag as AudioSourceInfo)
+        .Where(source => source is not null)
+        .Select(source => source!.ResolvedPath)
+        .Where(path => !string.IsNullOrWhiteSpace(path))
+        .Select(path => path!)
+        .ToList();
+
+    public void ClearPreview()
+    {
+        lastPreviewedAudioPath = null;
+        audioPitchPreview.SetPreview(null, null);
+        audioPreviewTitle.Text = "音源未選択";
+        audioPreviewStatus.Text = "歌唱音源を追加してください。";
+    }
+
+    public void FocusFolderTree() => audioFolderTree.Focus();
+
+    private void PostToUi(Action action)
+    {
+        if (IsDisposed || Disposing || !IsHandleCreated)
+            return;
+
+        try
+        {
+            BeginInvoke(action);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private void RunObserved(Func<Task> operation)
+    {
+        Task task;
+        try
+        {
+            task = operation();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage?.Invoke($"処理に失敗しました: {ex.Message}");
+            return;
+        }
+
+        _ = task.ContinueWith(
+            completedTask =>
+            {
+                if (completedTask.Exception?.GetBaseException() is { } error)
+                    PostToUi(() => StatusMessage?.Invoke($"処理に失敗しました: {error.Message}"));
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            CancelAudioPitchPreview();
+            audioWaveformConcurrency.Dispose();
+            toolTip.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+
+    private void BuildUi()
+    {
+        audioListView.BackColor = UiTheme.GridBackground;
+        audioListView.ForeColor = UiTheme.TextPrimary;
+        audioListView.OwnerDraw = true;
+        audioListView.Columns.Add("歌唱音源", 160);
+        audioListView.Columns.Add("形式", 48);
+        audioListView.Columns.Add("長さ", 60);
+        audioListView.Columns.Add("Hz", 55);
+        audioListView.Columns.Add("bit", 38);
+        audioListView.Columns.Add("ch", 34);
+        audioListView.Columns.Add("音素", 44);
+        audioListView.Columns.Add("★", 30);
+        audioListView.Columns.Add("状態", 108);
+        audioListView.Columns.Add("一致音素", 96);
+        audioListView.Columns.Add("波形", 125);
+        audioListView.DrawColumnHeader += (_, e) =>
+        {
+            using var bg = new SolidBrush(UiTheme.GridHeaderBackground);
+            using var border = new Pen(UiTheme.GridLine);
+            e.Graphics.FillRectangle(bg, e.Bounds);
+            e.Graphics.DrawLine(border, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            e.Graphics.DrawLine(border, e.Bounds.Right - 1, e.Bounds.Top + 3, e.Bounds.Right - 1, e.Bounds.Bottom - 4);
+            TextRenderer.DrawText(
+                e.Graphics,
+                e.Header?.Text ?? string.Empty,
+                audioListView.Font,
+                Rectangle.Inflate(e.Bounds, -4, 0),
+                UiTheme.TextPrimary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        };
+        audioListView.DrawItem += (_, e) =>
+        {
+            if (audioListView.View != View.Details)
+                e.DrawDefault = true;
+        };
+        audioListView.DrawSubItem += (_, e) =>
+        {
+            var isSelected = e.Item?.Selected == true;
+            var rowBg = isSelected
+                ? UiTheme.SelectionBackground
+                : e.ItemIndex % 2 == 1
+                    ? UiTheme.GridAlternateRow
+                    : UiTheme.GridBackground;
+            using (var bgBrush = new SolidBrush(rowBg))
+                e.Graphics.FillRectangle(bgBrush, e.Bounds);
+            using (var linePen = new Pen(Color.FromArgb(40, UiTheme.GridLine)))
+                e.Graphics.DrawLine(linePen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+
+            if (e.ColumnIndex == 10)
+            {
+                DrawAudioWaveformThumbnail(e);
+            }
+            else
+            {
+                TextRenderer.DrawText(
+                    e.Graphics,
+                    e.SubItem?.Text ?? string.Empty,
+                    audioListView.Font,
+                    Rectangle.Inflate(e.Bounds, -4, 0),
+                    UiTheme.TextPrimary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+        };
+        audioListView.SelectedIndexChanged += (_, _) => SelectAudioListSource();
+        audioListView.ColumnClick += (_, e) => SortAudioList(e.Column);
+        audioListView.DoubleClick += (_, _) => OpenMatchedPhoneme();
+        audioListView.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.Handled = e.SuppressKeyPress = true;
+                OpenAudioListSelection();
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                e.Handled = e.SuppressKeyPress = true;
+                EscapePressed?.Invoke();
+            }
+        };
+        audioLibrarySearch.TextChanged += (_, _) => RefreshAudioSourceList(session.ActiveAudioPath);
+        toolTip.SetToolTip(audioLibrarySearch, "スペース: AND / ||: OR / -語句: 除外検索（ファイル・タグ・音素）");
+        audioListView.ItemDrag += (_, e) =>
+        {
+            if (e.Item is not ListViewItem item || item.Tag is not AudioSourceInfo source
+                || string.IsNullOrWhiteSpace(source.ResolvedPath) || !File.Exists(source.ResolvedPath))
+                return;
+
+            var data = new DataObject(DataFormats.FileDrop, new[] { source.ResolvedPath });
+            session.IsInternalFileDrag = true;
+            try
+            {
+                if (DoDragDrop(data, DragDropEffects.Copy) == DragDropEffects.Copy)
+                    StatusMessage?.Invoke($"DAWへ音声ファイルを渡しました: {Path.GetFileName(source.ResolvedPath)}");
+            }
+            finally
+            {
+                session.IsInternalFileDrag = false;
+            }
+        };
+        AttachLibraryDropTargets(audioFolderTree, audioListView, this);
+        audioPitchPreview.SeekRequested += (_, seconds) => SeekRequested?.Invoke(seconds);
+
+        audioFolderTree.DrawNode += (_, e) =>
+        {
+            if (e.Node is null)
+                return;
+            var selected = (e.State & TreeNodeStates.Selected) != 0;
+            using (var bg = new SolidBrush(selected ? UiTheme.SelectionBackground : UiTheme.GridBackground))
+                e.Graphics.FillRectangle(bg, e.Bounds);
+            TextRenderer.DrawText(
+                e.Graphics,
+                e.Node.Text,
+                e.Node.NodeFont ?? audioFolderTree.Font,
+                e.Bounds,
+                UiTheme.TextPrimary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        };
+        audioFolderTree.BeforeExpand += ExpandAudioFolderNode;
+        audioFolderTree.AfterSelect += (_, e) =>
+        {
+            if (suppressAudioFolderSelection || e.Node is not TreeNode node)
+                return;
+            selectedAudioFolderPath = node.Tag as string;
+            RefreshAudioSourceList(session.ActiveAudioPath);
+        };
+        audioFolderTree.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.Handled = e.SuppressKeyPress = true;
+                if (audioListView.Items.Count > 0 && audioListView.SelectedItems.Count == 0)
+                    audioListView.Items[0].Selected = true;
+                audioListView.Focus();
+            }
+        };
+
+        var folderToolbar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            BackColor = UiTheme.SurfacePanel,
+            Padding = new Padding(4)
+        };
+        var addFolderButton = new Button { Text = "フォルダー追加", AutoSize = true };
+        var rescanButton = new Button { Text = "再スキャン", AutoSize = true };
+        var bookmarkButton = new Button { Text = "★ お気に入り", AutoSize = true };
+        var bulkEditButton = new Button { Text = "複数素材を編集", AutoSize = true };
+        addFolderButton.Click += (_, _) => RegisterFolderRequested?.Invoke();
+        rescanButton.Click += (_, _) => RescanRequested?.Invoke();
+        bookmarkButton.Click += (_, _) => ToggleAudioBookmark();
+        bulkEditButton.Click += (_, _) => EditSelectedSourcesInBulk();
+        var relinkButton = new Button { Text = "音源を再リンク", AutoSize = true };
+        relinkButton.Click += (_, _) => RunObserved(RelinkSelectedAudioSourceAsync);
+        UiControlHelpers.StyleButton(addFolderButton, primary: true);
+        UiControlHelpers.StyleButton(rescanButton);
+        UiControlHelpers.StyleButton(bookmarkButton);
+        UiControlHelpers.StyleButton(bulkEditButton);
+        UiControlHelpers.StyleButton(relinkButton);
+        folderToolbar.Controls.Add(addFolderButton);
+        folderToolbar.Controls.Add(rescanButton);
+        folderToolbar.Controls.Add(bookmarkButton);
+        folderToolbar.Controls.Add(bulkEditButton);
+        folderToolbar.Controls.Add(relinkButton);
+
+        var folderPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
+        folderPanel.Controls.Add(audioFolderTree);
+        folderPanel.Controls.Add(folderToolbar);
+
+        var sourceListPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
+        var searchToolbar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            BackColor = UiTheme.SurfacePanel,
+            Padding = new Padding(4)
+        };
+        searchToolbar.Controls.Add(new Label
+        {
+            Text = "素材・音素検索",
+            AutoSize = true,
+            ForeColor = UiTheme.TextMuted,
+            Padding = new Padding(0, 6, 0, 0)
+        });
+        UiControlHelpers.StyleInput(audioLibrarySearch);
+        searchToolbar.Controls.Add(audioLibrarySearch);
+        var openPhonemeButton = new Button { Text = "一致音素を開く", AutoSize = true };
+        UiControlHelpers.StyleButton(openPhonemeButton, primary: true);
+        openPhonemeButton.Click += (_, _) => OpenMatchedPhoneme();
+        searchToolbar.Controls.Add(openPhonemeButton);
+        var clearSearchButton = new Button { Text = "クリア", AutoSize = true };
+        UiControlHelpers.StyleButton(clearSearchButton);
+        clearSearchButton.Click += (_, _) => audioLibrarySearch.Clear();
+        searchToolbar.Controls.Add(clearSearchButton);
+        audioListPlayButton = new Button { Text = "▶ 再生", AutoSize = true };
+        UiControlHelpers.StyleButton(audioListPlayButton);
+        audioListPlayButton.Click += (_, _) =>
+        {
+            PlayButtonClicked?.Invoke();
+        };
+        searchToolbar.Controls.Add(audioListPlayButton);
+
+        audioListAutoPlayBox.ForeColor = UiTheme.TextPrimary;
+        audioListLoopBox.ForeColor = UiTheme.TextPrimary;
+        audioListContinuousBox.ForeColor = UiTheme.TextPrimary;
+        audioListAutoPlayBox.Checked = session.Settings.AutoPlayAudioListOnSelect;
+        audioListLoopBox.Checked = session.Settings.LoopAudioListPlayback;
+        audioListContinuousBox.Checked = session.Settings.ContinuousAudioListPlayback;
+        audioListAutoPlayBox.CheckedChanged += (_, _) => PersistAudioListPlaybackSettings();
+        audioListLoopBox.CheckedChanged += (_, _) => PersistAudioListPlaybackSettings();
+        audioListContinuousBox.CheckedChanged += (_, _) => PersistAudioListPlaybackSettings();
+        searchToolbar.Controls.Add(audioListAutoPlayBox);
+        searchToolbar.Controls.Add(audioListLoopBox);
+        searchToolbar.Controls.Add(audioListContinuousBox);
+
+        togglePreviewPaneButton = new Button { Text = "ピッチ詳細 ◀", AutoSize = true };
+        UiControlHelpers.StyleButton(togglePreviewPaneButton);
+        togglePreviewPaneButton.Click += (_, _) => ToggleAudioPreviewPane();
+        searchToolbar.Controls.Add(togglePreviewPaneButton);
+        sourceListPanel.Controls.Add(audioListView);
+        sourceListPanel.Controls.Add(searchToolbar);
+
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = UiTheme.AppBackground };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 23));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.Controls.Add(folderPanel, 0, 0);
+        layout.Controls.Add(sourceListPanel, 1, 0);
+
+        var preview = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground, Padding = new Padding(8) };
+        var previewHeader = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = UiTheme.AppBackground };
+        togglePitchGraphButton = new Button { Text = "▼ ピッチグラフ", Dock = DockStyle.Right, AutoSize = true };
+        UiControlHelpers.StyleButton(togglePitchGraphButton);
+        togglePitchGraphButton.Click += (_, _) => ToggleAudioPitchGraph();
+        previewHeader.Controls.Add(audioPreviewTitle);
+        previewHeader.Controls.Add(togglePitchGraphButton);
+        preview.Controls.Add(audioPitchPreview);
+        preview.Controls.Add(audioPreviewStatus);
+        preview.Controls.Add(previewHeader);
+        audioListLayout = layout;
+        audioPreviewPane = preview;
+        var sourceProperties = new TableLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 142,
+            ColumnCount = 2,
+            RowCount = 3,
+            BackColor = UiTheme.SurfacePanel,
+            Padding = new Padding(6)
+        };
+        sourceProperties.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
+        sourceProperties.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        sourceProperties.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        sourceProperties.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        sourceProperties.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        sourceProperties.Controls.Add(new Label
+        {
+            Text = "タグ",
+            ForeColor = UiTheme.TextMuted,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Dock = DockStyle.Fill
+        }, 0, 0);
+        UiControlHelpers.StyleInput(audioSourceTags);
+        sourceProperties.Controls.Add(audioSourceTags, 1, 0);
+        sourceProperties.Controls.Add(new Label
+        {
+            Text = "メモ",
+            ForeColor = UiTheme.TextMuted,
+            TextAlign = ContentAlignment.TopLeft,
+            Dock = DockStyle.Fill
+        }, 0, 1);
+        UiControlHelpers.StyleInput(audioSourceMemo);
+        sourceProperties.Controls.Add(audioSourceMemo, 1, 1);
+        var savePropertiesButton = new Button { Text = "素材情報を保存", AutoSize = true, Anchor = AnchorStyles.Right };
+        UiControlHelpers.StyleButton(savePropertiesButton, primary: true);
+        savePropertiesButton.Click += (_, _) => SaveSelectedAudioSourceProperties();
+        sourceProperties.Controls.Add(savePropertiesButton, 1, 2);
+        preview.Controls.Add(sourceProperties);
+        layout.Controls.Add(preview, 2, 0);
+        Controls.Add(layout);
+        ApplyAudioListPreviewCollapseState();
+    }
+
+    private readonly ListView audioListView = new()
+    {
+        Dock = DockStyle.Fill,
+        View = View.Details,
+        FullRowSelect = true,
+        MultiSelect = true,
+        HideSelection = false,
+        ShowItemToolTips = true,
+        BorderStyle = BorderStyle.None
+    };
+
+    private readonly TextBox audioLibrarySearch = new() { Width = 150 };
+
+    private readonly TextBox audioSourceTags = new() { Dock = DockStyle.Fill };
+
+    private readonly TextBox audioSourceMemo = new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical };
+
+    private readonly TreeView audioFolderTree = new()
+    {
+        Dock = DockStyle.Fill,
+        HideSelection = false,
+        ShowNodeToolTips = true,
+        FullRowSelect = true,
+        BorderStyle = BorderStyle.None,
+        DrawMode = TreeViewDrawMode.OwnerDrawText,
+        BackColor = UiTheme.GridBackground,
+        ForeColor = UiTheme.TextPrimary,
+        LineColor = UiTheme.GridLine
+    };
+
+    private readonly AudioPitchPreviewPanel audioPitchPreview = new() { Dock = DockStyle.Fill };
+
+    private readonly Label audioPreviewTitle = new() { Dock = DockStyle.Fill, ForeColor = Color.White, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+
+    private readonly Label audioPreviewStatus = new() { Dock = DockStyle.Top, Height = 26, ForeColor = Color.Gainsboro, AutoEllipsis = true };
+
+    private TableLayoutPanel? audioListLayout;
+
+    private Panel? audioPreviewPane;
+
+    private Button? togglePreviewPaneButton;
+
+    private Button? togglePitchGraphButton;
+
+    private Button? audioListPlayButton;
+
+    private readonly CheckBox audioListAutoPlayBox = new() { Text = "自動再生", AutoSize = true };
+
+    private readonly CheckBox audioListLoopBox = new() { Text = "ループ", AutoSize = true };
+
+    private readonly CheckBox audioListContinuousBox = new() { Text = "連続再生", AutoSize = true };
+
+    private string? lastPreviewedAudioPath;
+
+    private bool suppressAudioListSelection;
+
+    private bool suppressAudioFolderSelection;
+
+    private int audioListSortColumn;
+
+    private bool audioListSortAscending = true;
+
+    private string? selectedAudioFolderPath;
+
+    private AudioSourceInfo? selectedLibrarySource;
+
+    private CancellationTokenSource? pitchPreviewCancellation;
+
+    private long pitchPreviewGeneration;
+
+    private readonly Dictionary<string, (DateTime LastWriteUtc, DateTime LastAccessUtc, IReadOnlyList<PitchPoint> Contour)> pitchContourCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly Dictionary<string, (DateTime LastWriteUtc, DateTime LastAccessUtc, WaveformPeak[] Peaks)> audioWaveformCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly Dictionary<string, (DateTime LastWriteUtc, string Error)> audioWaveformFailures =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly ConcurrentDictionary<string, byte> pendingAudioWaveforms =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly SemaphoreSlim audioWaveformConcurrency = new(2);
+
+    private void ToggleAudioPreviewPane()
+    {
+        session.Settings.CollapseAudioPreviewPane = !session.Settings.CollapseAudioPreviewPane;
+        AppSettingsStore.Save(session.Settings);
+        ApplyAudioListPreviewCollapseState();
+        if (!session.Settings.CollapseAudioPreviewPane && (IsActivePageProvider?.Invoke() ?? false))
+            ShowActiveAudioPitchPreview();
+    }
+
+    private void ToggleAudioPitchGraph()
+    {
+        session.Settings.CollapseAudioPitchGraph = !session.Settings.CollapseAudioPitchGraph;
+        AppSettingsStore.Save(session.Settings);
+        ApplyAudioListPreviewCollapseState();
+        if (!session.Settings.CollapseAudioPitchGraph && !session.Settings.CollapseAudioPreviewPane && (IsActivePageProvider?.Invoke() ?? false))
+            ShowActiveAudioPitchPreview();
+    }
+
+    private void ApplyAudioListPreviewCollapseState()
+    {
+        if (audioListLayout is not null && audioListLayout.ColumnStyles.Count >= 3 && audioPreviewPane is not null)
+        {
+            if (session.Settings.CollapseAudioPreviewPane)
+            {
+                audioPreviewPane.Visible = false;
+                audioListLayout.ColumnStyles[1].Width = 77;
+                audioListLayout.ColumnStyles[2].Width = 0;
+            }
+            else
+            {
+                audioPreviewPane.Visible = true;
+                audioListLayout.ColumnStyles[1].Width = 42;
+                audioListLayout.ColumnStyles[2].Width = 35;
+            }
+        }
+
+        audioPitchPreview.Visible = !session.Settings.CollapseAudioPreviewPane && !session.Settings.CollapseAudioPitchGraph;
+        audioPreviewStatus.Visible = !session.Settings.CollapseAudioPreviewPane;
+
+        if (togglePreviewPaneButton is not null)
+            togglePreviewPaneButton.Text = session.Settings.CollapseAudioPreviewPane ? "ピッチ詳細 ◀" : "ピッチ詳細 ▶";
+        if (togglePitchGraphButton is not null)
+            togglePitchGraphButton.Text = session.Settings.CollapseAudioPitchGraph ? "▶ ピッチグラフ" : "▼ ピッチグラフ";
+    }
+
+    public void RefreshAudioFolderTree(string? selectedPath)
+    {
+        suppressAudioFolderSelection = true;
+        audioFolderTree.BeginUpdate();
+        try
+        {
+            audioFolderTree.Nodes.Clear();
+            var allNode = new TreeNode(FormatFolderNodeText("すべての音源", null)) { Name = "すべての音源" };
+            var bookmarksNode = new TreeNode(FormatFolderNodeText("★ お気に入り", BookmarksFolderTag))
+            {
+                Name = "★ お気に入り",
+                Tag = BookmarksFolderTag
+            };
+            audioFolderTree.Nodes.Add(allNode);
+            audioFolderTree.Nodes.Add(bookmarksNode);
+            TreeNode? selectedNode = null;
+            if (string.Equals(selectedPath, BookmarksFolderTag, StringComparison.Ordinal))
+                selectedNode = bookmarksNode;
+            foreach (var folder in session.Project.AudioFolders
+                         .Distinct(StringComparer.OrdinalIgnoreCase)
+                         .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+            {
+                var node = CreateAudioFolderNode(folder);
+                audioFolderTree.Nodes.Add(node);
+                if (!string.IsNullOrWhiteSpace(selectedPath) && AudioPaths.Same(folder, selectedPath))
+                    selectedNode = node;
+            }
+
+            selectedAudioFolderPath = selectedNode?.Tag as string;
+            audioFolderTree.SelectedNode = selectedNode ?? allNode;
+        }
+        finally
+        {
+            audioFolderTree.EndUpdate();
+            suppressAudioFolderSelection = false;
+        }
+    }
+
+    private TreeNode CreateAudioFolderNode(string path)
+    {
+        var trimmedPath = Path.TrimEndingDirectorySeparator(path);
+        var name = Path.GetFileName(trimmedPath);
+        var baseName = string.IsNullOrWhiteSpace(name) ? path : name;
+        var node = new TreeNode(FormatFolderNodeText(baseName, path))
+        {
+            Name = baseName,
+            Tag = path,
+            ToolTipText = path
+        };
+        if (Directory.Exists(path))
+            node.Nodes.Add(new TreeNode());
+        return node;
+    }
+
+    private void ExpandAudioFolderNode(object? sender, TreeViewCancelEventArgs e)
+    {
+        if (e.Node is not TreeNode node || node.Tag is not string path
+            || node.Nodes.Count != 1 || node.Nodes[0].Tag is not null)
+            return;
+
+        node.Nodes.Clear();
+        try
+        {
+            foreach (var childPath in Directory.EnumerateDirectories(path).OrderBy(child => child, StringComparer.OrdinalIgnoreCase))
+                node.Nodes.Add(CreateAudioFolderNode(childPath));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusMessage?.Invoke($"サブフォルダーを表示できませんでした: {ex.Message}");
+        }
+    }
+
+    private void UpdateAudioFolderTreeCounts()
+    {
+        if (audioFolderTree.Nodes.Count == 0)
+            return;
+
+        audioFolderTree.BeginUpdate();
+        try
+        {
+            UpdateFolderNodesRecursive(audioFolderTree.Nodes);
+        }
+        finally
+        {
+            audioFolderTree.EndUpdate();
+        }
+    }
+
+    private void UpdateFolderNodesRecursive(TreeNodeCollection nodes)
+    {
+        foreach (TreeNode node in nodes)
+        {
+            if (node.Nodes.Count == 1 && node.Nodes[0].Tag is null && string.IsNullOrEmpty(node.Nodes[0].Text))
+            {
+                if (!string.IsNullOrEmpty(node.Name))
+                    node.Text = FormatFolderNodeText(node.Name, node.Tag as string);
+                continue;
+            }
+
+            if (!string.IsNullOrEmpty(node.Name))
+                node.Text = FormatFolderNodeText(node.Name, node.Tag as string);
+            if (node.Nodes.Count > 0)
+                UpdateFolderNodesRecursive(node.Nodes);
+        }
+    }
+
+    private string FormatFolderNodeText(string baseName, string? folderTag)
+    {
+        var count = string.IsNullOrWhiteSpace(folderTag)
+            ? session.Project.AudioSources.Count
+            : string.Equals(folderTag, BookmarksFolderTag, StringComparison.Ordinal)
+                ? session.Project.AudioSources.Count(source => source.IsBookmarked)
+                : session.Project.AudioSources.Count(source => AudioPaths.IsWithinFolder(
+                    string.IsNullOrWhiteSpace(source.ResolvedPath) ? source.OriginalPath : source.ResolvedPath,
+                    folderTag));
+        return $"{baseName} ({count})";
+    }
+
+    public void SelectAudioListPaths(IReadOnlyCollection<string> selectedPaths)
+    {
+        suppressAudioListSelection = true;
+        audioListView.BeginUpdate();
+        try
+        {
+            foreach (ListViewItem item in audioListView.Items)
+            {
+                var isSelected = item.Tag is AudioSourceInfo source
+                    && selectedPaths.Any(path => AudioPaths.Same(source.ResolvedPath, path));
+                item.Selected = isSelected;
+                item.Focused = isSelected;
+                if (isSelected)
+                    item.EnsureVisible();
+            }
+        }
+        finally
+        {
+            audioListView.EndUpdate();
+            suppressAudioListSelection = false;
+        }
+
+        selectedLibrarySource = audioListView.SelectedItems.Count > 0
+            ? audioListView.SelectedItems[0].Tag as AudioSourceInfo
+            : null;
+        DisplayAudioSourceProperties(selectedLibrarySource);
+        UpdateAudioFolderTreeCounts();
+    }
+
+    public void RefreshAudioSourceList(string? selectedPath)
+    {
+        suppressAudioListSelection = true;
+        audioListView.BeginUpdate();
+        try
+        {
+            audioListView.Items.Clear();
+            var phonemeCounts = session.Project.Phonemes
+                .Where(entry => !string.IsNullOrWhiteSpace(entry.SourceAudioPath))
+                .GroupBy(entry => Path.GetFullPath(entry.SourceAudioPath), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
+            var phonemesByPath = session.Project.Phonemes
+                .Where(entry => !string.IsNullOrWhiteSpace(entry.SourceAudioPath))
+                .GroupBy(entry => Path.GetFullPath(entry.SourceAudioPath), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.OrdinalIgnoreCase);
+            foreach (var source in session.Project.AudioSources.Where(IsInSelectedAudioFolder))
+            {
+                var query = audioLibrarySearch.Text;
+                var sourceMatches = AudioSourceSearch.Matches(source, query);
+                var sourcePhonemes = new[] { source.ResolvedPath, source.OriginalPath }
+                    .Where(path => !string.IsNullOrWhiteSpace(path))
+                    .Select(path => Path.GetFullPath(path!))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Where(phonemesByPath.ContainsKey)
+                    .SelectMany(path => phonemesByPath[path])
+                    .DistinctBy(entry => entry.Id);
+                List<PhonemeEntry> matchingPhonemes = string.IsNullOrWhiteSpace(query)
+                    ? []
+                    : sourcePhonemes
+                        .Where(entry => AudioSourceSearch.Matches(source, entry, query))
+                        .ToList();
+                var matchingPhonemeDetails = matchingPhonemes
+                    .Where(entry => AudioSourceSearch.ContainsPhonemeSearchTerm(entry, query))
+                    .ToList();
+                if (!sourceMatches && matchingPhonemes.Count == 0)
+                    continue;
+
+                var name = Path.GetFileName(source.ResolvedPath);
+                if (string.IsNullOrWhiteSpace(name))
+                    name = string.IsNullOrWhiteSpace(source.FileName) ? source.OriginalPath : source.FileName;
+                var exists = !string.IsNullOrWhiteSpace(source.ResolvedPath) && File.Exists(source.ResolvedPath);
+                IEnumerable<PhonemeEntry?> resultPhonemes = matchingPhonemeDetails.Count > 0
+                    ? matchingPhonemeDetails
+                    : sourceMatches
+                    ? new PhonemeEntry?[] { null }
+                    : matchingPhonemes;
+                foreach (var matchedPhoneme in resultPhonemes)
+                {
+                    var item = new ListViewItem(name)
+                    {
+                        Tag = source,
+                        ToolTipText = source.ResolvedPath
+                    };
+                    item.SubItems.Add(Path.GetExtension(source.ResolvedPath).TrimStart('.').ToUpperInvariant());
+                    item.SubItems.Add(source.DurationSeconds is { } seconds ? $"{seconds:0.0}s" : "—");
+                    item.SubItems.Add(source.SampleRate is { } sampleRate ? $"{sampleRate:0}" : "—");
+                    item.SubItems.Add(source.BitsPerSample?.ToString() ?? "—");
+                    item.SubItems.Add(source.Channels?.ToString() ?? "—");
+                    var pathKey = string.IsNullOrWhiteSpace(source.ResolvedPath) ? string.Empty : Path.GetFullPath(source.ResolvedPath);
+                    item.SubItems.Add(phonemeCounts.TryGetValue(pathKey, out var count) ? count.ToString() : "0");
+                    item.SubItems.Add(source.IsBookmarked ? "★" : string.Empty);
+                    item.SubItems.Add(GetAudioSourceStatus(source, exists));
+                    var phonemeSubItem = item.SubItems.Add(matchedPhoneme is null
+                        ? string.Empty
+                        : $"{matchedPhoneme.Pronunciation} ({matchedPhoneme.Kind})");
+                    phonemeSubItem.Tag = matchedPhoneme;
+                    item.SubItems.Add(string.Empty);
+                    if (matchedPhoneme is not null)
+                        item.ToolTipText += $"\n一致音素: {matchedPhoneme.Pronunciation} / {matchedPhoneme.Kind}";
+                    var isSelected = !string.IsNullOrWhiteSpace(selectedPath)
+                        && AudioPaths.Same(source.ResolvedPath, selectedPath);
+                    audioListView.Items.Add(item);
+                    if (isSelected)
+                    {
+                        item.Selected = true;
+                        item.Focused = true;
+                    }
+                }
+            }
+            audioListView.ListViewItemSorter = new AudioSourceListComparer(audioListSortColumn, audioListSortAscending);
+        }
+        finally
+        {
+            audioListView.EndUpdate();
+            suppressAudioListSelection = false;
+        }
+
+        selectedLibrarySource = audioListView.SelectedItems.Count > 0
+            ? audioListView.SelectedItems[0].Tag as AudioSourceInfo
+            : null;
+        DisplayAudioSourceProperties(selectedLibrarySource);
+        UpdateAudioFolderTreeCounts();
+    }
+
+    private void SortAudioList(int column)
+    {
+        if (audioListSortColumn == column)
+            audioListSortAscending = !audioListSortAscending;
+        else
+        {
+            audioListSortColumn = column;
+            audioListSortAscending = true;
+        }
+
+        audioListView.ListViewItemSorter = new AudioSourceListComparer(audioListSortColumn, audioListSortAscending);
+        audioListView.Sort();
+    }
+
+    private void DrawAudioWaveformThumbnail(DrawListViewSubItemEventArgs e)
+    {
+        if (e.Item!.Tag is not AudioSourceInfo source || string.IsNullOrWhiteSpace(source.ResolvedPath))
+        {
+            DrawWaveformPlaceholder(e, "—", Color.Silver);
+            return;
+        }
+
+        string path;
+        DateTime lastWriteUtc;
+        try
+        {
+            path = Path.GetFullPath(source.ResolvedPath);
+            if (!File.Exists(path))
+            {
+                SetWaveformErrorTooltip(e.Item!, null);
+                DrawWaveformPlaceholder(e, "音源なし", Color.Silver);
+                return;
+            }
+            lastWriteUtc = File.GetLastWriteTimeUtc(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            SetWaveformErrorTooltip(e.Item!, null);
+            DrawWaveformPlaceholder(e, "!", Color.OrangeRed);
+            return;
+        }
+
+        if (audioWaveformCache.TryGetValue(path, out var cached)
+            && cached.LastWriteUtc == lastWriteUtc)
+        {
+            SetWaveformErrorTooltip(e.Item!, null);
+            audioWaveformCache[path] = (cached.LastWriteUtc, DateTime.UtcNow, cached.Peaks);
+            DrawWaveformPeaks(e, cached.Peaks);
+            return;
+        }
+        audioWaveformCache.Remove(path);
+
+        if (audioWaveformFailures.TryGetValue(path, out var failure)
+            && failure.LastWriteUtc == lastWriteUtc)
+        {
+            DrawWaveformPlaceholder(e, "!", Color.OrangeRed);
+            SetWaveformErrorTooltip(e.Item!, failure.Error);
+            return;
+        }
+
+        SetWaveformErrorTooltip(e.Item!, null);
+        audioWaveformFailures.Remove(path);
+        DrawWaveformPlaceholder(e, "…", Color.Gainsboro);
+        RequestAudioWaveformThumbnail(path, lastWriteUtc);
+    }
+
+    private static void SetWaveformErrorTooltip(ListViewItem item, string? error)
+    {
+        const string marker = "\n波形エラー:";
+        var tooltip = item.ToolTipText;
+        var markerIndex = tooltip.IndexOf(marker, StringComparison.Ordinal);
+        if (markerIndex >= 0)
+            tooltip = tooltip[..markerIndex];
+        item.ToolTipText = error is null ? tooltip : $"{tooltip}{marker} {error}";
+    }
+
+    private static void DrawWaveformPlaceholder(DrawListViewSubItemEventArgs e, string text, Color color)
+    {
+        using var brush = new SolidBrush(color);
+        using var format = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center
+        };
+        e.Graphics.DrawString(text, e.Item!.ListView!.Font, brush, e.Bounds, format);
+    }
+
+    private static void DrawWaveformPeaks(DrawListViewSubItemEventArgs e, IReadOnlyList<WaveformPeak> peaks)
+    {
+        if (peaks.Count == 0 || e.Bounds.Width < 4 || e.Bounds.Height < 4)
+            return;
+
+        var center = e.Bounds.Top + e.Bounds.Height / 2;
+        var amplitude = Math.Max(1, e.Bounds.Height / 2 - 3);
+        using var pen = new Pen(Color.FromArgb(110, 165, 225));
+        using var centerPen = new Pen(Color.FromArgb(70, 130, 140, 160));
+        e.Graphics.DrawLine(centerPen, e.Bounds.Left + 2, center, e.Bounds.Right - 2, center);
+        var drawableWidth = Math.Max(1, e.Bounds.Width - 4);
+        for (var index = 0; index < peaks.Count; index++)
+        {
+            var x = e.Bounds.Left + 2 + index * drawableWidth / peaks.Count;
+            var maximum = Math.Clamp(peaks[index].Maximum, -1f, 1f);
+            var minimum = Math.Clamp(peaks[index].Minimum, -1f, 1f);
+            var top = center - (int)Math.Round(maximum * amplitude);
+            var bottom = center - (int)Math.Round(minimum * amplitude);
+            e.Graphics.DrawLine(pen, x, top, x, bottom);
+        }
+    }
+
+    private void RequestAudioWaveformThumbnail(string path, DateTime expectedLastWriteUtc)
+    {
+        if (!pendingAudioWaveforms.TryAdd(path, 0))
+            return;
+
+        var task = Task.Run(() =>
+        {
+            audioWaveformConcurrency.Wait();
+            try
+            {
+                return AudioWaveformThumbnail.Load(path);
+            }
+            finally
+            {
+                audioWaveformConcurrency.Release();
+            }
+        });
+        _ = task.ContinueWith(
+            completedTask => PostToUi(() =>
+            {
+                pendingAudioWaveforms.TryRemove(path, out _);
+                if (completedTask.IsCompletedSuccessfully)
+                {
+                    if (File.Exists(path))
+                    {
+                        try
+                        {
+                            var lastWriteUtc = File.GetLastWriteTimeUtc(path);
+                            if (lastWriteUtc == expectedLastWriteUtc)
+                            {
+                                if (audioWaveformCache.Count >= 256)
+                                {
+                                    var oldest = audioWaveformCache.MinBy(item => item.Value.LastAccessUtc);
+                                    audioWaveformCache.Remove(oldest.Key);
+                                }
+                                audioWaveformCache[path] = (lastWriteUtc, DateTime.UtcNow, completedTask.Result);
+                                audioWaveformFailures.Remove(path);
+                            }
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                        {
+                            RecordWaveformFailure(path, expectedLastWriteUtc, ex.Message);
+                        }
+                    }
+                }
+                else if (completedTask.Exception?.GetBaseException() is { } error)
+                {
+                    RecordWaveformFailure(path, expectedLastWriteUtc, error.Message);
+                }
+
+                audioListView.Invalidate();
+            }),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private void RecordWaveformFailure(string path, DateTime expectedLastWriteUtc, string error)
+    {
+        try
+        {
+            if (!File.Exists(path) || File.GetLastWriteTimeUtc(path) != expectedLastWriteUtc)
+                return;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return;
+        }
+
+        if (audioWaveformFailures.Count >= 256 && !audioWaveformFailures.ContainsKey(path))
+            audioWaveformFailures.Remove(audioWaveformFailures.Keys.First());
+        audioWaveformFailures[path] = (expectedLastWriteUtc, error);
+    }
+
+    private sealed class AudioSourceListComparer(int column, bool ascending) : System.Collections.IComparer
+    {
+        public int Compare(object? left, object? right)
+        {
+            if (left is not ListViewItem leftItem || right is not ListViewItem rightItem)
+                return 0;
+
+            var result = column switch
+            {
+                0 => CompareText(leftItem.Text, rightItem.Text),
+                1 => CompareText(leftItem.SubItems[1].Text, rightItem.SubItems[1].Text),
+                2 => Nullable.Compare(
+                    (leftItem.Tag as AudioSourceInfo)?.DurationSeconds,
+                    (rightItem.Tag as AudioSourceInfo)?.DurationSeconds),
+                3 => Nullable.Compare(
+                    (leftItem.Tag as AudioSourceInfo)?.SampleRate,
+                    (rightItem.Tag as AudioSourceInfo)?.SampleRate),
+                4 => Nullable.Compare(
+                    (leftItem.Tag as AudioSourceInfo)?.BitsPerSample,
+                    (rightItem.Tag as AudioSourceInfo)?.BitsPerSample),
+                5 => Nullable.Compare(
+                    (leftItem.Tag as AudioSourceInfo)?.Channels,
+                    (rightItem.Tag as AudioSourceInfo)?.Channels),
+                6 => CompareInteger(leftItem.SubItems[6].Text, rightItem.SubItems[6].Text),
+                7 => CompareBoolean(
+                    (leftItem.Tag as AudioSourceInfo)?.IsBookmarked ?? false,
+                    (rightItem.Tag as AudioSourceInfo)?.IsBookmarked ?? false),
+                8 => CompareText(leftItem.SubItems[8].Text, rightItem.SubItems[8].Text),
+                9 => CompareText(leftItem.SubItems[9].Text, rightItem.SubItems[9].Text),
+                _ => 0
+            };
+
+            if (result == 0)
+                result = CompareText(leftItem.Text, rightItem.Text);
+            return ascending ? result : -result;
+        }
+
+        private static int CompareText(string left, string right) =>
+            StringComparer.CurrentCultureIgnoreCase.Compare(left, right);
+
+        private static int CompareInteger(string left, string right) =>
+            int.TryParse(left, NumberStyles.Integer, CultureInfo.CurrentCulture, out var leftNumber)
+            && int.TryParse(right, NumberStyles.Integer, CultureInfo.CurrentCulture, out var rightNumber)
+                ? leftNumber.CompareTo(rightNumber)
+                : CompareText(left, right);
+
+        private static int CompareBoolean(bool left, bool right) => left.CompareTo(right);
+    }
+
+    private bool IsInSelectedAudioFolder(AudioSourceInfo source) =>
+        string.IsNullOrWhiteSpace(selectedAudioFolderPath)
+            ? true
+            : string.Equals(selectedAudioFolderPath, BookmarksFolderTag, StringComparison.Ordinal)
+                ? source.IsBookmarked
+                : AudioPaths.IsWithinFolder(source.ResolvedPath, selectedAudioFolderPath);
+
+    private static string GetAudioSourceStatus(AudioSourceInfo source, bool exists)
+    {
+        if (!exists)
+            return "音源が見つかりません";
+        if (source.IsSupported == false)
+            return source.StatusMessage ?? "非対応形式";
+        return source.StatusMessage ?? "利用可能";
+    }
+
+    private void ToggleAudioBookmark()
+    {
+        var selected = audioListView.SelectedItems.Cast<ListViewItem>()
+            .Where(item => item.Tag is AudioSourceInfo)
+            .ToArray();
+        if (selected.Length == 0)
+        {
+            StatusMessage?.Invoke("お気に入りにする音源を選択してください。");
+            return;
+        }
+
+        var shouldBookmark = selected.Any(item => item.Tag is AudioSourceInfo source && !source.IsBookmarked);
+        UndoSnapshotRequested?.Invoke();
+        foreach (var item in selected)
+        {
+            var source = (AudioSourceInfo)item.Tag!;
+            source.IsBookmarked = shouldBookmark;
+            item.SubItems[7].Text = shouldBookmark ? "★" : string.Empty;
+        }
+        session.IsDirty = true;
+        UpdateAudioFolderTreeCounts();
+        if (string.Equals(selectedAudioFolderPath, BookmarksFolderTag, StringComparison.Ordinal) && !shouldBookmark)
+            RefreshAudioSourceList(session.ActiveAudioPath);
+        StatusMessage?.Invoke(shouldBookmark
+            ? $"選択した{selected.Length}件をお気に入りに登録しました。"
+            : $"選択した{selected.Length}件のお気に入りを解除しました。");
+    }
+
+    private async Task RelinkSelectedAudioSourceAsync()
+    {
+        if (audioListView.SelectedItems.Count == 0
+            || audioListView.SelectedItems[0].Tag is not AudioSourceInfo source)
+        {
+            StatusMessage?.Invoke("再リンクする音源を一覧から選択してください。");
+            return;
+        }
+
+        string? replacementPath = null;
+        if (!File.Exists(source.ResolvedPath) && session.Project.AudioFolders.Count > 0)
+        {
+            var projectAtStart = session.Project;
+            var searchFolders = session.Project.AudioFolders.ToArray();
+            StatusMessage?.Invoke("登録済みフォルダーから同名・同条件の候補を検索しています...");
+            var ownerForm = FindForm();
+            if (ownerForm is not null)
+                ownerForm.UseWaitCursor = true;
+            (List<AudioSourceInfo> Sources, List<string> Warnings) scanResult;
+            try
+            {
+                scanResult = await Task.Run(() =>
+                {
+                    var sources = new List<AudioSourceInfo>();
+                    var warnings = new List<string>();
+                    foreach (var folder in searchFolders)
+                    {
+                        if (!Directory.Exists(folder))
+                        {
+                            warnings.Add($"素材フォルダーが見つかりません: {folder}");
+                            continue;
+                        }
+                        try
+                        {
+                            var result = AudioLibraryScanner.Scan(folder);
+                            sources.AddRange(result.Sources);
+                            warnings.AddRange(result.Warnings);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                        {
+                            warnings.Add($"素材フォルダーを検索できません: {folder} ({ex.Message})");
+                        }
+                    }
+                    return (sources, warnings);
+                });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                MessageBox.Show(OwnerWindow, $"登録済みフォルダーを検索できませんでした。\n{ex.Message}", "候補検索エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            finally
+            {
+                if (ownerForm is not null)
+                    ownerForm.UseWaitCursor = false;
+            }
+
+            if (!ReferenceEquals(projectAtStart, session.Project) || !session.Project.AudioSources.Contains(source))
+            {
+                StatusMessage?.Invoke("プロジェクトまたは選択素材が変更されたため、再リンク候補を破棄しました。");
+                return;
+            }
+
+            if (scanResult.Warnings.Count > 0)
+            {
+                var displayedWarnings = scanResult.Warnings.Take(5).ToList();
+                if (scanResult.Warnings.Count > displayedWarnings.Count)
+                    displayedWarnings.Add($"ほか {scanResult.Warnings.Count - displayedWarnings.Count} 件");
+                MessageBox.Show(
+                    this,
+                    $"一部の素材フォルダーを検索できませんでした。\n{string.Join(Environment.NewLine, displayedWarnings)}",
+                    "候補検索の警告",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+
+            IReadOnlyList<AudioSourceInfo> candidates;
+            try
+            {
+                candidates = AudioSourceRelinker.FindCandidates(session.Project, source, scanResult.Sources);
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException)
+            {
+                MessageBox.Show(OwnerWindow, $"再リンク候補を判定できませんでした。\n{ex.Message}", "候補判定エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            if (candidates.Count > 0)
+            {
+                var result = ShowAudioSourceCandidateDialog(candidates, out var selectedCandidate);
+                if (result == DialogResult.Cancel)
+                    return;
+                if (result == DialogResult.OK)
+                    replacementPath = selectedCandidate?.ResolvedPath;
+            }
+        }
+
+        if (replacementPath is null)
+        {
+            using var dialog = new OpenFileDialog
+            {
+                Filter = "対応音声ファイル (*.wav;*.flac)|*.wav;*.flac",
+                Title = "再リンク先の音声ファイルを選択",
+                FileName = source.FileName
+                    + (Path.GetExtension(source.ResolvedPath) is { Length: > 0 } extension ? extension : ".wav")
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+            replacementPath = dialog.FileName;
+        }
+
+        WaveFile replacementWave;
+        try
+        {
+            replacementWave = await Task.Run(() => WaveFile.Load(replacementPath));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            MessageBox.Show(OwnerWindow, $"対応する音声ファイルとして読み込めませんでした。\n{ex.Message}", "再リンクエラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        try
+        {
+            if (!AudioSourceRelinker.Relink(session.Project, source, replacementPath))
+            {
+                StatusMessage?.Invoke("同じファイルが選択されました。変更はありません。");
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException or NotSupportedException)
+        {
+            MessageBox.Show(OwnerWindow, ex.Message, "再リンクエラー", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        source.DurationSeconds = replacementWave.DurationSeconds;
+        source.SampleRate = replacementWave.SampleRate;
+        source.BitsPerSample = replacementWave.BitsPerSample;
+        source.Channels = replacementWave.Channels;
+        source.IsSupported = true;
+        source.StatusMessage = "利用可能";
+        session.IsDirty = true;
+
+        var newPath = source.ResolvedPath;
+        var containingFolder = session.Project.AudioFolders.FirstOrDefault(folder => AudioPaths.IsWithinFolder(newPath, folder));
+        AudioSourceSelectorRefreshRequested?.Invoke(newPath);
+        RefreshAudioFolderTree(containingFolder);
+        RefreshAudioSourceList(newPath);
+        AudioLoadWithWaveRequested?.Invoke(newPath, replacementWave, () =>
+        {
+            _ = ShowAudioPitchPreview(source);
+            StatusMessage?.Invoke($"音源を再リンクしました。音素・歌詞との関連は保持されています: {source.FileName}");
+        });
+    }
+
+    private DialogResult ShowAudioSourceCandidateDialog(
+        IReadOnlyList<AudioSourceInfo> candidates,
+        out AudioSourceInfo? selectedCandidate)
+    {
+        AudioSourceInfo? selected = null;
+        using var dialog = new Form
+        {
+            Text = "再リンク候補（確認して選択）",
+            Width = 820,
+            Height = 420,
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.Sizable,
+            MinimizeBox = false,
+            MaximizeBox = false
+        };
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+            Padding = new Padding(10)
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        var instructions = new Label
+        {
+            Text = "候補はファイル名・長さ・サンプルレート・チャンネル数で絞り込んでいます。選択した候補だけを明示的に再リンクします。",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+        var list = new ListView
+        {
+            Dock = DockStyle.Fill,
+            View = View.Details,
+            FullRowSelect = true,
+            MultiSelect = false,
+            HideSelection = false
+        };
+        list.Columns.Add("素材名", 150);
+        list.Columns.Add("長さ", 75);
+        list.Columns.Add("Hz", 75);
+        list.Columns.Add("ch", 45);
+        list.Columns.Add("パス", 410);
+        foreach (var candidate in candidates)
+        {
+            var item = new ListViewItem(candidate.FileName) { Tag = candidate };
+            item.SubItems.Add(candidate.DurationSeconds is { } duration ? $"{duration:0.000}s" : "—");
+            item.SubItems.Add(candidate.SampleRate?.ToString("0") ?? "—");
+            item.SubItems.Add(candidate.Channels?.ToString() ?? "—");
+            item.SubItems.Add(candidate.ResolvedPath);
+            list.Items.Add(item);
+        }
+
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false
+        };
+        var cancel = new Button { Text = "キャンセル", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var browse = new Button { Text = "別のファイルを選ぶ...", AutoSize = true, DialogResult = DialogResult.Retry };
+        var useCandidate = new Button { Text = "選択候補を再リンク", AutoSize = true };
+        useCandidate.Click += (_, _) =>
+        {
+            if (list.SelectedItems.Count == 0 || list.SelectedItems[0].Tag is not AudioSourceInfo candidate)
+            {
+                MessageBox.Show(dialog, "候補を選択してください。", "候補未選択", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            selected = candidate;
+            dialog.DialogResult = DialogResult.OK;
+            dialog.Close();
+        };
+        buttons.Controls.Add(cancel);
+        buttons.Controls.Add(browse);
+        buttons.Controls.Add(useCandidate);
+        layout.Controls.Add(instructions, 0, 0);
+        layout.Controls.Add(list, 0, 1);
+        layout.Controls.Add(buttons, 0, 2);
+        dialog.Controls.Add(layout);
+        dialog.AcceptButton = useCandidate;
+        dialog.CancelButton = cancel;
+        var result = dialog.ShowDialog(this);
+        selectedCandidate = selected;
+        return result;
+    }
+
+    private void DisplayAudioSourceProperties(AudioSourceInfo? source)
+    {
+        audioSourceTags.Text = source is null ? string.Empty : string.Join(", ", source.Tags);
+        audioSourceMemo.Text = source?.Memo ?? string.Empty;
+        audioSourceTags.Enabled = source is not null;
+        audioSourceMemo.Enabled = source is not null;
+    }
+
+    private void SaveSelectedAudioSourceProperties()
+    {
+        var source = selectedLibrarySource;
+        if (source is null)
+        {
+            StatusMessage?.Invoke("タグ・メモを編集する音源を選択してください。");
+            return;
+        }
+
+        var tags = ParseAudioSourceTags(audioSourceTags.Text);
+        var memo = audioSourceMemo.Text.Trim();
+        var changed = !(source.Tags ?? []).SequenceEqual(tags, StringComparer.Ordinal)
+            || !string.Equals(source.Memo, memo, StringComparison.Ordinal);
+        if (!changed)
+        {
+            StatusMessage?.Invoke($"素材情報に変更はありません: {source.FileName}");
+            return;
+        }
+
+        UndoSnapshotRequested?.Invoke();
+        source.Tags = tags;
+        source.Memo = memo;
+        session.IsDirty = true;
+        var sourcePath = source.ResolvedPath;
+        RefreshAudioSourceList(sourcePath);
+        StatusMessage?.Invoke($"タグ・メモを保存しました: {source.FileName}");
+    }
+
+    private static List<string> ParseAudioSourceTags(string value) =>
+        value.Split([',', '、', ';', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+
+    private void EditSelectedSourcesInBulk()
+    {
+        var selectedItems = audioListView.SelectedItems.Cast<ListViewItem>()
+            .Where(item => item.Tag is AudioSourceInfo)
+            .ToArray();
+        if (selectedItems.Length == 0)
+        {
+            StatusMessage?.Invoke("一括編集する音源を選択してください。");
+            return;
+        }
+
+        using var dialog = new Form
+        {
+            Text = $"素材情報の一括編集（{selectedItems.Length}件）",
+            Width = 480,
+            Height = 300,
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MinimizeBox = false,
+            MaximizeBox = false
+        };
+        var applyTags = new CheckBox { Text = "タグを置き換える", AutoSize = true };
+        var tagsInput = new TextBox { Dock = DockStyle.Fill };
+        var applyMemo = new CheckBox { Text = "メモを置き換える", AutoSize = true };
+        var memoInput = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical };
+        var fields = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 4,
+            Padding = new Padding(12)
+        };
+        fields.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        fields.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        fields.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        fields.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        fields.Controls.Add(applyTags, 0, 0);
+        fields.Controls.Add(tagsInput, 0, 1);
+        fields.Controls.Add(applyMemo, 0, 2);
+        fields.Controls.Add(memoInput, 0, 3);
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 42,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(8)
+        };
+        var apply = new Button { Text = "適用", DialogResult = DialogResult.OK, AutoSize = true };
+        var cancel = new Button { Text = "キャンセル", DialogResult = DialogResult.Cancel, AutoSize = true };
+        buttons.Controls.Add(apply);
+        buttons.Controls.Add(cancel);
+        dialog.Controls.Add(fields);
+        dialog.Controls.Add(buttons);
+        dialog.AcceptButton = apply;
+        dialog.CancelButton = cancel;
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+        if (!applyTags.Checked && !applyMemo.Checked)
+        {
+            StatusMessage?.Invoke("一括編集する項目にチェックを入れてください。");
+            return;
+        }
+
+        var tags = applyTags.Checked ? ParseAudioSourceTags(tagsInput.Text) : null;
+        var memo = applyMemo.Checked ? memoInput.Text.Trim() : null;
+        var changed = selectedItems.Any(item =>
+        {
+            var source = (AudioSourceInfo)item.Tag!;
+            return (tags is not null && !(source.Tags ?? []).SequenceEqual(tags, StringComparer.Ordinal))
+                || (memo is not null && !string.Equals(source.Memo, memo, StringComparison.Ordinal));
+        });
+        if (!changed)
+        {
+            StatusMessage?.Invoke("素材情報に変更はありません。");
+            return;
+        }
+
+        UndoSnapshotRequested?.Invoke();
+        foreach (var item in selectedItems)
+        {
+            var source = (AudioSourceInfo)item.Tag!;
+            if (tags is not null)
+                source.Tags = [.. tags];
+            if (memo is not null)
+                source.Memo = memo;
+        }
+
+        session.IsDirty = true;
+        var selectedPaths = selectedItems
+            .Select(item => ((AudioSourceInfo)item.Tag!).ResolvedPath)
+            .ToArray();
+        var selectedPath = selectedPaths.FirstOrDefault(path => AudioPaths.Same(path, session.ActiveAudioPath))
+            ?? selectedPaths[0];
+        RefreshAudioSourceList(selectedPath);
+        SelectAudioListPaths(selectedPaths);
+        StatusMessage?.Invoke($"選択した{selectedItems.Length}件の素材情報を更新しました。");
+    }
+
+    public void UpdateAudioSourceListMetadata(AudioSourceInfo source)
+    {
+        var item = audioListView.Items.Cast<ListViewItem>()
+            .FirstOrDefault(candidate => ReferenceEquals(candidate.Tag, source));
+        if (item is null)
+            return;
+
+        item.SubItems[2].Text = source.DurationSeconds is { } seconds
+            ? $"{seconds:0.0}s"
+            : "—";
+        item.SubItems[3].Text = source.SampleRate is { } sampleRate ? $"{sampleRate:0}" : "—";
+        item.SubItems[4].Text = source.BitsPerSample?.ToString() ?? "—";
+        item.SubItems[5].Text = source.Channels?.ToString() ?? "—";
+        var exists = !string.IsNullOrWhiteSpace(source.ResolvedPath) && File.Exists(source.ResolvedPath);
+        item.SubItems[8].Text = GetAudioSourceStatus(source, exists);
+    }
+
+    private void SelectAudioListSource()
+    {
+        if (suppressAudioListSelection || audioListView.SelectedItems.Count == 0
+            || audioListView.SelectedItems[0].Tag is not AudioSourceInfo source)
+            return;
+
+        CommitLyricEditRequested?.Invoke();
+        selectedLibrarySource = source;
+        DisplayAudioSourceProperties(source);
+        if (string.IsNullOrWhiteSpace(source.ResolvedPath) || !File.Exists(source.ResolvedPath))
+        {
+            CancelAudioPitchPreview();
+            audioPreviewTitle.Text = source.FileName;
+            audioPreviewStatus.Text = "音源ファイルが見つからないため、プレビューできません。";
+            audioPitchPreview.SetPreview(null, null);
+            return;
+        }
+
+        session.SelectedPhonemeId = null;
+        AudioLoadRequested?.Invoke(source.ResolvedPath, () =>
+        {
+            if (!ReferenceEquals(selectedLibrarySource, source))
+                return;
+
+            _ = ShowAudioPitchPreview(source);
+            if (audioListAutoPlayBox.Checked && (IsActivePageProvider?.Invoke() ?? false))
+                PlaySourceRequested?.Invoke(source, 0.0);
+        });
+    }
+
+    private void OpenAudioListSelection()
+    {
+        if (audioListView.SelectedItems.Count == 0
+            || audioListView.SelectedItems[0] is not ListViewItem item
+            || item.Tag is not AudioSourceInfo source)
+        {
+            return;
+        }
+
+        if (item.SubItems.Count > 9 && item.SubItems[9].Tag is PhonemeEntry)
+        {
+            OpenMatchedPhoneme();
+            return;
+        }
+
+        OpenSelectionRequested?.Invoke(source);
+    }
+
+    private void OpenMatchedPhoneme()
+    {
+        if (audioListView.SelectedItems.Count == 0
+            || audioListView.SelectedItems[0] is not ListViewItem item
+            || item.Tag is not AudioSourceInfo source
+            || item.SubItems.Count <= 9
+            || item.SubItems[9].Tag is not PhonemeEntry matchedPhoneme)
+        {
+            StatusMessage?.Invoke("一致音素のある検索結果を選択してください。");
+            return;
+        }
+
+        MatchedPhonemeOpenRequested?.Invoke(source, matchedPhoneme);
+    }
+
+    public void ShowActiveAudioPitchPreview()
+    {
+        if (string.IsNullOrWhiteSpace(session.ActiveAudioPath))
+        {
+            audioPreviewTitle.Text = "音源未選択";
+            audioPreviewStatus.Text = "歌唱音源を追加してください。";
+            audioPitchPreview.SetPreview(null, null);
+            return;
+        }
+
+        var source = session.Project.AudioSources.FirstOrDefault(item => AudioPaths.Same(item.ResolvedPath, session.ActiveAudioPath));
+        if (source is null)
+        {
+            audioPreviewTitle.Text = Path.GetFileName(session.ActiveAudioPath);
+            audioPreviewStatus.Text = "プロジェクト内の音源情報がありません。";
+            audioPitchPreview.SetPreview(null, null);
+            return;
+        }
+
+        if (session.Wave is null || !AudioPaths.Same(session.ActiveAudioPath, source.ResolvedPath))
+        {
+            AudioLoadRequested?.Invoke(source.ResolvedPath, () =>
+            {
+                lastPreviewedAudioPath = session.ActiveAudioPath ?? string.Empty;
+                _ = ShowAudioPitchPreview(source);
+            });
+            return;
+        }
+
+        lastPreviewedAudioPath = session.ActiveAudioPath ?? string.Empty;
+        _ = ShowAudioPitchPreview(source);
+    }
+
+    private async Task ShowAudioPitchPreview(AudioSourceInfo source)
+    {
+        try
+        {
+            await ShowAudioPitchPreviewCore(source);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !Disposing)
+                audioPreviewStatus.Text = $"ピッチカーブを表示できませんでした: {ex.Message}";
+        }
+    }
+
+    private async Task ShowAudioPitchPreviewCore(AudioSourceInfo source)
+    {
+        if (session.Settings.CollapseAudioPreviewPane || session.Settings.CollapseAudioPitchGraph)
+        {
+            CancelAudioPitchPreview();
+            audioPreviewTitle.Text = Path.GetFileName(source.ResolvedPath);
+            audioPreviewStatus.Text = "ピッチグラフは折りたたまれています。";
+            audioPitchPreview.SetPreview(null, null);
+            return;
+        }
+
+        CancelAudioPitchPreview();
+        pitchPreviewCancellation = new CancellationTokenSource();
+        var cancellationToken = pitchPreviewCancellation.Token;
+        var generation = pitchPreviewGeneration;
+        var sourcePath = source.ResolvedPath;
+        var sourceWave = session.Wave;
+        audioPreviewTitle.Text = Path.GetFileName(sourcePath);
+
+        if (sourceWave is null || string.IsNullOrWhiteSpace(session.ActiveAudioPath)
+            || !AudioPaths.Same(session.ActiveAudioPath, sourcePath))
+        {
+            audioPreviewStatus.Text = "音源を読み込めません。";
+            audioPitchPreview.SetPreview(null, null);
+            return;
+        }
+
+        DateTime lastWriteUtc;
+        try
+        {
+            lastWriteUtc = File.GetLastWriteTimeUtc(sourcePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            audioPreviewStatus.Text = $"音源の更新日時を確認できません: {ex.Message}";
+            audioPitchPreview.SetPreview(sourceWave, []);
+            return;
+        }
+
+        if (pitchContourCache.TryGetValue(sourcePath, out var cached)
+            && cached.LastWriteUtc == lastWriteUtc)
+        {
+            pitchContourCache[sourcePath] = (cached.LastWriteUtc, DateTime.UtcNow, cached.Contour);
+            audioPitchPreview.SetPreview(sourceWave, cached.Contour);
+            SyncPitchPreviewPlaybackPosition(sourcePath);
+            audioPreviewStatus.Text = $"F0カーブ: {cached.Contour.Count} voiced frames。音源をDAWへドラッグできます。";
+            return;
+        }
+
+        audioPitchPreview.SetPreview(sourceWave, []);
+        SyncPitchPreviewPlaybackPosition(sourcePath);
+        audioPreviewStatus.Text = "ピッチカーブを解析中...";
+        try
+        {
+            var contour = await Task.Run(
+                () => PitchEstimator.EstimatePitchContour(sourceWave, cancellationToken),
+                cancellationToken);
+            if (cancellationToken.IsCancellationRequested || generation != pitchPreviewGeneration)
+                return;
+
+            if (pitchContourCache.Count >= 256 && !pitchContourCache.ContainsKey(sourcePath))
+            {
+                var oldest = pitchContourCache.MinBy(item => item.Value.LastAccessUtc);
+                pitchContourCache.Remove(oldest.Key);
+            }
+            pitchContourCache[sourcePath] = (lastWriteUtc, DateTime.UtcNow, contour);
+            audioPitchPreview.SetPreview(sourceWave, contour);
+            SyncPitchPreviewPlaybackPosition(sourcePath);
+            audioPreviewStatus.Text = contour.Count == 0
+                ? "有声音と判定できるピッチ区間がありません。"
+                : $"F0カーブ: {contour.Count} voiced frames。音源をDAWへドラッグできます。";
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    public void CancelAudioPitchPreview()
+    {
+        pitchPreviewGeneration++;
+        pitchPreviewCancellation?.Cancel();
+        pitchPreviewCancellation?.Dispose();
+        pitchPreviewCancellation = null;
+    }
+
+    private void AttachLibraryDropTargets(params Control[] targets)
+    {
+        foreach (var target in targets)
+        {
+            target.AllowDrop = true;
+            target.DragEnter += (_, e) =>
+            {
+                if (!session.IsInternalFileDrag && e.Data?.GetDataPresent(DataFormats.FileDrop) == true)
+                    e.Effect = DragDropEffects.Copy;
+                else
+                    e.Effect = DragDropEffects.None;
+            };
+            target.DragDrop += (_, e) =>
+            {
+                if (session.IsInternalFileDrag || e.Data?.GetData(DataFormats.FileDrop) is not string[] droppedPaths || droppedPaths.Length == 0)
+                    return;
+                LibraryPathsDropped?.Invoke(droppedPaths);
+            };
+        }
+    }
+
+    public void AdvanceAudioListPlayback(bool wrapAround)
+    {
+        if (audioListView.Items.Count == 0)
+        {
+            StopPlaybackRequested?.Invoke();
+            return;
+        }
+
+        var currentIndex = -1;
+        if (audioListView.SelectedItems.Count > 0)
+            currentIndex = audioListView.SelectedItems[0].Index;
+        else if (!string.IsNullOrWhiteSpace((PlaybackStateProvider?.Invoke().Path)))
+        {
+            for (var i = 0; i < audioListView.Items.Count; i++)
+            {
+                if (audioListView.Items[i].Tag is AudioSourceInfo candidate
+                    && AudioPaths.Same(candidate.ResolvedPath, (PlaybackStateProvider?.Invoke().Path)))
+                {
+                    currentIndex = i;
+                    break;
+                }
+            }
+        }
+
+        var total = audioListView.Items.Count;
+        var limit = wrapAround ? total : Math.Max(0, total - 1 - currentIndex);
+        for (var offset = 1; offset <= limit; offset++)
+        {
+            var nextIndex = (currentIndex + offset + total) % total;
+            if (audioListView.Items[nextIndex].Tag is AudioSourceInfo nextSource
+                && !string.IsNullOrWhiteSpace(nextSource.ResolvedPath)
+                && File.Exists(nextSource.ResolvedPath))
+            {
+                SelectAudioListPaths([nextSource.ResolvedPath]);
+                selectedLibrarySource = nextSource;
+                DisplayAudioSourceProperties(nextSource);
+                PlaySourceRequested?.Invoke(nextSource, 0.0);
+                if (!session.Settings.CollapseAudioPreviewPane && (IsActivePageProvider?.Invoke() ?? false))
+                    _ = ShowAudioPitchPreview(nextSource);
+                return;
+            }
+        }
+
+        StopPlaybackRequested?.Invoke();
+    }
+
+    private void PersistAudioListPlaybackSettings()
+    {
+        session.Settings.AutoPlayAudioListOnSelect = audioListAutoPlayBox.Checked;
+        session.Settings.LoopAudioListPlayback = audioListLoopBox.Checked;
+        session.Settings.ContinuousAudioListPlayback = audioListContinuousBox.Checked;
+        AppSettingsStore.Save(session.Settings);
+    }
+
+    private void SyncPitchPreviewPlaybackPosition(string sourcePath)
+    {
+        var playbackState = PlaybackStateProvider?.Invoke();
+        if (playbackState?.Path is not null
+            && playbackState.Value.Position is { } positionSeconds
+            && AudioPaths.Same(playbackState.Value.Path, sourcePath))
+        {
+            audioPitchPreview.SetPlaybackPosition(positionSeconds);
+        }
+    }
+}

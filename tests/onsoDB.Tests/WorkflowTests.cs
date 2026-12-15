@@ -394,7 +394,7 @@ public sealed class WorkflowTests
             Assert.Equal(Path.Combine(directory, "voice.wav"), project.AudioFilePath);
             Assert.Equal("きゃ", project.Lyrics);
             Assert.Equal(Path.Combine(directory, "voice.wav"), entry.SourceAudioPath);
-            Assert.Equal("cuts\\kya.wav", entry.ExportedAudioPath);
+            Assert.Equal(Path.GetFullPath(Path.Combine(directory, "cuts\\kya.wav")), entry.ExportedAudioPath);
             Assert.Equal(0.125, entry.StartSeconds, 10);
             Assert.Equal(0.25, entry.EndSeconds, 10);
             Assert.Equal(69d, entry.PitchMidi!.Value, 8);
@@ -455,6 +455,110 @@ public sealed class WorkflowTests
             Assert.Equal(0.5, exported.DurationSeconds, 8);
             Assert.Equal((short)16, exported.BitsPerSample);
             Assert.Equal(originalBytes, File.ReadAllBytes(sourcePath));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ExportPcm16ToleratesEndSlightlyBeyondActualDuration()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"onsoDB-export-end-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var sourcePath = Path.Combine(directory, "source.wav");
+        const int sampleRate = 48000;
+        const int totalFrames = sampleRate;
+        const int firstFrame = 43200;
+        var samples = Enumerable.Range(0, totalFrames)
+            .Select(index => (short)(Math.Sin(2 * Math.PI * 220 * index / sampleRate) * 20000))
+            .ToArray();
+        File.WriteAllBytes(sourcePath, CreateWave(samples, sampleRate));
+
+        try
+        {
+            var startSeconds = firstFrame / (double)sampleRate;
+
+            var fewFramesPath = Path.Combine(directory, "few-frames.wav");
+            AudioRangeExporter.ExportPcm16(sourcePath, fewFramesPath, startSeconds, (totalFrames + 3) / (double)sampleRate);
+            Assert.Equal(totalFrames - firstFrame, WaveFile.Load(fewFramesPath).Samples.Length);
+
+            // EndToleranceFrames (8192) ちょうどの超過も切り詰めて成功する。
+            var boundaryPath = Path.Combine(directory, "boundary.wav");
+            AudioRangeExporter.ExportPcm16(sourcePath, boundaryPath, startSeconds, (totalFrames + 8192) / (double)sampleRate);
+            var boundaryExported = WaveFile.Load(boundaryPath);
+            Assert.Equal(totalFrames - firstFrame, boundaryExported.Samples.Length);
+            Assert.Equal((totalFrames - firstFrame) / (double)sampleRate, boundaryExported.DurationSeconds, 8);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ExportPcm16RejectsEndBeyondToleranceAndRangeStartingAtEnd()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"onsoDB-export-end-reject-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var sourcePath = Path.Combine(directory, "source.wav");
+        var exportPath = Path.Combine(directory, "range.wav");
+        const int sampleRate = 48000;
+        const int totalFrames = sampleRate;
+        File.WriteAllBytes(sourcePath, CreateWave(new short[totalFrames], sampleRate));
+
+        try
+        {
+            // EndToleranceFrames (8192) を1フレーム超える終了時刻は従来どおり例外になる。
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                AudioRangeExporter.ExportPcm16(sourcePath, exportPath, 0.9, (totalFrames + 8193) / (double)sampleRate));
+            Assert.False(File.Exists(exportPath));
+
+            // 切り詰め後に開始フレーム以降が残らない範囲も例外になる。
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                AudioRangeExporter.ExportPcm16(sourcePath, exportPath, 1.0, (totalFrames + 100) / (double)sampleRate));
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                AudioRangeExporter.ExportPcm16(
+                    sourcePath,
+                    exportPath,
+                    (totalFrames + 10) / (double)sampleRate,
+                    (totalFrames + 100) / (double)sampleRate));
+            Assert.False(File.Exists(exportPath));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ExportPcm16ToleratesShortReadAtEndWithinTolerance()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"onsoDB-export-shortread-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        const int sampleRate = 48000;
+        const int totalFrames = sampleRate;
+        var samples = Enumerable.Range(0, totalFrames)
+            .Select(index => (short)(Math.Sin(2 * Math.PI * 220 * index / sampleRate) * 20000))
+            .ToArray();
+
+        try
+        {
+            // ヘッダーが実データより100フレーム長く申告するWAVでは、終端で残り100フレームを
+            // 読めなくても許容範囲内（8192フレーム）として書き出しが完了する。
+            var withinPath = Path.Combine(directory, "truncated-within.wav");
+            var withinExportPath = Path.Combine(directory, "within.wav");
+            File.WriteAllBytes(withinPath, CreateTruncatedWave(samples, sampleRate, extraFrames: 100));
+            AudioRangeExporter.ExportPcm16(withinPath, withinExportPath, 43200 / (double)sampleRate, (totalFrames + 100) / (double)sampleRate);
+            Assert.Equal(totalFrames - 43200, WaveFile.Load(withinExportPath).Samples.Length);
+
+            var beyondPath = Path.Combine(directory, "truncated-beyond.wav");
+            var beyondExportPath = Path.Combine(directory, "beyond.wav");
+            File.WriteAllBytes(beyondPath, CreateTruncatedWave(samples, sampleRate, extraFrames: 9000));
+            Assert.Throws<EndOfStreamException>(() =>
+                AudioRangeExporter.ExportPcm16(beyondPath, beyondExportPath, 43200 / (double)sampleRate, (totalFrames + 9000) / (double)sampleRate));
+            Assert.False(File.Exists(beyondExportPath));
         }
         finally
         {
@@ -657,6 +761,15 @@ public sealed class WorkflowTests
 
         var bytes = stream.ToArray();
         BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4, sizeof(uint)), (uint)(bytes.Length - 8));
+        return bytes;
+    }
+
+    private static byte[] CreateTruncatedWave(short[] samples, int sampleRate, int extraFrames)
+    {
+        var bytes = CreateWave(samples, sampleRate);
+        var extraBytes = (uint)(extraFrames * sizeof(short));
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4, sizeof(uint)), (uint)(bytes.Length - 8) + extraBytes);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(40, sizeof(uint)), (uint)(samples.Length * sizeof(short)) + extraBytes);
         return bytes;
     }
 }

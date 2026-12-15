@@ -8,6 +8,7 @@ public static class AudioRangeExporter
 {
     private const int OutputBitsPerSample = 16;
     private const int BufferFrames = 16 * 1024;
+    private const int EndToleranceFrames = 8192;
 
     public static void ExportPcm16(string sourcePath, string destinationPath, double startSeconds, double endSeconds)
     {
@@ -52,8 +53,16 @@ public static class AudioRangeExporter
         var firstFrame = (long)Math.Round(startSeconds * sampleRate, MidpointRounding.AwayFromZero);
         var lastFrame = (long)Math.Round(endSeconds * sampleRate, MidpointRounding.AwayFromZero);
         var totalFrames = (long)Math.Floor(reader.TotalTime.TotalSeconds * sampleRate);
-        if (firstFrame < 0 || lastFrame > totalFrames || lastFrame <= firstFrame)
+        if (firstFrame < 0 || lastFrame <= firstFrame)
             throw new ArgumentOutOfRangeException(nameof(endSeconds), "書き出し範囲が音声の長さを超えています。");
+        if (lastFrame > totalFrames)
+        {
+            if (lastFrame - totalFrames > EndToleranceFrames)
+                throw new ArgumentOutOfRangeException(nameof(endSeconds), "書き出し範囲が音声の長さを超えています。");
+            lastFrame = totalFrames;
+            if (lastFrame <= firstFrame)
+                throw new ArgumentOutOfRangeException(nameof(endSeconds), "書き出し範囲が音声の長さを超えています。");
+        }
 
         var format = WaveFormat.CreateCustomFormat(
             WaveFormatEncoding.Pcm,
@@ -73,7 +82,12 @@ public static class AudioRangeExporter
             var requestedSamples = (int)Math.Min(sampleBuffer.Length, samplesRemaining);
             var samplesRead = sampleProvider.Read(sampleBuffer, 0, requestedSamples);
             if (samplesRead == 0)
+            {
+                var remainingFrames = samplesRemaining / channels;
+                if (remainingFrames <= EndToleranceFrames)
+                    break;
                 throw new EndOfStreamException("音声の終端が指定範囲より前に到達しました。");
+            }
 
             for (var i = 0; i < samplesRead; i++)
             {
