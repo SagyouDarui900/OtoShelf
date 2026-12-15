@@ -66,12 +66,12 @@ public sealed class UiRegressionTests
                 form.CreateControl();
                 var menu = Assert.IsType<MenuStrip>(form.MainMenuStrip);
 
-                var topLevel = menu.Items.OfType<ToolStripMenuItem>().Select(item => item.Text).ToArray();
+                var topLevel = menu.Items.OfType<ToolStripMenuItem>().Select(item => item.Text ?? string.Empty).ToArray();
                 Assert.Equal(["ファイル(&F)", "編集(&E)", "オプション(&O)", "ツール(&T)", "ヘルプ(&H)"], topLevel);
 
                 static string[] Texts(ToolStripMenuItem parent) => parent.DropDownItems
                     .OfType<ToolStripMenuItem>()
-                    .Select(item => item.Text)
+                    .Select(item => item.Text ?? string.Empty)
                     .ToArray();
                 static ToolStripMenuItem Find(ToolStripMenuItem parent, string text) =>
                     parent.DropDownItems.OfType<ToolStripMenuItem>().Single(item => item.Text == text);
@@ -107,6 +107,80 @@ public sealed class UiRegressionTests
                     ["使い方…(&U)", "問題を報告 (GitHub Issues)…(&I)", "バージョン情報…(&A)"],
                     Texts(help));
                 Assert.Single(help.DropDownItems.OfType<ToolStripSeparator>());
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
+        Assert.Null(failure);
+    }
+
+    [Fact]
+    public void PostToUiRunsActionOnUiThread()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var form = new Form();
+                form.CreateControl();
+                form.Show();
+                var uiThreadId = Environment.CurrentManagedThreadId;
+                var executedThreadId = -1;
+                using var completed = new ManualResetEventSlim(false);
+
+                UiControlHelpers.PostToUi(form, () =>
+                {
+                    executedThreadId = Environment.CurrentManagedThreadId;
+                    completed.Set();
+                });
+
+                var deadline = DateTime.UtcNow.AddSeconds(10);
+                while (!completed.IsSet && DateTime.UtcNow < deadline)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(5);
+                }
+
+                Assert.True(completed.IsSet, "PostToUi action did not run.");
+                Assert.Equal(uiThreadId, executedThreadId);
+                form.Hide();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
+        Assert.Null(failure);
+    }
+
+    [Fact]
+    public void PostToUiIgnoresDisposedAndHandlelessControls()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var executed = false;
+
+                using var handleless = new Control();
+                UiControlHelpers.PostToUi(handleless, () => executed = true);
+                Assert.False(executed);
+
+                var disposed = new Form();
+                disposed.CreateControl();
+                disposed.Dispose();
+                UiControlHelpers.PostToUi(disposed, () => executed = true);
+                Assert.False(executed);
             }
             catch (Exception ex)
             {

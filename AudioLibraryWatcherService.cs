@@ -140,30 +140,15 @@ public sealed class AudioLibraryWatcherService : IDisposable
     {
         var exception = e.GetException();
         AppLog.Write("watcher", exception, "素材フォルダーの変更監視でエラーが発生しました");
-        PostToUi(() => WatcherError?.Invoke("素材フォルダーの変更監視でエラーが発生しました。再スキャンします。"));
+        UiControlHelpers.PostToUi(marshaler, () => WatcherError?.Invoke("素材フォルダーの変更監視でエラーが発生しました。再スキャンします。"));
         ScheduleRefresh();
     }
 
-    private void ScheduleRefresh() => PostToUi(() =>
+    private void ScheduleRefresh() => UiControlHelpers.PostToUi(marshaler, () =>
     {
         debounceTimer.Stop();
         debounceTimer.Start();
     });
-
-    private void PostToUi(Action action)
-    {
-        if (marshaler.IsDisposed || marshaler.Disposing)
-            return;
-
-        try
-        {
-            marshaler.BeginInvoke(action);
-        }
-        catch (InvalidOperationException ex)
-        {
-            AppLog.Write("AudioLibraryWatcherService.PostToUi", ex);
-        }
-    }
 
     private void DisposeWatchers()
     {

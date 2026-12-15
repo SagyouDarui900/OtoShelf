@@ -86,7 +86,7 @@ public sealed class MainForm : Form
             UpdateWindowTitle,
             UpdateNavWavBadge,
             () => SelectedEntry,
-            PostToUi,
+            action => UiControlHelpers.PostToUi(this, action),
             () => RunObserved(RescanAudioFoldersAsync));
         WireViews();
 
@@ -339,27 +339,11 @@ public sealed class MainForm : Form
             completedTask =>
             {
                 if (completedTask.Exception?.GetBaseException() is { } error)
-                    PostToUi(() => SetStatus(ErrorReporting.StatusText("処理に失敗しました", error)));
+                    UiControlHelpers.PostToUi(this, () => SetStatus(ErrorReporting.StatusText("処理に失敗しました", error)));
             },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
-    }
-
-    private void PostToUi(Action action)
-    {
-        if (IsDisposed || Disposing || !IsHandleCreated)
-            return;
-
-        try
-        {
-            BeginInvoke(action);
-        }
-        catch (InvalidOperationException ex)
-        {
-            if (!IsDisposed && !Disposing)
-                AppLog.Write("ui-post", ex, "素材一覧の更新をUIスレッドへ送れませんでした");
-        }
     }
 
     private async Task ScanAudioFoldersAsync(IReadOnlyList<string> folders)
@@ -1219,7 +1203,7 @@ public sealed class MainForm : Form
 
     private void OnAutoSaveCompleted()
     {
-        PostToUi(() =>
+        UiControlHelpers.PostToUi(this, () =>
         {
             if (IsDisposed)
                 return;
@@ -1232,7 +1216,7 @@ public sealed class MainForm : Form
 
     private void OnAutoSaveFailed(Exception error)
     {
-        PostToUi(() =>
+        UiControlHelpers.PostToUi(this, () =>
         {
             if (!IsDisposed)
                 SetStatus(ErrorReporting.StatusText("自動保存に失敗しました", error));

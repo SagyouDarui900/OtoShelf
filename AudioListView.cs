@@ -92,21 +92,6 @@ public sealed class AudioListView : UserControl
 
     public void FocusFolderTree() => audioFolderTree.Focus();
 
-    private void PostToUi(Action action)
-    {
-        if (IsDisposed || Disposing || !IsHandleCreated)
-            return;
-
-        try
-        {
-            BeginInvoke(action);
-        }
-        catch (InvalidOperationException ex)
-        {
-            AppLog.Write("AudioListView.PostToUi", ex);
-        }
-    }
-
     private void RunObserved(Func<Task> operation)
     {
         Task task;
@@ -124,7 +109,7 @@ public sealed class AudioListView : UserControl
             completedTask =>
             {
                 if (completedTask.Exception?.GetBaseException() is { } error)
-                    PostToUi(() => StatusMessage?.Invoke(ErrorReporting.StatusText("処理に失敗しました", error)));
+                    UiControlHelpers.PostToUi(this, () => StatusMessage?.Invoke(ErrorReporting.StatusText("処理に失敗しました", error)));
             },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
@@ -148,6 +133,32 @@ public sealed class AudioListView : UserControl
     }
 
     private void BuildUi()
+    {
+        ConfigureAudioListView();
+        ConfigureSearchAndDrag();
+        ConfigureFolderTree();
+        var folderPanel = BuildFolderPanel();
+        var sourceListPanel = BuildSourceListPanel();
+        var preview = BuildPreviewPanel();
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = UiTheme.AppBackground };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 23));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.Controls.Add(folderPanel, 0, 0);
+        layout.Controls.Add(sourceListPanel, 1, 0);
+        audioListLayout = layout;
+        layout.Controls.Add(preview, 2, 0);
+        Controls.Add(layout);
+
+        // タブ移動順を画面上の操作順に合わせる（左ペイン→中央ペイン→右ペイン）。
+        folderPanel.TabIndex = 0;
+        sourceListPanel.TabIndex = 1;
+        preview.TabIndex = 2;
+        ApplyAudioListPreviewCollapseState();
+    }
+
+    private void ConfigureAudioListView()
     {
         audioListView.BackColor = UiTheme.GridBackground;
         audioListView.ForeColor = UiTheme.TextPrimary;
@@ -227,6 +238,10 @@ public sealed class AudioListView : UserControl
                 EscapePressed?.Invoke();
             }
         };
+    }
+
+    private void ConfigureSearchAndDrag()
+    {
         audioSearchDebounceTimer.Tick += (_, _) =>
         {
             audioSearchDebounceTimer.Stop();
@@ -260,7 +275,10 @@ public sealed class AudioListView : UserControl
         };
         AttachLibraryDropTargets(audioFolderTree, audioListView, this);
         audioPitchPreview.SeekRequested += (_, seconds) => SeekRequested?.Invoke(seconds);
+    }
 
+    private void ConfigureFolderTree()
+    {
         audioFolderTree.DrawNode += (_, e) =>
         {
             if (e.Node is null)
@@ -294,7 +312,10 @@ public sealed class AudioListView : UserControl
                 audioListView.Focus();
             }
         };
+    }
 
+    private Panel BuildFolderPanel()
+    {
         var folderToolbar = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
@@ -329,6 +350,20 @@ public sealed class AudioListView : UserControl
         folderPanel.Controls.Add(audioFolderTree);
         folderPanel.Controls.Add(folderToolbar);
 
+        folderToolbar.TabIndex = 0;
+        audioFolderTree.TabIndex = 1;
+        audioFolderTree.AccessibleName = "素材フォルダー";
+        addFolderButton.TabIndex = 0;
+        rescanButton.TabIndex = 1;
+        bookmarkButton.TabIndex = 2;
+        bookmarkButton.AccessibleName = "選択素材のお気に入り切り替え";
+        bulkEditButton.TabIndex = 3;
+        relinkButton.TabIndex = 4;
+        return folderPanel;
+    }
+
+    private Panel BuildSourceListPanel()
+    {
         var sourceListPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
         var searchToolbar = new FlowLayoutPanel
         {
@@ -397,14 +432,24 @@ public sealed class AudioListView : UserControl
         sourceListPanel.Controls.Add(audioListView);
         sourceListPanel.Controls.Add(searchToolbar);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = UiTheme.AppBackground };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 23));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.Controls.Add(folderPanel, 0, 0);
-        layout.Controls.Add(sourceListPanel, 1, 0);
+        searchToolbar.TabIndex = 0;
+        audioListView.TabIndex = 1;
+        audioListView.AccessibleName = "素材一覧";
+        audioLibrarySearch.TabIndex = 0;
+        audioLibrarySearch.AccessibleName = "素材・音素検索";
+        openPhonemeButton.TabIndex = 1;
+        clearSearchButton.TabIndex = 2;
+        audioListPlayButton.TabIndex = 3;
+        audioListPlayButton.AccessibleName = "選択した音源を再生または停止";
+        audioListAutoPlayBox.TabIndex = 4;
+        audioListLoopBox.TabIndex = 5;
+        audioListContinuousBox.TabIndex = 6;
+        togglePreviewPaneButton.TabIndex = 7;
+        return sourceListPanel;
+    }
 
+    private Panel BuildPreviewPanel()
+    {
         var preview = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground, Padding = new Padding(8) };
         var previewHeader = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = UiTheme.AppBackground };
         togglePitchGraphButton = new Button { Text = "▼ ピッチグラフ", Dock = DockStyle.Right, AutoSize = true };
@@ -415,7 +460,6 @@ public sealed class AudioListView : UserControl
         preview.Controls.Add(audioPitchPreview);
         preview.Controls.Add(audioPreviewStatus);
         preview.Controls.Add(previewHeader);
-        audioListLayout = layout;
         audioPreviewPane = preview;
         var sourceProperties = new TableLayoutPanel
         {
@@ -454,35 +498,7 @@ public sealed class AudioListView : UserControl
         savePropertiesButton.Click += (_, _) => SaveSelectedAudioSourceProperties();
         sourceProperties.Controls.Add(savePropertiesButton, 1, 2);
         preview.Controls.Add(sourceProperties);
-        layout.Controls.Add(preview, 2, 0);
-        Controls.Add(layout);
 
-        // タブ移動順を画面上の操作順に合わせる（左ペイン→中央ペイン→右ペイン）。
-        folderPanel.TabIndex = 0;
-        sourceListPanel.TabIndex = 1;
-        preview.TabIndex = 2;
-        folderToolbar.TabIndex = 0;
-        audioFolderTree.TabIndex = 1;
-        audioFolderTree.AccessibleName = "素材フォルダー";
-        addFolderButton.TabIndex = 0;
-        rescanButton.TabIndex = 1;
-        bookmarkButton.TabIndex = 2;
-        bookmarkButton.AccessibleName = "選択素材のお気に入り切り替え";
-        bulkEditButton.TabIndex = 3;
-        relinkButton.TabIndex = 4;
-        searchToolbar.TabIndex = 0;
-        audioListView.TabIndex = 1;
-        audioListView.AccessibleName = "素材一覧";
-        audioLibrarySearch.TabIndex = 0;
-        audioLibrarySearch.AccessibleName = "素材・音素検索";
-        openPhonemeButton.TabIndex = 1;
-        clearSearchButton.TabIndex = 2;
-        audioListPlayButton.TabIndex = 3;
-        audioListPlayButton.AccessibleName = "選択した音源を再生または停止";
-        audioListAutoPlayBox.TabIndex = 4;
-        audioListLoopBox.TabIndex = 5;
-        audioListContinuousBox.TabIndex = 6;
-        togglePreviewPaneButton.TabIndex = 7;
         previewHeader.TabIndex = 0;
         togglePitchGraphButton.TabIndex = 0;
         togglePitchGraphButton.AccessibleName = "ピッチグラフの表示切り替え";
@@ -494,7 +510,7 @@ public sealed class AudioListView : UserControl
         audioSourceMemo.TabIndex = 1;
         audioSourceMemo.AccessibleName = "メモ";
         savePropertiesButton.TabIndex = 2;
-        ApplyAudioListPreviewCollapseState();
+        return preview;
     }
 
     private readonly ListView audioListView = new()
@@ -1128,7 +1144,7 @@ public sealed class AudioListView : UserControl
             DrawWaveformPlaceholder(e, "…", Color.Gainsboro);
             if (pendingThumbnailStateRefreshes.Add(source.ResolvedPath))
             {
-                PostToUi(() =>
+                UiControlHelpers.PostToUi(this, () =>
                 {
                     pendingThumbnailStateRefreshes.Remove(source.ResolvedPath);
                     var exists = File.Exists(source.ResolvedPath);
@@ -1277,7 +1293,7 @@ public sealed class AudioListView : UserControl
             }
         }
 
-        PostToUi(() =>
+        UiControlHelpers.PostToUi(this, () =>
         {
             if (generation != thumbnailGeneration)
                 return;

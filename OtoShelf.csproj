@@ -22,4 +22,7 @@
   <ItemGroup>
     <Compile Remove="tests\**\*.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OtoShelf.Tests" />
+  </ItemGroup>
 </Project>

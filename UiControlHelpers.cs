@@ -27,6 +27,28 @@ internal static class UiControlHelpers
             form.Icon = cachedAppIcon;
     }
 
+    /// <summary>
+    /// 処理を対象コントロールのUIスレッドへ送る。
+    /// 破棄済み・破棄中・ハンドル未作成の場合は何もしない。
+    /// BeginInvoke が InvalidOperationException を投げた場合はログへ記録して握りつぶす。
+    /// </summary>
+    public static void PostToUi(Control control, Action action)
+    {
+        ArgumentNullException.ThrowIfNull(control);
+        ArgumentNullException.ThrowIfNull(action);
+        if (control.IsDisposed || control.Disposing || !control.IsHandleCreated)
+            return;
+
+        try
+        {
+            control.BeginInvoke(action);
+        }
+        catch (InvalidOperationException ex)
+        {
+            AppLog.Write("ui-post", ex, "UIスレッドへ処理を送れませんでした");
+        }
+    }
+
     public static void EnableDoubleBuffering(Control control)
     {
         typeof(Control)
