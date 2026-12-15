@@ -193,7 +193,7 @@ public static class EnglishKanaConverter
             if (Starts("ng", i))
             {
                 AddC("N");
-                AddC(i + 2 < word.Length && word[i + 2] is 'e' or 'i' or 'y' && !Starts("ing", i + 2) ? "j" : "g");
+                AddC(NgSecondPhoneme(word, i));
                 i += 2;
                 continue;
             }
@@ -214,7 +214,17 @@ public static class EnglishKanaConverter
             if (Starts("ai", i) || Starts("ay", i) || Starts("ei", i) || Starts("ey", i)) { AddV("e"); AddV("i"); i += 2; continue; }
             if (Starts("ou", i) || Starts("ow", i)) { AddV("a"); AddV("u"); i += 2; continue; }
             if (Starts("oi", i) || Starts("oy", i)) { AddV("o"); AddV("i"); i += 2; continue; }
-            if (Starts("au", i) || Starts("aw", i) || Starts("oa", i)) { AddV("o", true); i += 2; continue; }
+            if (Starts("uy", i)) { AddV("a"); AddV("i"); i += 2; continue; }
+            if (Starts("aw", i))
+            {
+                // aw+母音（eを除く）はa+w頭子音になる（away→アウェイ、awake→アウェーク）。
+                // 語末・子音の前・eの前は長音oのままにする（draw、awful、awesome）。
+                if (i + 2 < word.Length && word[i + 2] is 'a' or 'i' or 'o' or 'u') { AddV("a"); AddC("w"); }
+                else AddV("o", true);
+                i += 2;
+                continue;
+            }
+            if (Starts("au", i) || Starts("oa", i)) { AddV("o", true); i += 2; continue; }
             if (Starts("eu", i) || Starts("ew", i)) { AddC("y"); AddV("u", true); i += 2; continue; }
             if (Starts("ie", i)) { AddV("i", true); i += 2; continue; }
             if (Starts("io", i)) { AddV("i"); AddV("o"); i += 2; continue; }
@@ -244,14 +254,16 @@ public static class EnglishKanaConverter
             }
 
             // y は後ろに母音字があれば子音、なければ母音として扱う。
-            // ing の前では二重母音aiになる（flying、crying）。語末のlyは長音化する（gently）。
+            // ing の前では二重母音aiになる（flying、crying）。
+            // 語末yは、他に母音字がある多音節語では長音イーになり（melody、glory、city）、
+            // 母音字のない1音節語では二重母音aiになる（sky、fly、cry）。
             if (c == 'y')
             {
                 if (Starts("ing", i + 1)) { AddV("a"); AddV("i"); }
                 else if (i + 1 < word.Length && IsVowelLetter(word[i + 1]))
                     AddC("y");
                 else if (!hasVowelLetter) { AddV("a"); AddV("i"); }
-                else AddV("i", i == word.Length - 1 && i > 0 && word[i - 1] == 'l');
+                else AddV("i", i == word.Length - 1);
                 i++;
                 continue;
             }
@@ -265,6 +277,14 @@ public static class EnglishKanaConverter
                     AddC("k");
                     AddC("s");
                 }
+                i++;
+                continue;
+            }
+
+            // 母音に挟まれた単独sは有声化する（desire、music、easy）。
+            if (c == 's')
+            {
+                AddC(IsVoicedS(word, i, tokens) ? "z" : "s");
                 i++;
                 continue;
             }
@@ -300,13 +320,46 @@ public static class EnglishKanaConverter
             {
                 case 'a': addV("e", true); break;
                 // iは最初の母音の場合のみ二重母音aiになる（fine）。後続の-ineは短いi（engine）。
+                // ただし間の子音がv/rの場合は後続でもaiになる（alive、desire）。
+                // i+r+eではrも長音aへ母音化する（desire→デザイアー、fire→ファイアー）。
                 case 'i':
-                    if (tokens.Any(token => token.IsVowel)) addV("i", false);
-                    else { addV("a", false); addV("i", false); }
+                    if (word[i + 1] == 'r')
+                    {
+                        addV("a", false);
+                        addV("i", false);
+                        addV("a", true);
+                        if (i + 3 < word.Length && word[i + 3] == 's')
+                        {
+                            addC("z");
+                            return i + 4;
+                        }
+                        return i + 3;
+                    }
+                    if (!tokens.Any(token => token.IsVowel) || word[i + 1] == 'v')
+                    {
+                        addV("a", false);
+                        addV("i", false);
+                    }
+                    else addV("i", false);
                     break;
                 case 'o': addV("o", true); break;
                 case 'u': addC("y"); addV("u", true); break;
                 case 'e': addV("i", true); break;
+            }
+            return i + 1;
+        }
+
+        // a+単独子音（r/lを除く）+語末y は二重母音eiになる（crazy、baby、lazy、navy）。
+        // nの前では、最初の母音の場合のみ短いeになり（any→エニー）、後続ではaのままにする（company）。
+        if (c == 'a' && i + 3 == word.Length && word[i + 2] == 'y'
+            && IsConsonantLetter(word[i + 1]) && word[i + 1] is not ('r' or 'l'))
+        {
+            if (word[i + 1] == 'n')
+                addV(tokens.Any(token => token.IsVowel) ? "a" : "e", false);
+            else
+            {
+                addV("e", false);
+                addV("i", false);
             }
             return i + 1;
         }
@@ -340,6 +393,33 @@ public static class EnglishKanaConverter
             return i + 1;
         }
 
+        // 母音+rr: rは次の音節の頭子音として1つだけ残す。
+        // 語末yの前では最初の母音のoを長音化し（sorry→ソーリー）、uはaへ寄せる（hurry→ハリー）。
+        // 語末のrrは長音化して読まない。
+        if (i + 2 < word.Length && word[i + 1] == 'r' && word[i + 2] == 'r')
+        {
+            var firstVowel = !tokens.Any(token => token.IsVowel);
+            if (i + 3 < word.Length && word[i + 3] == 'y' && i + 4 == word.Length)
+            {
+                switch (c)
+                {
+                    case 'o': addV("o", firstVowel); break;
+                    case 'u': addV("a", false); break;
+                    default: addV(c.ToString(), false); break;
+                }
+                addC("r");
+                return i + 3;
+            }
+            if (i + 3 == word.Length)
+            {
+                addV(c == 'o' && firstVowel ? "o" : "a", true);
+                return i + 3;
+            }
+            addV(c == 'u' ? "a" : c.ToString(), false);
+            addC("r");
+            return i + 3;
+        }
+
         // 母音+r（rが語末または子音の前）は長音化し、rは読まない。
         // o+rは最初の母音ならoの長音、後続の母音ならaの長音にする（for、doctor）。
         if (i + 1 < word.Length && word[i + 1] == 'r'
@@ -347,6 +427,20 @@ public static class EnglishKanaConverter
         {
             addV(c == 'o' && !tokens.Any(token => token.IsVowel) ? "o" : "a", true);
             return i + 2;
+        }
+
+        // 母音+r+語末y: rは頭子音として残す。最初の母音のo/aは長音化し（glory→グローリー）、
+        // 後続のo/aは短くする（victory→ビクトリー、library→ライブラリー）。e/i/uは短いままにする（very→ベリー）。
+        if (i + 3 == word.Length && word[i + 1] == 'r' && word[i + 2] == 'y')
+        {
+            var firstVowel = !tokens.Any(token => token.IsVowel);
+            switch (c)
+            {
+                case 'o': addV("o", firstVowel); break;
+                case 'a': addV("a", firstVowel); break;
+                default: addV(c.ToString(), false); break;
+            }
+            return i + 1;
         }
 
         // a+ll はo長音になる（all、falling）。llは次でrとして処理する。
@@ -414,6 +508,55 @@ public static class EnglishKanaConverter
         // 語末の単独母音（i/o/u）は長音化する。
         addV(c.ToString(), isFinal && c is 'i' or 'o' or 'u');
         return i + 1;
+    }
+
+    /// <summary>
+    /// ngの後半の音素を決める。ng+ing（singing）は硬いg、ng+i/yは軟らかいj（engine）。
+    /// ng+eは語末e（change、sponge）ではj、-ngerでは前の母音がo/uのとき硬いg（stronger、hunger）、
+    /// それ以外はj（danger、ginger）。ng+e+子音（angel）はj。
+    /// </summary>
+    private static string NgSecondPhoneme(string word, int i)
+    {
+        if (i + 2 >= word.Length)
+            return "g";
+        var next = word[i + 2];
+        if (next is 'i' or 'y')
+        {
+            var isIng = next == 'i' && i + 5 <= word.Length
+                && word.AsSpan(i + 2, 3).SequenceEqual("ing");
+            return isIng ? "g" : "j";
+        }
+        if (next != 'e')
+            return "g";
+        if (i + 3 < word.Length && word[i + 3] == 'r' && i > 0 && word[i - 1] is 'o' or 'u')
+            return "g";
+        return "j";
+    }
+
+    /// <summary>
+    /// 単独sが有声化（z）するかを判定する。母音字に挟まれたsが対象で、
+    /// 語末-seは直前の母音トークンで分ける（please→z、house→s、base→s、wise→z、promise→s）。
+    /// </summary>
+    private static bool IsVoicedS(string word, int i, List<Phoneme> tokens)
+    {
+        if (i == 0 || !IsVowelLetter(word[i - 1]))
+            return false;
+        if (i + 1 >= word.Length)
+            return false;
+        var next = word[i + 1];
+        if (!IsVowelLetter(next) && next != 'y')
+            return false;
+        if (next == 'e' && i + 2 == word.Length)
+        {
+            if (tokens.Count == 0 || !tokens[^1].IsVowel)
+                return false;
+            var last = tokens[^1];
+            if (last.Long)
+                return last.Code is "i" or "o" or "u";
+            return last.Code == "i" && tokens.Count >= 2
+                && tokens[^2].IsVowel && tokens[^2].Code is "a" or "o";
+        }
+        return true;
     }
 
     private static string SingleConsonantPhoneme(string word, int index, int nextIndex)
@@ -589,7 +732,8 @@ public static class EnglishKanaConverter
         ["love"] = "ラブ", ["you"] = "ユー", ["your"] = "ユア", ["youre"] = "ユア", ["heart"] = "ハート",
         ["dream"] = "ドリーム", ["forever"] = "フォーエバー", ["baby"] = "ベイビー", ["yeah"] = "イェー",
         ["the"] = "ザ", ["music"] = "ミュージック", ["hello"] = "ハロー", ["please"] = "プリーズ",
-        ["sorry"] = "ソーリー", ["happy"] = "ハッピー", ["tear"] = "ティア", ["world"] = "ワールド",
+        ["sorry"] = "ソーリー", ["happy"] = "ハッピー", ["tear"] = "ティア", ["tears"] = "ティアーズ",
+        ["world"] = "ワールド",
         ["sun"] = "サン", ["days"] = "デイズ", ["tomorrow"] = "トゥモロー", ["yesterday"] = "イエスタデイ",
         ["soul"] = "ソウル", ["rhythm"] = "リズム", ["gym"] = "ジム", ["angel"] = "エンジェル",
         ["heaven"] = "ヘブン", ["magic"] = "マジック", ["destiny"] = "デスティニー", ["memory"] = "メモリー",
@@ -598,14 +742,14 @@ public static class EnglishKanaConverter
         ["beautiful"] = "ビューティフル", ["wonderful"] = "ワンダフル", ["special"] = "スペシャル",
         ["pretty"] = "プリティー", ["lovely"] = "ラブリー", ["lonely"] = "ロンリー", ["together"] = "トゥゲザー",
         ["always"] = "オールウェイズ", ["journey"] = "ジャーニー", ["present"] = "プレゼント", ["gift"] = "ギフト",
-        ["flower"] = "フラワー", ["rose"] = "ローズ", ["white"] = "ホワイト", ["diamond"] = "ダイヤモンド",
+        ["flower"] = "フラワー", ["power"] = "パワー", ["rose"] = "ローズ", ["white"] = "ホワイト", ["diamond"] = "ダイヤモンド",
         ["rainbow"] = "レインボー", ["summer"] = "サマー", ["fall"] = "フォール", ["snow"] = "スノー",
         ["fire"] = "ファイアー", ["water"] = "ウォーター", ["ocean"] = "オーシャン", ["girl"] = "ガール",
         ["boy"] = "ボーイ", ["lady"] = "レディー", ["woman"] = "ウーマン", ["friend"] = "フレンド",
         ["people"] = "ピープル", ["everyone"] = "エブリワン", ["somebody"] = "サムバディ", ["nobody"] = "ノーバディ",
         ["everybody"] = "エブリバディ", ["who"] = "フー", ["what"] = "ワット", ["where"] = "ウェア",
         ["here"] = "ヒア", ["there"] = "ゼア", ["oh"] = "オー", ["hi"] = "ハイ", ["bye"] = "バイ",
-        ["good"] = "グッド", ["great"] = "グレイト", ["okay"] = "オッケー", ["ok"] = "オッケー",
+        ["good"] = "グッド", ["goodbye"] = "グッバイ", ["great"] = "グレイト", ["okay"] = "オッケー", ["ok"] = "オッケー",
         ["ready"] = "レディー", ["come"] = "カム", ["run"] = "ラン", ["walk"] = "ウォーク",
         ["jump"] = "ジャンプ", ["rise"] = "ライズ", ["begin"] = "ビギン", ["give"] = "ギブ",
         ["get"] = "ゲット", ["tell"] = "テル", ["call"] = "コール", ["hear"] = "ヒア",
