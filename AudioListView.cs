@@ -134,6 +134,8 @@ public sealed class AudioListView : UserControl
             thumbnailGenerationCancellation = null;
             audioSearchDebounceTimer.Dispose();
             toolTip.Dispose();
+            waveformThumbnailPen.Dispose();
+            waveformThumbnailCenterPen.Dispose();
         }
 
         base.Dispose(disposing);
@@ -1098,6 +1100,65 @@ public sealed class AudioListView : UserControl
 
     private readonly HashSet<string> pendingThumbnailStateRefreshes = new(StringComparer.OrdinalIgnoreCase);
 
+    // サムネイル完了時の対象行を引くための索引（照合キー→行リスト）。
+    // 一覧の再構築時とサムネイル状態の更新時に作り直す。
+    private Dictionary<string, List<ListViewItem>> thumbnailItemIndex = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// サムネイル照合のキー。状態がある場合は正規化パス、ない場合は解決済みパスそのもの。
+    /// 解決済みパスが空の場合は対象外として null を返す。
+    /// </summary>
+    internal static string? ThumbnailIndexKey(string? resolvedPath, string? stateNormalizedPath) =>
+        string.IsNullOrWhiteSpace(resolvedPath) ? null : stateNormalizedPath ?? resolvedPath;
+
+    /// <summary>従来の全件走査と同じ判定で、行が照合対象のパスに一致するかどうか。</summary>
+    internal static bool ThumbnailPathMatches(string? resolvedPath, string? stateNormalizedPath, string queryPath) =>
+        ThumbnailIndexKey(resolvedPath, stateNormalizedPath) is { } key
+        && string.Equals(key, queryPath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>照合キーから行リストへの索引を作る。キーが null の行は含めない。</summary>
+    internal static Dictionary<string, List<TItem>> BuildThumbnailIndex<TItem>(
+        IEnumerable<(TItem Item, string? IndexKey)> entries)
+    {
+        var index = new Dictionary<string, List<TItem>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (item, key) in entries)
+        {
+            if (key is null)
+                continue;
+            if (!index.TryGetValue(key, out var items))
+            {
+                items = [];
+                index[key] = items;
+            }
+
+            items.Add(item);
+        }
+
+        return index;
+    }
+
+    /// <summary>索引から照合対象の行リストを引く。該当がなければ空を返す。</summary>
+    internal static IReadOnlyList<TItem> LookupThumbnailIndex<TItem>(
+        IReadOnlyDictionary<string, List<TItem>> index,
+        string queryPath) =>
+        index.TryGetValue(queryPath, out var items) ? items : [];
+
+    private string? ThumbnailIndexKeyForItem(ListViewItem item)
+    {
+        if (item.Tag is not AudioSourceInfo source)
+            return null;
+        var stateNormalizedPath = !string.IsNullOrWhiteSpace(source.ResolvedPath)
+            && thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state)
+            ? state.NormalizedPath
+            : null;
+        return ThumbnailIndexKey(source.ResolvedPath, stateNormalizedPath);
+    }
+
+    private void RebuildThumbnailItemIndex() =>
+        thumbnailItemIndex = BuildThumbnailIndex(
+            audioListView.Items.Cast<ListViewItem>()
+                .Select(item => (item, ThumbnailIndexKeyForItem(item))));
+
     private FolderCountContext? activeFolderCountContext;
 
     private sealed class FolderCountContext
@@ -1787,6 +1848,7 @@ public sealed class AudioListView : UserControl
             suppressAudioListSelection = false;
         }
 
+        RebuildThumbnailItemIndex();
         selectedLibrarySource = audioListView.SelectedItems.Count > 0
             ? audioListView.SelectedItems[0].Tag as AudioSourceInfo
             : null;
@@ -1873,6 +1935,7 @@ public sealed class AudioListView : UserControl
                     pendingThumbnailStateRefreshes.Remove(source.ResolvedPath);
                     var exists = File.Exists(source.ResolvedPath);
                     RefreshThumbnailFileState(source, exists);
+                    RebuildThumbnailItemIndex();
                     InvalidateThumbnailRows(source.ResolvedPath);
                 });
             }
@@ -1936,16 +1999,18 @@ public sealed class AudioListView : UserControl
         e.Graphics.DrawString(text, e.Item!.ListView!.Font, brush, e.Bounds, format);
     }
 
-    private static void DrawWaveformPeaks(DrawListViewSubItemEventArgs e, IReadOnlyList<WaveformPeak> peaks)
+    // サムネイル描画用ペン。描画のたびに生成せずフィールドで保持し、Dispose で破棄する。
+    private readonly Pen waveformThumbnailPen = new(UiTheme.ThumbnailWaveformColor);
+    private readonly Pen waveformThumbnailCenterPen = new(UiTheme.ThumbnailCenterLineColor);
+
+    private void DrawWaveformPeaks(DrawListViewSubItemEventArgs e, IReadOnlyList<WaveformPeak> peaks)
     {
         if (peaks.Count == 0 || e.Bounds.Width < 4 || e.Bounds.Height < 4)
             return;
 
         var center = e.Bounds.Top + e.Bounds.Height / 2;
         var amplitude = Math.Max(1, e.Bounds.Height / 2 - 3);
-        using var pen = new Pen(Color.FromArgb(110, 165, 225));
-        using var centerPen = new Pen(Color.FromArgb(70, 130, 140, 160));
-        e.Graphics.DrawLine(centerPen, e.Bounds.Left + 2, center, e.Bounds.Right - 2, center);
+        e.Graphics.DrawLine(waveformThumbnailCenterPen, e.Bounds.Left + 2, center, e.Bounds.Right - 2, center);
         var drawableWidth = Math.Max(1, e.Bounds.Width - 4);
         for (var index = 0; index < peaks.Count; index++)
         {
@@ -1954,7 +2019,7 @@ public sealed class AudioListView : UserControl
             var minimum = Math.Clamp(peaks[index].Minimum, -1f, 1f);
             var top = center - (int)Math.Round(maximum * amplitude);
             var bottom = center - (int)Math.Round(minimum * amplitude);
-            e.Graphics.DrawLine(pen, x, top, x, bottom);
+            e.Graphics.DrawLine(waveformThumbnailPen, x, top, x, bottom);
         }
     }
 
@@ -2066,6 +2131,7 @@ public sealed class AudioListView : UserControl
 
     private void RefreshThumbnailStatesForPath(string normalizedPath)
     {
+        // 表示外の音源も対象とするため、表示行だけの索引では代替できず走査のままにする。
         foreach (var source in session.Project.AudioSources)
         {
             if (string.IsNullOrWhiteSpace(source.ResolvedPath))
@@ -2076,11 +2142,13 @@ public sealed class AudioListView : UserControl
 
             RefreshThumbnailFileState(source, File.Exists(source.ResolvedPath));
         }
+
+        RebuildThumbnailItemIndex();
     }
 
     private void UpdateWaveformTooltipsForPath(string normalizedPath)
     {
-        foreach (ListViewItem item in audioListView.Items)
+        foreach (var item in LookupThumbnailIndex(thumbnailItemIndex, normalizedPath))
         {
             if (item.Tag is AudioSourceInfo source
                 && !string.IsNullOrWhiteSpace(source.ResolvedPath)
@@ -2095,17 +2163,8 @@ public sealed class AudioListView : UserControl
     private void InvalidateThumbnailRows(string path)
     {
         var invalidated = false;
-        foreach (ListViewItem item in audioListView.Items)
+        foreach (var item in LookupThumbnailIndex(thumbnailItemIndex, path))
         {
-            if (item.Tag is not AudioSourceInfo source || string.IsNullOrWhiteSpace(source.ResolvedPath))
-                continue;
-
-            var matches = thumbnailFileStates.TryGetValue(source.ResolvedPath, out var state)
-                ? string.Equals(state.NormalizedPath, path, StringComparison.OrdinalIgnoreCase)
-                : string.Equals(source.ResolvedPath, path, StringComparison.OrdinalIgnoreCase);
-            if (!matches)
-                continue;
-
             var bounds = item.Bounds;
             if (bounds.Width > 0 && bounds.Height > 0)
             {
