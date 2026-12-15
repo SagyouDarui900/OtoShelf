@@ -46,7 +46,7 @@ public sealed class SplitterLayoutTests
     {
         Assert.Equal(
             expected,
-            AudioListView.ClampSplitterDistance(desiredDistance, totalSize, splitterWidth, panel1MinSize, panel2MinSize));
+            AudioListSplitterLayout.ClampSplitterDistance(desiredDistance, totalSize, splitterWidth, panel1MinSize, panel2MinSize));
     }
 
     [Fact]
@@ -56,19 +56,19 @@ public sealed class SplitterLayoutTests
         // 有効範囲 [160, 717] の内側なので 295。
         Assert.Equal(
             295,
-            AudioListView.ResolveSplitterDistance(null, 1285, 4, 160, 564, AudioListView.DefaultFolderRatio));
+            AudioListSplitterLayout.ResolveSplitterDistance(null, 1285, 4, 160, 564, AudioListSplitterLayout.DefaultFolderRatio));
 
         // 一覧: 内側の全体 986。利用可能幅 982。982 * 42 / 77 = 535.63… → 536。
         // 有効範囲は [320, 986 - 4 - 240 = 742] なので 536。
         Assert.Equal(
             536,
-            AudioListView.ResolveSplitterDistance(null, 986, 4, 320, 240, AudioListView.DefaultListRatio));
+            AudioListSplitterLayout.ResolveSplitterDistance(null, 986, 4, 320, 240, AudioListSplitterLayout.DefaultListRatio));
 
         // フォルダー（小さい全体）: 996 * 23 / 100 = 229.08 → 229。
         // 有効範囲は [160, 1000 - 4 - 564 = 432] なので 229。
         Assert.Equal(
             229,
-            AudioListView.ResolveSplitterDistance(null, 1000, 4, 160, 564, AudioListView.DefaultFolderRatio));
+            AudioListSplitterLayout.ResolveSplitterDistance(null, 1000, 4, 160, 564, AudioListSplitterLayout.DefaultFolderRatio));
     }
 
     [Fact]
@@ -77,27 +77,27 @@ public sealed class SplitterLayoutTests
         // 保存値が有効範囲 [160, 717] の内側ならそのまま使う。
         Assert.Equal(
             400,
-            AudioListView.ResolveSplitterDistance(400, 1285, 4, 160, 564, AudioListView.DefaultFolderRatio));
+            AudioListSplitterLayout.ResolveSplitterDistance(400, 1285, 4, 160, 564, AudioListSplitterLayout.DefaultFolderRatio));
         // 保存値が大きすぎる場合は上限 717 へ寄る。
         Assert.Equal(
             717,
-            AudioListView.ResolveSplitterDistance(900, 1285, 4, 160, 564, AudioListView.DefaultFolderRatio));
+            AudioListSplitterLayout.ResolveSplitterDistance(900, 1285, 4, 160, 564, AudioListSplitterLayout.DefaultFolderRatio));
         // 保存値が小さすぎる場合は下限 160 へ寄る。
         Assert.Equal(
             160,
-            AudioListView.ResolveSplitterDistance(50, 1285, 4, 160, 564, AudioListView.DefaultFolderRatio));
+            AudioListSplitterLayout.ResolveSplitterDistance(50, 1285, 4, 160, 564, AudioListSplitterLayout.DefaultFolderRatio));
 
         // 保存値なし・全体が小さい: 596 * 23 / 100 = 137.08 → 137。
         // 上限 = 600 - 4 - 564 = 32 で下限 160 を下回るため 160（Panel1 最小値を優先）。
         Assert.Equal(
             160,
-            AudioListView.ResolveSplitterDistance(null, 600, 4, 160, 564, AudioListView.DefaultFolderRatio));
+            AudioListSplitterLayout.ResolveSplitterDistance(null, 600, 4, 160, 564, AudioListSplitterLayout.DefaultFolderRatio));
 
         // 一覧・全体が小さい: 396 * 42 / 77 = 216。
         // 上限 = 400 - 4 - 240 = 156 で下限 320 を下回るため 320。
         Assert.Equal(
             320,
-            AudioListView.ResolveSplitterDistance(null, 400, 4, 320, 240, AudioListView.DefaultListRatio));
+            AudioListSplitterLayout.ResolveSplitterDistance(null, 400, 4, 320, 240, AudioListSplitterLayout.DefaultListRatio));
     }
 
     [Fact]
@@ -106,16 +106,16 @@ public sealed class SplitterLayoutTests
         // 全体 1285（ウィンドウ幅 1400 からナビゲーション 115 を引いた幅）での初期幅。
         // フォルダー 295、内側全体 1285 - 295 - 4 = 986、一覧 536、
         // プレビュー 986 - 4 - 536 = 446。合計 295 + 4 + 536 + 4 + 446 = 1285。
-        var folder = AudioListView.ResolveSplitterDistance(
-            null, 1285, AudioListView.AudioListSplitterWidth,
-            AudioListView.FolderPaneMinSize, AudioListView.OuterPanel2MinSize(previewCollapsed: false),
-            AudioListView.DefaultFolderRatio);
-        var innerTotal = 1285 - folder - AudioListView.AudioListSplitterWidth;
-        var list = AudioListView.ResolveSplitterDistance(
-            null, innerTotal, AudioListView.AudioListSplitterWidth,
-            AudioListView.ListPaneMinSize, AudioListView.PreviewPaneMinSize,
-            AudioListView.DefaultListRatio);
-        var preview = innerTotal - AudioListView.AudioListSplitterWidth - list;
+        var folder = AudioListSplitterLayout.ResolveSplitterDistance(
+            null, 1285, AudioListSplitterLayout.AudioListSplitterWidth,
+            AudioListSplitterLayout.FolderPaneMinSize, AudioListSplitterLayout.OuterPanel2MinSize(previewCollapsed: false),
+            AudioListSplitterLayout.DefaultFolderRatio);
+        var innerTotal = 1285 - folder - AudioListSplitterLayout.AudioListSplitterWidth;
+        var list = AudioListSplitterLayout.ResolveSplitterDistance(
+            null, innerTotal, AudioListSplitterLayout.AudioListSplitterWidth,
+            AudioListSplitterLayout.ListPaneMinSize, AudioListSplitterLayout.PreviewPaneMinSize,
+            AudioListSplitterLayout.DefaultListRatio);
+        var preview = innerTotal - AudioListSplitterLayout.AudioListSplitterWidth - list;
 
         Assert.Equal(295, folder);
         Assert.Equal(536, list);
@@ -131,69 +131,69 @@ public sealed class SplitterLayoutTests
     public void RatioFromDistanceMatchesHandCalculation()
     {
         // 利用可能幅は全体からスプリッター幅 4 を引いた値である。
-        Assert.Equal(600.0 / 1281.0, AudioListView.RatioFromDistance(600, 1285, 4), 10);
-        Assert.Equal(536.0 / 982.0, AudioListView.RatioFromDistance(536, 986, 4), 10);
+        Assert.Equal(600.0 / 1281.0, AudioListSplitterLayout.RatioFromDistance(600, 1285, 4), 10);
+        Assert.Equal(536.0 / 982.0, AudioListSplitterLayout.RatioFromDistance(536, 986, 4), 10);
         // 範囲外の位置は [0, 1] へ寄せる。
-        Assert.Equal(0.0, AudioListView.RatioFromDistance(-10, 1285, 4), 10);
-        Assert.Equal(1.0, AudioListView.RatioFromDistance(2000, 1285, 4), 10);
+        Assert.Equal(0.0, AudioListSplitterLayout.RatioFromDistance(-10, 1285, 4), 10);
+        Assert.Equal(1.0, AudioListSplitterLayout.RatioFromDistance(2000, 1285, 4), 10);
         // 利用可能幅が無い場合は 0。
-        Assert.Equal(0.0, AudioListView.RatioFromDistance(100, 4, 4), 10);
-        Assert.Equal(0.0, AudioListView.RatioFromDistance(100, 0, 4), 10);
+        Assert.Equal(0.0, AudioListSplitterLayout.RatioFromDistance(100, 4, 4), 10);
+        Assert.Equal(0.0, AudioListSplitterLayout.RatioFromDistance(100, 0, 4), 10);
     }
 
     [Fact]
     public void DesiredRatioRestoresPositionAfterClampOnShrink()
     {
         // フォルダーを全体 1285 で 600 へドラッグした場合の希望比率は 600 / 1281。
-        var folderRatio = AudioListView.RatioFromDistance(600, 1285, 4);
-        Assert.Equal(600, AudioListView.DesiredDistanceFromRatio(folderRatio, 1285, 4));
-        Assert.Equal(600, AudioListView.DisplayDistanceFromRatio(folderRatio, 1285, 4, 160, 564));
+        var folderRatio = AudioListSplitterLayout.RatioFromDistance(600, 1285, 4);
+        Assert.Equal(600, AudioListSplitterLayout.DesiredDistanceFromRatio(folderRatio, 1285, 4));
+        Assert.Equal(600, AudioListSplitterLayout.DisplayDistanceFromRatio(folderRatio, 1285, 4, 160, 564));
 
         // 全体 800 へ縮小: 希望位置 = 796 * 600 / 1281 = 372.83… → 373。
         // 表示位置は上限 800 - 4 - 564 = 232 へ寄せられる。
         // 保存するのは希望位置 373 であり、表示位置 232 で上書きしない。
-        Assert.Equal(373, AudioListView.DesiredDistanceFromRatio(folderRatio, 800, 4));
-        Assert.Equal(232, AudioListView.DisplayDistanceFromRatio(folderRatio, 800, 4, 160, 564));
+        Assert.Equal(373, AudioListSplitterLayout.DesiredDistanceFromRatio(folderRatio, 800, 4));
+        Assert.Equal(232, AudioListSplitterLayout.DisplayDistanceFromRatio(folderRatio, 800, 4, 160, 564));
 
         // 全体 1285 へ戻すと希望位置 600 へ復帰する。
-        Assert.Equal(600, AudioListView.DisplayDistanceFromRatio(folderRatio, 1285, 4, 160, 564));
+        Assert.Equal(600, AudioListSplitterLayout.DisplayDistanceFromRatio(folderRatio, 1285, 4, 160, 564));
 
         // 一覧を全体 986 で 536 とした場合の希望比率は 536 / 982。
-        var listRatio = AudioListView.RatioFromDistance(536, 986, 4);
+        var listRatio = AudioListSplitterLayout.RatioFromDistance(536, 986, 4);
         // 全体 700: 希望位置 = 696 * 536 / 982 = 379.89… → 380。有効範囲 [320, 456] の内側。
-        Assert.Equal(380, AudioListView.DisplayDistanceFromRatio(listRatio, 700, 4, 320, 240));
-        Assert.Equal(536, AudioListView.DisplayDistanceFromRatio(listRatio, 986, 4, 320, 240));
+        Assert.Equal(380, AudioListSplitterLayout.DisplayDistanceFromRatio(listRatio, 700, 4, 320, 240));
+        Assert.Equal(536, AudioListSplitterLayout.DisplayDistanceFromRatio(listRatio, 986, 4, 320, 240));
 
         // 既定比率 42/77 で全体 567 へ縮小: 希望位置 = 563 * 42 / 77 = 307.09… → 307。
         // 表示位置は下限 320 へ寄せられる。全体 986 へ戻すと 536 へ復帰する。
-        Assert.Equal(307, AudioListView.DesiredDistanceFromRatio(AudioListView.DefaultListRatio, 567, 4));
-        Assert.Equal(320, AudioListView.DisplayDistanceFromRatio(AudioListView.DefaultListRatio, 567, 4, 320, 240));
-        Assert.Equal(536, AudioListView.DisplayDistanceFromRatio(AudioListView.DefaultListRatio, 986, 4, 320, 240));
+        Assert.Equal(307, AudioListSplitterLayout.DesiredDistanceFromRatio(AudioListSplitterLayout.DefaultListRatio, 567, 4));
+        Assert.Equal(320, AudioListSplitterLayout.DisplayDistanceFromRatio(AudioListSplitterLayout.DefaultListRatio, 567, 4, 320, 240));
+        Assert.Equal(536, AudioListSplitterLayout.DisplayDistanceFromRatio(AudioListSplitterLayout.DefaultListRatio, 986, 4, 320, 240));
     }
 
     [Fact]
     public void InitialDesiredRatioUsesSavedDistanceOrDefault()
     {
-        Assert.Equal(0.23, AudioListView.InitialDesiredRatio(null, 1285, 4, AudioListView.DefaultFolderRatio), 10);
+        Assert.Equal(0.23, AudioListSplitterLayout.InitialDesiredRatio(null, 1285, 4, AudioListSplitterLayout.DefaultFolderRatio), 10);
         Assert.Equal(
             300.0 / 1281.0,
-            AudioListView.InitialDesiredRatio(300, 1285, 4, AudioListView.DefaultFolderRatio),
+            AudioListSplitterLayout.InitialDesiredRatio(300, 1285, 4, AudioListSplitterLayout.DefaultFolderRatio),
             10);
         // 保存値 300 は有効範囲 [160, 717] の内側なので表示位置も 300。
         Assert.Equal(
             300,
-            AudioListView.DisplayDistanceFromRatio(
-                AudioListView.InitialDesiredRatio(300, 1285, 4, AudioListView.DefaultFolderRatio),
+            AudioListSplitterLayout.DisplayDistanceFromRatio(
+                AudioListSplitterLayout.InitialDesiredRatio(300, 1285, 4, AudioListSplitterLayout.DefaultFolderRatio),
                 1285, 4, 160, 564));
         // 保存値 900 は上限 717 へ寄せて表示するが、希望比率は 900 / 1281 のまま保持する。
         Assert.Equal(
             900.0 / 1281.0,
-            AudioListView.InitialDesiredRatio(900, 1285, 4, AudioListView.DefaultFolderRatio),
+            AudioListSplitterLayout.InitialDesiredRatio(900, 1285, 4, AudioListSplitterLayout.DefaultFolderRatio),
             10);
         Assert.Equal(
             717,
-            AudioListView.DisplayDistanceFromRatio(
-                AudioListView.InitialDesiredRatio(900, 1285, 4, AudioListView.DefaultFolderRatio),
+            AudioListSplitterLayout.DisplayDistanceFromRatio(
+                AudioListSplitterLayout.InitialDesiredRatio(900, 1285, 4, AudioListSplitterLayout.DefaultFolderRatio),
                 1285, 4, 160, 564));
     }
 
@@ -201,9 +201,9 @@ public sealed class SplitterLayoutTests
     public void OuterPanel2MinSizeDependsOnPreviewCollapse()
     {
         // 展開時: 一覧 320 + スプリッター 4 + プレビュー 240 = 564。
-        Assert.Equal(564, AudioListView.OuterPanel2MinSize(previewCollapsed: false));
+        Assert.Equal(564, AudioListSplitterLayout.OuterPanel2MinSize(previewCollapsed: false));
         // 折りたたみ時: 一覧分だけの 320。
-        Assert.Equal(320, AudioListView.OuterPanel2MinSize(previewCollapsed: true));
+        Assert.Equal(320, AudioListSplitterLayout.OuterPanel2MinSize(previewCollapsed: true));
     }
 
     [Fact]
@@ -436,12 +436,123 @@ public sealed class SplitterLayoutTests
 
             var outer = view.Controls.OfType<SplitContainer>().Single();
             var inner = outer.Panel2.Controls.OfType<SplitContainer>().Single();
-            Assert.True(outer.Panel1MinSize < AudioListView.FolderPaneMinSize);
+            Assert.True(outer.Panel1MinSize < AudioListSplitterLayout.FolderPaneMinSize);
             Assert.False(inner.Panel2Collapsed);
 
             host.Hide();
         });
     }
+
+    [Fact]
+    public void SplitterLayoutConstantsMatchPreviousValues()
+    {
+        // 分離前の AudioListView の定数値と一致すること。
+        Assert.Equal(4, AudioListSplitterLayout.AudioListSplitterWidth);
+        Assert.Equal(160, AudioListSplitterLayout.FolderPaneMinSize);
+        Assert.Equal(320, AudioListSplitterLayout.ListPaneMinSize);
+        Assert.Equal(240, AudioListSplitterLayout.PreviewPaneMinSize);
+        Assert.Equal(23.0 / 100.0, AudioListSplitterLayout.DefaultFolderRatio, 12);
+        Assert.Equal(42.0 / 77.0, AudioListSplitterLayout.DefaultListRatio, 12);
+    }
+
+    [Fact]
+    public void SplitterLayoutFunctionsMatchReferenceImplementationAcrossGrid()
+    {
+        // 仕様から独立に書いた参照実装と、入力格子全体で同値であること。
+        int[] totals = [-10, 0, 4, 100, 400, 567, 700, 986, 1285, 2000];
+        int[] distances = [-10, 0, 50, 160, 295, 536, 900, 2000];
+        int[] widths = [-1, 0, 4, 8];
+        (int Min1, int Min2)[] mins = [(160, 564), (320, 240), (0, 0), (-5, 100)];
+        double[] ratios = [-0.5, 0.0, 0.23, 42.0 / 77.0, 1.0, 1.5];
+
+        foreach (var total in totals)
+        foreach (var width in widths)
+        {
+            foreach (var distance in distances)
+            {
+                Assert.Equal(
+                    ReferenceRatioFromDistance(distance, total, width),
+                    AudioListSplitterLayout.RatioFromDistance(distance, total, width),
+                    12);
+                foreach (var (min1, min2) in mins)
+                {
+                    Assert.Equal(
+                        ReferenceClamp(distance, total, width, min1, min2),
+                        AudioListSplitterLayout.ClampSplitterDistance(distance, total, width, min1, min2));
+                }
+            }
+
+            foreach (var ratio in ratios)
+            {
+                Assert.Equal(
+                    ReferenceDesired(ratio, total, width),
+                    AudioListSplitterLayout.DesiredDistanceFromRatio(ratio, total, width));
+                Assert.Equal(
+                    ReferenceInitialRatio(null, total, width, ratio),
+                    AudioListSplitterLayout.InitialDesiredRatio(null, total, width, ratio),
+                    12);
+                foreach (var (min1, min2) in mins)
+                {
+                    Assert.Equal(
+                        ReferenceDisplay(ratio, total, width, min1, min2),
+                        AudioListSplitterLayout.DisplayDistanceFromRatio(ratio, total, width, min1, min2));
+                    Assert.Equal(
+                        ReferenceResolve(null, total, width, min1, min2, ratio),
+                        AudioListSplitterLayout.ResolveSplitterDistance(null, total, width, min1, min2, ratio));
+                    Assert.Equal(
+                        ReferenceResolve(300, total, width, min1, min2, ratio),
+                        AudioListSplitterLayout.ResolveSplitterDistance(300, total, width, min1, min2, ratio));
+                }
+            }
+        }
+
+        Assert.Equal(320, AudioListSplitterLayout.OuterPanel2MinSize(previewCollapsed: true));
+        Assert.Equal(564, AudioListSplitterLayout.OuterPanel2MinSize(previewCollapsed: false));
+    }
+
+    private static int ReferenceClamp(int desired, int total, int width, int min1, int min2)
+    {
+        var w = width < 0 ? 0 : width;
+        var lo = min1 < 0 ? 0 : min1;
+        var m2 = min2 < 0 ? 0 : min2;
+        var hi = total - w - m2;
+        if (hi < lo)
+            return lo;
+        if (desired < lo)
+            return lo;
+        return desired > hi ? hi : desired;
+    }
+
+    private static double ReferenceRatioFromDistance(int distance, int total, int width)
+    {
+        var available = total - (width < 0 ? 0 : width);
+        if (available <= 0)
+            return 0.0;
+        var ratio = distance / (double)available;
+        if (ratio < 0.0)
+            return 0.0;
+        return ratio > 1.0 ? 1.0 : ratio;
+    }
+
+    private static int ReferenceDesired(double ratio, int total, int width)
+    {
+        var clampedRatio = ratio < 0.0 ? 0.0 : ratio > 1.0 ? 1.0 : ratio;
+        var available = total - (width < 0 ? 0 : width);
+        if (available < 0)
+            available = 0;
+        return (int)Math.Round(available * clampedRatio, MidpointRounding.AwayFromZero);
+    }
+
+    private static int ReferenceDisplay(double ratio, int total, int width, int min1, int min2) =>
+        ReferenceClamp(ReferenceDesired(ratio, total, width), total, width, min1, min2);
+
+    private static double ReferenceInitialRatio(int? saved, int total, int width, double defaultRatio) =>
+        saved is { } value
+            ? ReferenceRatioFromDistance(value, total, width)
+            : defaultRatio < 0.0 ? 0.0 : defaultRatio > 1.0 ? 1.0 : defaultRatio;
+
+    private static int ReferenceResolve(int? saved, int total, int width, int min1, int min2, double defaultRatio) =>
+        ReferenceDisplay(ReferenceInitialRatio(saved, total, width, defaultRatio), total, width, min1, min2);
 
     private static void RunSta(Action action)
     {

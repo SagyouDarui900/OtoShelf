@@ -191,7 +191,7 @@ public sealed class AudioListView : UserControl
         {
             Dock = DockStyle.Fill,
             Orientation = Orientation.Vertical,
-            SplitterWidth = AudioListSplitterWidth,
+            SplitterWidth = AudioListSplitterLayout.AudioListSplitterWidth,
             FixedPanel = FixedPanel.Panel1,
             BackColor = UiTheme.GridLine
         };
@@ -202,7 +202,7 @@ public sealed class AudioListView : UserControl
         {
             Dock = DockStyle.Fill,
             Orientation = Orientation.Vertical,
-            SplitterWidth = AudioListSplitterWidth,
+            SplitterWidth = AudioListSplitterLayout.AudioListSplitterWidth,
             FixedPanel = FixedPanel.Panel1,
             BackColor = UiTheme.GridLine
         };
@@ -237,116 +237,6 @@ public sealed class AudioListView : UserControl
         ApplyAudioListPreviewCollapseState();
         TryInitializeSplitters();
     }
-
-    internal const int AudioListSplitterWidth = 4;
-    internal const int FolderPaneMinSize = 160;
-    internal const int ListPaneMinSize = 320;
-    internal const int PreviewPaneMinSize = 240;
-
-    // 従来の TableLayoutPanel の比率（23/42/35）から導いた初期比率。
-    // フォルダーは全体の 23%、一覧は内側（42+35）のうち 42/77。
-    internal const double DefaultFolderRatio = 23.0 / 100.0;
-    internal const double DefaultListRatio = 42.0 / 77.0;
-
-    /// <summary>
-    /// SplitterDistance の候補を有効範囲へ寄せる。
-    /// 有効範囲は [panel1MinSize, totalSize - splitterWidth - panel2MinSize]。
-    /// 全体が小さく上限が下限を下回る場合は panel1MinSize を優先し、
-    /// Panel2 側が最小値を下回ることを許容する（呼び出し側は十分な幅がある場合だけ適用する）。
-    /// </summary>
-    internal static int ClampSplitterDistance(
-        int desiredDistance,
-        int totalSize,
-        int splitterWidth,
-        int panel1MinSize,
-        int panel2MinSize)
-    {
-        var effectiveSplitterWidth = Math.Max(0, splitterWidth);
-        var effectivePanel1MinSize = Math.Max(0, panel1MinSize);
-        var effectivePanel2MinSize = Math.Max(0, panel2MinSize);
-        var maxDistance = totalSize - effectiveSplitterWidth - effectivePanel2MinSize;
-        if (maxDistance < effectivePanel1MinSize)
-            return effectivePanel1MinSize;
-        return Math.Clamp(desiredDistance, effectivePanel1MinSize, maxDistance);
-    }
-
-    /// <summary>
-    /// 位置から希望比率を求める。比率はスプリッター幅を除いた利用可能幅に対する
-    /// Panel1 幅の割合で、[0, 1] へ寄せる。利用可能幅が無い場合は 0 を返す。
-    /// </summary>
-    internal static double RatioFromDistance(int distance, int totalSize, int splitterWidth)
-    {
-        var available = totalSize - Math.Max(0, splitterWidth);
-        if (available <= 0)
-            return 0.0;
-        return Math.Clamp(distance / (double)available, 0.0, 1.0);
-    }
-
-    /// <summary>
-    /// 希望比率から希望位置（クランプ前）を求める。
-    /// 利用可能幅へ比率を掛け、四捨五入（AwayFromZero）する。
-    /// 保存するのはこの希望位置であり、クランプ後の表示位置ではない。
-    /// </summary>
-    internal static int DesiredDistanceFromRatio(double desiredRatio, int totalSize, int splitterWidth) =>
-        (int)Math.Round(
-            Math.Max(0, totalSize - Math.Max(0, splitterWidth)) * Math.Clamp(desiredRatio, 0.0, 1.0),
-            MidpointRounding.AwayFromZero);
-
-    /// <summary>希望比率から表示位置（クランプ後）を求める。</summary>
-    internal static int DisplayDistanceFromRatio(
-        double desiredRatio,
-        int totalSize,
-        int splitterWidth,
-        int panel1MinSize,
-        int panel2MinSize) =>
-        ClampSplitterDistance(
-            DesiredDistanceFromRatio(desiredRatio, totalSize, splitterWidth),
-            totalSize,
-            splitterWidth,
-            panel1MinSize,
-            panel2MinSize);
-
-    /// <summary>
-    /// 初期化時の希望比率。保存値があれば現在の全体幅に対する比率へ換算し、
-    /// 無ければ既定比率を使う。保存値は希望位置（絶対値）として保存されているため、
-    /// ウィンドウサイズが保存時と同じ場合は元の比率がそのまま復元される。
-    /// </summary>
-    internal static double InitialDesiredRatio(
-        int? savedDistance,
-        int totalSize,
-        int splitterWidth,
-        double defaultRatio) =>
-        savedDistance is { } saved
-            ? RatioFromDistance(saved, totalSize, splitterWidth)
-            : Math.Clamp(defaultRatio, 0.0, 1.0);
-
-    /// <summary>
-    /// 保存値または既定比率から初期表示位置を返す。
-    /// 希望比率を経由するため、保存値が有効範囲の外にある場合も
-    /// クランプ結果は保存値を直接クランプした場合と一致する。
-    /// </summary>
-    internal static int ResolveSplitterDistance(
-        int? savedDistance,
-        int totalSize,
-        int splitterWidth,
-        int panel1MinSize,
-        int panel2MinSize,
-        double defaultPanel1Ratio) =>
-        DisplayDistanceFromRatio(
-            InitialDesiredRatio(savedDistance, totalSize, splitterWidth, defaultPanel1Ratio),
-            totalSize,
-            splitterWidth,
-            panel1MinSize,
-            panel2MinSize);
-
-    /// <summary>
-    /// 外側 SplitContainer の Panel2（内側全体）の最小幅。
-    /// プレビュー折りたたみ時は一覧分だけ、展開時は一覧+スプリッター+プレビュー分。
-    /// </summary>
-    internal static int OuterPanel2MinSize(bool previewCollapsed) =>
-        previewCollapsed
-            ? ListPaneMinSize
-            : ListPaneMinSize + AudioListSplitterWidth + PreviewPaneMinSize;
 
     // 列ごとの基準幅（フォント9pt時）。列の追加順に並ぶ。
     private readonly List<int> columnBaseWidths = [];
@@ -996,9 +886,9 @@ public sealed class AudioListView : UserControl
 
     private bool applyingSplitterLayout;
 
-    private double desiredFolderRatio = DefaultFolderRatio;
+    private double desiredFolderRatio = AudioListSplitterLayout.DefaultFolderRatio;
 
-    private double desiredPreviewRatio = DefaultListRatio;
+    private double desiredPreviewRatio = AudioListSplitterLayout.DefaultListRatio;
 
     private Panel? audioPreviewPane;
 
@@ -1273,7 +1163,7 @@ public sealed class AudioListView : UserControl
                 // 下げた後は、展開時の最小値で寄せられていたフォルダー位置を希望比率へ戻す。
                 if (folderSplitterInitialized && audioListOuterSplitter is not null)
                 {
-                    audioListOuterSplitter.Panel2MinSize = ListPaneMinSize;
+                    audioListOuterSplitter.Panel2MinSize = AudioListSplitterLayout.ListPaneMinSize;
                     ApplyDesiredFolderDistance();
                 }
             }
@@ -1303,17 +1193,17 @@ public sealed class AudioListView : UserControl
         if (audioListOuterSplitter is null || !folderSplitterInitialized)
             return;
 
-        var panel2MinSize = OuterPanel2MinSize(previewCollapsed: false);
+        var panel2MinSize = AudioListSplitterLayout.OuterPanel2MinSize(previewCollapsed: false);
         if (audioListOuterSplitter.Panel2MinSize == panel2MinSize)
             return;
-        if (audioListOuterSplitter.Width < FolderPaneMinSize + AudioListSplitterWidth + panel2MinSize)
+        if (audioListOuterSplitter.Width < AudioListSplitterLayout.FolderPaneMinSize + AudioListSplitterLayout.AudioListSplitterWidth + panel2MinSize)
             return;
 
-        var target = DisplayDistanceFromRatio(
+        var target = AudioListSplitterLayout.DisplayDistanceFromRatio(
             desiredFolderRatio,
             audioListOuterSplitter.Width,
-            AudioListSplitterWidth,
-            FolderPaneMinSize,
+            AudioListSplitterLayout.AudioListSplitterWidth,
+            AudioListSplitterLayout.FolderPaneMinSize,
             panel2MinSize);
         applyingSplitterLayout = true;
         try
@@ -1361,19 +1251,19 @@ public sealed class AudioListView : UserControl
         if (audioListOuterSplitter is null || !folderSplitterInitialized)
             return;
         if (audioListOuterSplitter.Width
-            < audioListOuterSplitter.Panel1MinSize + AudioListSplitterWidth + audioListOuterSplitter.Panel2MinSize)
+            < audioListOuterSplitter.Panel1MinSize + AudioListSplitterLayout.AudioListSplitterWidth + audioListOuterSplitter.Panel2MinSize)
             return;
 
-        var display = DisplayDistanceFromRatio(
+        var display = AudioListSplitterLayout.DisplayDistanceFromRatio(
             desiredFolderRatio,
             audioListOuterSplitter.Width,
-            AudioListSplitterWidth,
+            AudioListSplitterLayout.AudioListSplitterWidth,
             audioListOuterSplitter.Panel1MinSize,
             audioListOuterSplitter.Panel2MinSize);
-        session.Settings.AudioListFolderSplitterDistance = DesiredDistanceFromRatio(
+        session.Settings.AudioListFolderSplitterDistance = AudioListSplitterLayout.DesiredDistanceFromRatio(
             desiredFolderRatio,
             audioListOuterSplitter.Width,
-            AudioListSplitterWidth);
+            AudioListSplitterLayout.AudioListSplitterWidth);
         if (display == audioListOuterSplitter.SplitterDistance)
             return;
 
@@ -1398,19 +1288,19 @@ public sealed class AudioListView : UserControl
             || audioListInnerSplitter.Panel2Collapsed)
             return;
         if (audioListInnerSplitter.Width
-            < audioListInnerSplitter.Panel1MinSize + AudioListSplitterWidth + audioListInnerSplitter.Panel2MinSize)
+            < audioListInnerSplitter.Panel1MinSize + AudioListSplitterLayout.AudioListSplitterWidth + audioListInnerSplitter.Panel2MinSize)
             return;
 
-        var display = DisplayDistanceFromRatio(
+        var display = AudioListSplitterLayout.DisplayDistanceFromRatio(
             desiredPreviewRatio,
             audioListInnerSplitter.Width,
-            AudioListSplitterWidth,
+            AudioListSplitterLayout.AudioListSplitterWidth,
             audioListInnerSplitter.Panel1MinSize,
             audioListInnerSplitter.Panel2MinSize);
-        session.Settings.AudioListPreviewSplitterDistance = DesiredDistanceFromRatio(
+        session.Settings.AudioListPreviewSplitterDistance = AudioListSplitterLayout.DesiredDistanceFromRatio(
             desiredPreviewRatio,
             audioListInnerSplitter.Width,
-            AudioListSplitterWidth);
+            AudioListSplitterLayout.AudioListSplitterWidth);
         if (display == audioListInnerSplitter.SplitterDistance)
             return;
 
@@ -1447,20 +1337,20 @@ public sealed class AudioListView : UserControl
         if (folderSplitterInitialized || audioListOuterSplitter is null)
             return;
 
-        var panel2MinSize = OuterPanel2MinSize(session.Settings.CollapseAudioPreviewPane);
-        if (audioListOuterSplitter.Width < FolderPaneMinSize + AudioListSplitterWidth + panel2MinSize)
+        var panel2MinSize = AudioListSplitterLayout.OuterPanel2MinSize(session.Settings.CollapseAudioPreviewPane);
+        if (audioListOuterSplitter.Width < AudioListSplitterLayout.FolderPaneMinSize + AudioListSplitterLayout.AudioListSplitterWidth + panel2MinSize)
             return;
 
-        desiredFolderRatio = InitialDesiredRatio(
+        desiredFolderRatio = AudioListSplitterLayout.InitialDesiredRatio(
             session.Settings.AudioListFolderSplitterDistance,
             audioListOuterSplitter.Width,
-            AudioListSplitterWidth,
-            DefaultFolderRatio);
-        var target = DisplayDistanceFromRatio(
+            AudioListSplitterLayout.AudioListSplitterWidth,
+            AudioListSplitterLayout.DefaultFolderRatio);
+        var target = AudioListSplitterLayout.DisplayDistanceFromRatio(
             desiredFolderRatio,
             audioListOuterSplitter.Width,
-            AudioListSplitterWidth,
-            FolderPaneMinSize,
+            AudioListSplitterLayout.AudioListSplitterWidth,
+            AudioListSplitterLayout.FolderPaneMinSize,
             panel2MinSize);
         applyingSplitterLayout = true;
         try
@@ -1468,7 +1358,7 @@ public sealed class AudioListView : UserControl
             // 既定の最小値で位置を設定してから最小値を上げる。
             // 目標位置は新しい最小値の範囲内にあるため、どちらの順序でも例外にならない。
             audioListOuterSplitter.SplitterDistance = target;
-            audioListOuterSplitter.Panel1MinSize = FolderPaneMinSize;
+            audioListOuterSplitter.Panel1MinSize = AudioListSplitterLayout.FolderPaneMinSize;
             audioListOuterSplitter.Panel2MinSize = panel2MinSize;
         }
         finally
@@ -1487,26 +1377,26 @@ public sealed class AudioListView : UserControl
 
         // 外側の位置設定直後は内側の幅が未確定の場合があるため、レイアウトを確定させる。
         audioListOuterSplitter?.PerformLayout();
-        if (audioListInnerSplitter.Width < ListPaneMinSize + AudioListSplitterWidth + PreviewPaneMinSize)
+        if (audioListInnerSplitter.Width < AudioListSplitterLayout.ListPaneMinSize + AudioListSplitterLayout.AudioListSplitterWidth + AudioListSplitterLayout.PreviewPaneMinSize)
             return;
 
-        desiredPreviewRatio = InitialDesiredRatio(
+        desiredPreviewRatio = AudioListSplitterLayout.InitialDesiredRatio(
             session.Settings.AudioListPreviewSplitterDistance,
             audioListInnerSplitter.Width,
-            AudioListSplitterWidth,
-            DefaultListRatio);
-        var target = DisplayDistanceFromRatio(
+            AudioListSplitterLayout.AudioListSplitterWidth,
+            AudioListSplitterLayout.DefaultListRatio);
+        var target = AudioListSplitterLayout.DisplayDistanceFromRatio(
             desiredPreviewRatio,
             audioListInnerSplitter.Width,
-            AudioListSplitterWidth,
-            ListPaneMinSize,
-            PreviewPaneMinSize);
+            AudioListSplitterLayout.AudioListSplitterWidth,
+            AudioListSplitterLayout.ListPaneMinSize,
+            AudioListSplitterLayout.PreviewPaneMinSize);
         applyingSplitterLayout = true;
         try
         {
             audioListInnerSplitter.SplitterDistance = target;
-            audioListInnerSplitter.Panel1MinSize = ListPaneMinSize;
-            audioListInnerSplitter.Panel2MinSize = PreviewPaneMinSize;
+            audioListInnerSplitter.Panel1MinSize = AudioListSplitterLayout.ListPaneMinSize;
+            audioListInnerSplitter.Panel2MinSize = AudioListSplitterLayout.PreviewPaneMinSize;
         }
         finally
         {
@@ -1542,13 +1432,13 @@ public sealed class AudioListView : UserControl
     /// </summary>
     internal void RecordFolderSplitterDistance(int distance, int totalSize)
     {
-        desiredFolderRatio = RatioFromDistance(distance, totalSize, AudioListSplitterWidth);
+        desiredFolderRatio = AudioListSplitterLayout.RatioFromDistance(distance, totalSize, AudioListSplitterLayout.AudioListSplitterWidth);
         session.Settings.AudioListFolderSplitterDistance = distance;
     }
 
     internal void RecordPreviewSplitterDistance(int distance, int totalSize)
     {
-        desiredPreviewRatio = RatioFromDistance(distance, totalSize, AudioListSplitterWidth);
+        desiredPreviewRatio = AudioListSplitterLayout.RatioFromDistance(distance, totalSize, AudioListSplitterLayout.AudioListSplitterWidth);
         session.Settings.AudioListPreviewSplitterDistance = distance;
     }
 
