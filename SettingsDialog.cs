@@ -14,6 +14,9 @@ public sealed class SettingsDialog : Form
     private readonly CheckBox autoPlayTableBox = new() { Text = "Lyric Table 行選択時に自動試聴する", AutoSize = true };
     private readonly TextBox outputPathBox = new() { Dock = DockStyle.Fill };
     private readonly NumericUpDown marginMsBox = new() { Minimum = 0, Maximum = 1000, Increment = 10, Width = 80 };
+    private readonly NumericUpDown fadeMsBox = new() { Minimum = AppSettings.MinClipFadeMilliseconds, Maximum = AppSettings.MaxClipFadeMilliseconds, Increment = 1, Width = 80 };
+    private readonly CheckBox snapZeroCrossingBox = new() { Text = "切り出し境界をゼロクロスへ寄せる", AutoSize = true };
+    private readonly ComboBox outputBitsBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
     private readonly NumericUpDown uiFontSizeBox = new() { Minimum = 9, Maximum = 14, Increment = 0.5m, DecimalPlaces = 1, Width = 80 };
 
     public SettingsDialog(AppSettings current)
@@ -24,7 +27,7 @@ public sealed class SettingsDialog : Form
         Text = "設定";
         UiControlHelpers.ApplyAppIcon(this);
         Width = 540;
-        Height = 530;
+        Height = 620;
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -100,19 +103,53 @@ public sealed class SettingsDialog : Form
         marginMsBox.BorderStyle = BorderStyle.FixedSingle;
         outputLayout.Controls.Add(marginMsBox, 1, 3);
 
-        outputLayout.RowCount = 5;
+        outputLayout.RowCount = 8;
+        outputLayout.Controls.Add(new Label
+        {
+            Text = "両端フェード (ms)",
+            AutoSize = true,
+            ForeColor = UiTheme.TextMuted,
+            Padding = new Padding(0, 6, 8, 0)
+        }, 0, 4);
+        fadeMsBox.BackColor = UiTheme.InputBackground;
+        fadeMsBox.ForeColor = UiTheme.TextPrimary;
+        fadeMsBox.BorderStyle = BorderStyle.FixedSingle;
+        fadeMsBox.AccessibleName = "切り出しWAVの両端フェード長";
+        outputLayout.Controls.Add(fadeMsBox, 1, 4);
+
+        snapZeroCrossingBox.ForeColor = UiTheme.TextPrimary;
+        outputLayout.Controls.Add(snapZeroCrossingBox, 0, 5);
+        outputLayout.SetColumnSpan(snapZeroCrossingBox, 3);
+
+        outputLayout.Controls.Add(new Label
+        {
+            Text = "出力形式",
+            AutoSize = true,
+            ForeColor = UiTheme.TextMuted,
+            Padding = new Padding(0, 6, 8, 0)
+        }, 0, 6);
+        outputBitsBox.Items.AddRange([
+            new OutputBitsChoice(16, "16bit PCM"),
+            new OutputBitsChoice(24, "24bit PCM"),
+            new OutputBitsChoice(32, "32bit float")
+        ]);
+        outputBitsBox.BackColor = UiTheme.InputBackground;
+        outputBitsBox.ForeColor = UiTheme.TextPrimary;
+        outputBitsBox.AccessibleName = "切り出しWAVの出力形式";
+        outputLayout.Controls.Add(outputBitsBox, 1, 6);
+
         outputLayout.Controls.Add(new Label
         {
             Text = "UIフォントサイズ",
             AutoSize = true,
             ForeColor = UiTheme.TextMuted,
             Padding = new Padding(0, 6, 8, 0)
-        }, 0, 4);
+        }, 0, 7);
         uiFontSizeBox.BackColor = UiTheme.InputBackground;
         uiFontSizeBox.ForeColor = UiTheme.TextPrimary;
         uiFontSizeBox.BorderStyle = BorderStyle.FixedSingle;
         uiFontSizeBox.AccessibleName = "UIフォントサイズ";
-        outputLayout.Controls.Add(uiFontSizeBox, 1, 4);
+        outputLayout.Controls.Add(uiFontSizeBox, 1, 7);
         outputGroup.Controls.Add(outputLayout);
         layout.Controls.Add(outputGroup, 0, 2);
 
@@ -159,6 +196,9 @@ public sealed class SettingsDialog : Form
         autoPlayTableBox.Checked = settings.AutoPlayOnTableSelect;
         outputPathBox.Text = settings.WaveOutputPath;
         marginMsBox.Value = Math.Clamp(settings.ClipMarginMilliseconds, (int)marginMsBox.Minimum, (int)marginMsBox.Maximum);
+        fadeMsBox.Value = Math.Clamp(settings.ClipFadeMilliseconds, (int)fadeMsBox.Minimum, (int)fadeMsBox.Maximum);
+        snapZeroCrossingBox.Checked = settings.ClipSnapToZeroCrossing;
+        outputBitsBox.SelectedIndex = settings.ClipOutputBits switch { 24 => 1, 32 => 2, _ => 0 };
         uiFontSizeBox.Value = (decimal)Math.Clamp(settings.UiFontSize, (double)uiFontSizeBox.Minimum, (double)uiFontSizeBox.Maximum);
     }
 
@@ -174,6 +214,9 @@ public sealed class SettingsDialog : Form
         ResultSettings.AutoPlayOnTableSelect = autoPlayTableBox.Checked;
         ResultSettings.WaveOutputPath = string.IsNullOrWhiteSpace(outputPathBox.Text) ? AppSettings.DefaultWaveOutputPath : outputPathBox.Text.Trim();
         ResultSettings.ClipMarginMilliseconds = decimal.ToInt32(marginMsBox.Value);
+        ResultSettings.ClipFadeMilliseconds = decimal.ToInt32(fadeMsBox.Value);
+        ResultSettings.ClipSnapToZeroCrossing = snapZeroCrossingBox.Checked;
+        ResultSettings.ClipOutputBits = outputBitsBox.SelectedItem is OutputBitsChoice choice ? choice.Bits : AppSettings.DefaultClipOutputBits;
         ResultSettings.UiFontSize = (double)uiFontSizeBox.Value;
         ResultSettings.Normalize();
     }
@@ -216,6 +259,11 @@ public sealed class SettingsDialog : Form
         }
         group.Controls.Add(panel);
         return group;
+    }
+
+    private sealed record OutputBitsChoice(int Bits, string Label)
+    {
+        public override string ToString() => Label;
     }
 
     private static Button CreateStyledButton(string text, bool primary = false)

@@ -14,6 +14,7 @@ public sealed record PhonemeClipSnapshot(
     string OutputRoot,
     string? ProjectFolder,
     int MarginMilliseconds,
+    ClipExportOptions ExportOptions,
     string Signature,
     string? PreviousExportedAudioPath);
 
@@ -129,7 +130,8 @@ public sealed class PhonemeClipService : IDisposable
                 snapshot.SourceDurationSeconds,
                 snapshot.OutputRoot,
                 snapshot.MarginMilliseconds,
-                snapshot.ProjectFolder);
+                snapshot.ProjectFolder,
+                snapshot.ExportOptions);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException or COMException)
         {

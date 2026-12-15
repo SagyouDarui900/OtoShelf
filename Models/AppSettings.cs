@@ -12,6 +12,12 @@ public sealed class AppSettings
     public string WaveOutputPath { get; set; } = DefaultWaveOutputPath;
     public bool OrganizeClipsByProject { get; set; } = true;
     public int ClipMarginMilliseconds { get; set; } = 100;
+    /// <summary>切り出しWAVの両端へ掛けるフェード長（ミリ秒）。0でフェードなし。</summary>
+    public int ClipFadeMilliseconds { get; set; } = DefaultClipFadeMilliseconds;
+    /// <summary>切り出し境界を±2ms以内のゼロクロスへ寄せるかどうか。</summary>
+    public bool ClipSnapToZeroCrossing { get; set; } = true;
+    /// <summary>切り出しWAVの出力形式（16/24はPCM、32はIEEE float）。</summary>
+    public int ClipOutputBits { get; set; } = DefaultClipOutputBits;
     public bool AutoGeneratePhonemeWav { get; set; } = true;
     public bool AutoPlayOnTableSelect { get; set; }
     public bool CollapseAudioPitchGraph { get; set; }
@@ -40,6 +46,10 @@ public sealed class AppSettings
     public const double DefaultUiFontSize = 9.0;
     public const double MinUiFontSize = 9.0;
     public const double MaxUiFontSize = 14.0;
+    public const int DefaultClipFadeMilliseconds = 2;
+    public const int MinClipFadeMilliseconds = 0;
+    public const int MaxClipFadeMilliseconds = 10;
+    public const int DefaultClipOutputBits = 16;
 
     /// <summary>範囲外の保存値を有効範囲へ寄せる。読込時と適用時に使う。</summary>
     public void Normalize()
@@ -53,6 +63,8 @@ public sealed class AppSettings
         UiFontSize = double.IsFinite(UiFontSize)
             ? Math.Clamp(UiFontSize, MinUiFontSize, MaxUiFontSize)
             : DefaultUiFontSize;
+        ClipFadeMilliseconds = Math.Clamp(ClipFadeMilliseconds, MinClipFadeMilliseconds, MaxClipFadeMilliseconds);
+        ClipOutputBits = ClipOutputBits is 24 or 32 ? ClipOutputBits : DefaultClipOutputBits;
     }
 
     public const int MaxRecentProjects = 10;
@@ -85,6 +97,9 @@ public sealed class AppSettings
         WaveOutputPath = WaveOutputPath,
         OrganizeClipsByProject = OrganizeClipsByProject,
         ClipMarginMilliseconds = ClipMarginMilliseconds,
+        ClipFadeMilliseconds = ClipFadeMilliseconds,
+        ClipSnapToZeroCrossing = ClipSnapToZeroCrossing,
+        ClipOutputBits = ClipOutputBits,
         AutoGeneratePhonemeWav = AutoGeneratePhonemeWav,
         AutoPlayOnTableSelect = AutoPlayOnTableSelect,
         CollapseAudioPitchGraph = CollapseAudioPitchGraph,

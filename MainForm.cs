@@ -1714,7 +1714,7 @@ public sealed class MainForm : Form
 
         try
         {
-            AudioRangeExporter.ExportPcm16(sourcePath, dialog.FileName, start, end);
+            AudioRangeExporter.Export(sourcePath, dialog.FileName, start, end, ClipExportOptions.FromSettings(appSettings));
             if (entry is not null)
             {
                 entry.ExportedAudioPath = Path.GetFullPath(dialog.FileName);

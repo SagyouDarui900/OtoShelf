@@ -12,10 +12,11 @@ public static class PhonemeClipGenerator
         double? sourceDurationSeconds,
         string outputRootDirectory,
         int marginMilliseconds,
-        string? projectFolderName = null)
+        string? projectFolderName = null,
+        ClipExportOptions? exportOptions = null)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return GenerateClip(ToRequest(entry), sequenceNumber, sourceDurationSeconds, outputRootDirectory, marginMilliseconds, projectFolderName);
+        return GenerateClip(ToRequest(entry), sequenceNumber, sourceDurationSeconds, outputRootDirectory, marginMilliseconds, projectFolderName, exportOptions);
     }
 
     public static string? GenerateClip(
@@ -24,7 +25,8 @@ public static class PhonemeClipGenerator
         double? sourceDurationSeconds,
         string outputRootDirectory,
         int marginMilliseconds,
-        string? projectFolderName = null)
+        string? projectFolderName = null,
+        ClipExportOptions? exportOptions = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputRootDirectory);
@@ -61,7 +63,7 @@ public static class PhonemeClipGenerator
         if (string.Equals(Path.GetFullPath(sourcePath), destinationPath, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("切り出しWAVの出力先が元音声ファイルと重複しています。");
 
-        AudioRangeExporter.ExportPcm16(sourcePath, destinationPath, clipStart, clipEnd);
+        AudioRangeExporter.Export(sourcePath, destinationPath, clipStart, clipEnd, exportOptions ?? ClipExportOptions.Legacy);
         return destinationPath;
     }
 

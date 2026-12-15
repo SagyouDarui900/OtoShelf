@@ -375,7 +375,8 @@ internal sealed class PlaybackCoordinator : IDisposable
             entry.Pronunciation,
             entry.Label,
             WaveformTimelineLayout.FormatNoteName(entry));
-        var signature = $"{entry.SourceAudioPath}|{entry.StartSeconds:R}|{entry.EndSeconds:R}|{session.Settings.ClipMarginMilliseconds}|{outputRoot}|{projectFolder}|{sequenceIndex}";
+        var exportOptions = ClipExportOptions.FromSettings(session.Settings);
+        var signature = $"{entry.SourceAudioPath}|{entry.StartSeconds:R}|{entry.EndSeconds:R}|{session.Settings.ClipMarginMilliseconds}|{exportOptions.NormalizedFadeMilliseconds}|{exportOptions.SnapToZeroCrossing}|{exportOptions.NormalizedOutputBits}|{outputRoot}|{projectFolder}|{sequenceIndex}";
         return new PhonemeClipSnapshot(
             entry.Id,
             request,
@@ -384,6 +385,7 @@ internal sealed class PlaybackCoordinator : IDisposable
             outputRoot,
             projectFolder,
             session.Settings.ClipMarginMilliseconds,
+            exportOptions,
             signature,
             entry.ExportedAudioPath);
     }

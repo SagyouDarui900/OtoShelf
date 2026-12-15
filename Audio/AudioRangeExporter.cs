@@ -2,19 +2,46 @@ using System.Buffers;
 using System.Buffers.Binary;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
+using OtoShelf.Models;
 
 namespace OtoShelf.Audio;
 
+/// <summary>
+/// 切り出しWAVの書き出し条件。フェード長（ミリ秒）、ゼロクロス吸着の有無、
+/// 出力形式（16/24はPCM、32はIEEE float）を持つ。
+/// </summary>
+public sealed record ClipExportOptions(int FadeMilliseconds, bool SnapToZeroCrossing, int OutputBits)
+{
+    /// <summary>従来動作（フェードなし、吸着なし、16bit PCM）。</summary>
+    public static ClipExportOptions Legacy { get; } = new(0, false, 16);
+
+    public static ClipExportOptions FromSettings(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return new ClipExportOptions(settings.ClipFadeMilliseconds, settings.ClipSnapToZeroCrossing, settings.ClipOutputBits);
+    }
+
+    internal int NormalizedFadeMilliseconds => Math.Clamp(FadeMilliseconds, AppSettings.MinClipFadeMilliseconds, AppSettings.MaxClipFadeMilliseconds);
+
+    internal int NormalizedOutputBits => OutputBits is 24 or 32 ? OutputBits : AppSettings.DefaultClipOutputBits;
+}
+
 public static class AudioRangeExporter
 {
-    private const int OutputBitsPerSample = 16;
     private const int BufferFrames = 16 * 1024;
     private const int EndToleranceFrames = 8192;
 
-    public static void ExportPcm16(string sourcePath, string destinationPath, double startSeconds, double endSeconds)
+    /// <summary>ゼロクロス吸着で境界を動かせる最大幅（秒）。</summary>
+    internal const double ZeroCrossingSnapWindowSeconds = 0.002;
+
+    public static void ExportPcm16(string sourcePath, string destinationPath, double startSeconds, double endSeconds) =>
+        Export(sourcePath, destinationPath, startSeconds, endSeconds, ClipExportOptions.Legacy);
+
+    public static void Export(string sourcePath, string destinationPath, double startSeconds, double endSeconds, ClipExportOptions options)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
+        ArgumentNullException.ThrowIfNull(options);
         if (!double.IsFinite(startSeconds) || !double.IsFinite(endSeconds) || startSeconds < 0 || endSeconds <= startSeconds)
             throw new ArgumentOutOfRangeException(nameof(startSeconds), "書き出し範囲の開始・終了時刻が不正です。");
 
@@ -32,7 +59,7 @@ public static class AudioRangeExporter
 
         try
         {
-            WriteRange(fullSourcePath, temporaryPath, startSeconds, endSeconds);
+            WriteRange(fullSourcePath, temporaryPath, startSeconds, endSeconds, options);
             File.Move(temporaryPath, fullDestinationPath, true);
         }
         finally
@@ -42,7 +69,7 @@ public static class AudioRangeExporter
         }
     }
 
-    private static void WriteRange(string sourcePath, string destinationPath, double startSeconds, double endSeconds)
+    private static void WriteRange(string sourcePath, string destinationPath, double startSeconds, double endSeconds, ClipExportOptions options)
     {
         using var reader = AudioFileReaderFactory.Open(sourcePath);
         var sampleProvider = new WaveToSampleProvider(reader);
@@ -54,8 +81,10 @@ public static class AudioRangeExporter
         var firstFrame = (long)Math.Round(startSeconds * sampleRate, MidpointRounding.AwayFromZero);
         var lastFrame = (long)Math.Round(endSeconds * sampleRate, MidpointRounding.AwayFromZero);
         var totalFrames = (long)Math.Floor(reader.TotalTime.TotalSeconds * sampleRate);
-        if (firstFrame < 0 || lastFrame <= firstFrame)
+        if (firstFrame < 0 || firstFrame >= totalFrames)
             throw new ArgumentOutOfRangeException(nameof(endSeconds), "書き出し範囲が音声の長さを超えています。");
+        if (lastFrame <= firstFrame)
+            throw new ArgumentOutOfRangeException(nameof(endSeconds), "切り出し範囲が1フレーム未満です。範囲を広げてください。");
         if (lastFrame > totalFrames)
         {
             if (lastFrame - totalFrames > EndToleranceFrames)
@@ -65,23 +94,33 @@ public static class AudioRangeExporter
                 throw new ArgumentOutOfRangeException(nameof(endSeconds), "書き出し範囲が音声の長さを超えています。");
         }
 
-        var format = WaveFormat.CreateCustomFormat(
-            WaveFormatEncoding.Pcm,
-            sampleRate,
-            channels,
-            sampleRate * channels * (OutputBitsPerSample / 8),
-            channels * (OutputBitsPerSample / 8),
-            OutputBitsPerSample);
-        var samplesRemaining = checked((lastFrame - firstFrame) * channels);
+        if (options.SnapToZeroCrossing)
+            (firstFrame, lastFrame) = SnapBoundariesToZeroCrossings(reader, sampleProvider, firstFrame, lastFrame, totalFrames, sampleRate, channels);
+
+        var clipFrames = lastFrame - firstFrame;
+        var fadeFrames = ComputeFadeFrames(options.NormalizedFadeMilliseconds, sampleRate, clipFrames);
+        var outputBits = options.NormalizedOutputBits;
+        var bytesPerSample = outputBits / 8;
+        var format = outputBits == 32
+            ? WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, channels)
+            : WaveFormat.CreateCustomFormat(
+                WaveFormatEncoding.Pcm,
+                sampleRate,
+                channels,
+                sampleRate * channels * bytesPerSample,
+                channels * bytesPerSample,
+                outputBits);
+        var samplesRemaining = checked(clipFrames * channels);
         // ステレオでは131,072バイト級のLOH割り当てになるため、プールから借りる。
         // 借りた配列は要求より大きい場合があるため、使用長は論理長で制限する。
         var logicalSampleCount = BufferFrames * channels;
         var sampleBuffer = ArrayPool<float>.Shared.Rent(logicalSampleCount);
-        var byteBuffer = ArrayPool<byte>.Shared.Rent(logicalSampleCount * sizeof(short));
+        var byteBuffer = ArrayPool<byte>.Shared.Rent(logicalSampleCount * bytesPerSample);
         try
         {
             reader.CurrentTime = TimeSpan.FromSeconds((double)firstFrame / sampleRate);
             using var writer = new WaveFileWriter(destinationPath, format);
+            var frameIndex = 0L;
             while (samplesRemaining > 0)
             {
                 var requestedSamples = (int)Math.Min(logicalSampleCount, samplesRemaining);
@@ -96,15 +135,14 @@ public static class AudioRangeExporter
 
                 for (var i = 0; i < samplesRead; i++)
                 {
-                    var sample = Math.Clamp(sampleBuffer[i], -1f, 1f);
-                    var pcm = sample <= -1f
-                        ? short.MinValue
-                        : (short)Math.Round(sample * short.MaxValue, MidpointRounding.AwayFromZero);
-                    BinaryPrimitives.WriteInt16LittleEndian(byteBuffer.AsSpan(i * sizeof(short), sizeof(short)), pcm);
+                    var gain = ComputeFadeGain(frameIndex + i / channels, clipFrames, fadeFrames);
+                    var sample = gain >= 1.0 ? sampleBuffer[i] : (float)(sampleBuffer[i] * gain);
+                    WriteSample(byteBuffer, i * bytesPerSample, sample, outputBits);
                 }
 
-                writer.Write(byteBuffer, 0, samplesRead * sizeof(short));
+                writer.Write(byteBuffer, 0, samplesRead * bytesPerSample);
                 samplesRemaining -= samplesRead;
+                frameIndex += samplesRead / channels;
             }
         }
         finally
@@ -112,5 +150,201 @@ public static class AudioRangeExporter
             ArrayPool<float>.Shared.Return(sampleBuffer, clearArray: true);
             ArrayPool<byte>.Shared.Return(byteBuffer, clearArray: true);
         }
+    }
+
+    private static void WriteSample(byte[] buffer, int offset, float sample, int outputBits)
+    {
+        switch (outputBits)
+        {
+            case 24:
+            {
+                var clamped = Math.Clamp(sample, -1f, 1f);
+                var pcm = clamped <= -1f
+                    ? -8388608
+                    : (int)Math.Round(clamped * 8388607.0, MidpointRounding.AwayFromZero);
+                buffer[offset] = (byte)(pcm & 0xFF);
+                buffer[offset + 1] = (byte)((pcm >> 8) & 0xFF);
+                buffer[offset + 2] = (byte)((pcm >> 16) & 0xFF);
+                break;
+            }
+            case 32:
+                BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(offset, sizeof(float)), sample);
+                break;
+            default:
+            {
+                var clamped = Math.Clamp(sample, -1f, 1f);
+                var pcm = clamped <= -1f
+                    ? short.MinValue
+                    : (short)Math.Round(clamped * short.MaxValue, MidpointRounding.AwayFromZero);
+                BinaryPrimitives.WriteInt16LittleEndian(buffer.AsSpan(offset, sizeof(short)), pcm);
+                break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// フェード長（フレーム）。設定値をフレーム換算し、クリップ長の半分を超えないようにする。
+    /// </summary>
+    internal static long ComputeFadeFrames(int fadeMilliseconds, int sampleRate, long clipFrames)
+    {
+        if (fadeMilliseconds <= 0 || sampleRate <= 0 || clipFrames <= 0)
+            return 0;
+        var requested = (long)Math.Round(fadeMilliseconds / 1000.0 * sampleRate, MidpointRounding.AwayFromZero);
+        return Math.Min(requested, clipFrames / 2);
+    }
+
+    /// <summary>
+    /// クリップ内フレーム位置に対する raised cosine フェードのゲイン（0〜1）。
+    /// 先頭フレームと末尾フレームは0、フェード区間外は1になる。
+    /// </summary>
+    internal static double ComputeFadeGain(long frameIndex, long clipFrames, long fadeFrames)
+    {
+        if (fadeFrames <= 0 || clipFrames <= 0)
+            return 1.0;
+
+        var gain = 1.0;
+        if (frameIndex < fadeFrames)
+            gain = Math.Min(gain, 0.5 - 0.5 * Math.Cos(Math.PI * frameIndex / fadeFrames));
+        var fromEnd = clipFrames - 1 - frameIndex;
+        if (fromEnd < fadeFrames)
+            gain = Math.Min(gain, 0.5 - 0.5 * Math.Cos(Math.PI * fromEnd / fadeFrames));
+        return gain;
+    }
+
+    /// <summary>
+    /// 開始・終了フレームを±2ms以内の最も近いゼロクロスへ寄せる。
+    /// 吸着後に終了≦開始になる場合は両方とも吸着しない。
+    /// 境界周辺の読み込みに失敗した境界は吸着しない（長い範囲でも読み込みは境界周辺だけである）。
+    /// </summary>
+    private static (long FirstFrame, long LastFrame) SnapBoundariesToZeroCrossings(
+        WaveStream reader,
+        ISampleProvider sampleProvider,
+        long firstFrame,
+        long lastFrame,
+        long totalFrames,
+        int sampleRate,
+        int channels)
+    {
+        var windowFrames = (long)Math.Round(ZeroCrossingSnapWindowSeconds * sampleRate, MidpointRounding.AwayFromZero);
+        if (windowFrames <= 0)
+            return (firstFrame, lastFrame);
+
+        var snappedFirst = SnapBoundary(reader, sampleProvider, firstFrame, windowFrames, totalFrames, sampleRate, channels, preferHigher: false);
+        var snappedLast = SnapBoundary(reader, sampleProvider, lastFrame, windowFrames, totalFrames, sampleRate, channels, preferHigher: true);
+        return snappedLast > snappedFirst ? (snappedFirst, snappedLast) : (firstFrame, lastFrame);
+    }
+
+    private static long SnapBoundary(
+        WaveStream reader,
+        ISampleProvider sampleProvider,
+        long targetFrame,
+        long windowFrames,
+        long totalFrames,
+        int sampleRate,
+        int channels,
+        bool preferHigher)
+    {
+        // 候補フレームの符号変化判定には1つ前のフレームも要るため、窓の1フレーム前から読む。
+        var readFrom = Math.Max(0, targetFrame - windowFrames - 1);
+        var candidateMax = Math.Min(targetFrame + windowFrames, totalFrames - 1);
+        var frameCount = candidateMax - readFrom + 1;
+        if (frameCount <= 0)
+            return targetFrame;
+
+        var sums = TryReadFrameSums(reader, sampleProvider, readFrom, frameCount, sampleRate, channels);
+        if (sums is null)
+            return targetFrame;
+
+        return FindSnappedBoundary(sums, readFrom, targetFrame, windowFrames, totalFrames, preferHigher) ?? targetFrame;
+    }
+
+    private static double[]? TryReadFrameSums(
+        WaveStream reader,
+        ISampleProvider sampleProvider,
+        long fromFrame,
+        long frameCount,
+        int sampleRate,
+        int channels)
+    {
+        if (frameCount > int.MaxValue / Math.Max(1, channels))
+            return null;
+
+        var sampleCount = (int)(frameCount * channels);
+        var buffer = ArrayPool<float>.Shared.Rent(sampleCount);
+        try
+        {
+            reader.CurrentTime = TimeSpan.FromSeconds((double)fromFrame / sampleRate);
+            var read = 0;
+            while (read < sampleCount)
+            {
+                var count = sampleProvider.Read(buffer, read, sampleCount - read);
+                if (count == 0)
+                    return null;
+                read += count;
+            }
+
+            var sums = new double[frameCount];
+            for (var frame = 0; frame < frameCount; frame++)
+            {
+                var sum = 0.0;
+                for (var channel = 0; channel < channels; channel++)
+                    sum += buffer[frame * channels + channel];
+                sums[frame] = sum;
+            }
+            return sums;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or InvalidOperationException)
+        {
+            AppLog.Write("clip-zero-crossing", ex);
+            return null;
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
+    /// <summary>
+    /// チャンネル和の列から、目標フレームに最も近いゼロクロス境界を探す。
+    /// ゼロクロス境界は、フレーム値が0の位置、または直前フレームと符号が変わる位置である。
+    /// 同距離の候補が2つある場合は、preferHigher が真なら大きい側、偽なら小さい側を選ぶ
+    /// （クリップを広げる側を優先する）。候補がなければ null を返す。
+    /// </summary>
+    internal static long? FindSnappedBoundary(
+        IReadOnlyList<double> frameSums,
+        long sumsStartFrame,
+        long targetFrame,
+        long windowFrames,
+        long totalFrames,
+        bool preferHigher)
+    {
+        for (var distance = 0L; distance <= windowFrames; distance++)
+        {
+            var lower = targetFrame - distance;
+            var higher = targetFrame + distance;
+            var first = preferHigher ? higher : lower;
+            var second = preferHigher ? lower : higher;
+            if (IsZeroCrossingBoundary(frameSums, sumsStartFrame, first, totalFrames))
+                return first;
+            if (second != first && IsZeroCrossingBoundary(frameSums, sumsStartFrame, second, totalFrames))
+                return second;
+        }
+
+        return null;
+    }
+
+    private static bool IsZeroCrossingBoundary(IReadOnlyList<double> frameSums, long sumsStartFrame, long frame, long totalFrames)
+    {
+        if (frame < 0 || frame >= totalFrames)
+            return false;
+        var index = frame - sumsStartFrame;
+        if (index < 0 || index >= frameSums.Count)
+            return false;
+        if (frameSums[(int)index] == 0.0)
+            return true;
+        if (index == 0)
+            return false;
+        var previous = frameSums[(int)index - 1];
+        return previous != 0.0 && Math.Sign(previous) != Math.Sign(frameSums[(int)index]);
     }
 }
