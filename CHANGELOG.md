@@ -2,9 +2,9 @@
 
 OtoShelf の変更履歴です。形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に従い、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。各バージョンの節には、タグ付け時にリリース日を記入します。
 
-## [v0.1.0] - 未リリース
+## [v0.1.0] - 2026-12-16
 
-初回リリースです。タグ `v0.1.0` の付け時に、この見出しへリリース日を記入します。
+初回リリースです。
 
 ### Added
 
