@@ -55,6 +55,71 @@ public sealed class UiRegressionTests
     }
 
     [Fact]
+    public void MainMenuStructureMatchesLegacyLayout()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var form = new MainForm();
+                form.CreateControl();
+                var menu = Assert.IsType<MenuStrip>(form.MainMenuStrip);
+
+                var topLevel = menu.Items.OfType<ToolStripMenuItem>().Select(item => item.Text).ToArray();
+                Assert.Equal(["ファイル(&F)", "編集(&E)", "オプション(&O)", "ツール(&T)", "ヘルプ(&H)"], topLevel);
+
+                static string[] Texts(ToolStripMenuItem parent) => parent.DropDownItems
+                    .OfType<ToolStripMenuItem>()
+                    .Select(item => item.Text)
+                    .ToArray();
+                static ToolStripMenuItem Find(ToolStripMenuItem parent, string text) =>
+                    parent.DropDownItems.OfType<ToolStripMenuItem>().Single(item => item.Text == text);
+
+                var file = menu.Items.OfType<ToolStripMenuItem>().ElementAt(0);
+                Assert.Equal(
+                    [
+                        "新しいキャラクター(&N)", "音源を追加…(&A)", "プロジェクトを開く…(&O)",
+                        "最近使ったプロジェクト(&R)", "音素DB形式JSONをインポート…(&I)",
+                        "プロジェクトを保存(&S)", "音素DB形式JSONで書き出し…(&E)", "選択範囲をWAV書き出し…(&W)"
+                    ],
+                    Texts(file));
+                Assert.Equal("Ctrl+F", Find(file, "音源を追加…(&A)").ShortcutKeyDisplayString);
+                Assert.Equal("Ctrl+G", Find(file, "プロジェクトを開く…(&O)").ShortcutKeyDisplayString);
+                Assert.Equal("Ctrl+S", Find(file, "プロジェクトを保存(&S)").ShortcutKeyDisplayString);
+                Assert.Single(file.DropDownItems.OfType<ToolStripSeparator>());
+
+                var edit = menu.Items.OfType<ToolStripMenuItem>().ElementAt(1);
+                Assert.Equal(
+                    ["元に戻す(&U)", "やり直し(&R)", "選択音素を更新(&E)", "選択音素を削除(&D)"],
+                    Texts(edit));
+                Assert.Equal("Ctrl+Z", Find(edit, "元に戻す(&U)").ShortcutKeyDisplayString);
+                Assert.Equal("Ctrl+Y", Find(edit, "やり直し(&R)").ShortcutKeyDisplayString);
+                Assert.Single(edit.DropDownItems.OfType<ToolStripSeparator>());
+
+                var tools = menu.Items.OfType<ToolStripMenuItem>().ElementAt(3);
+                Assert.Equal(
+                    ["キャラクター分析 (音域・音節長)…(&A)", "切り出しWAVキャッシュを整理(&C)"],
+                    Texts(tools));
+
+                var help = menu.Items.OfType<ToolStripMenuItem>().ElementAt(4);
+                Assert.Equal(
+                    ["使い方…(&U)", "問題を報告 (GitHub Issues)…(&I)", "バージョン情報…(&A)"],
+                    Texts(help));
+                Assert.Single(help.DropDownItems.OfType<ToolStripSeparator>());
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
+        Assert.Null(failure);
+    }
+
+    [Fact]
     public void RefactoredViewsAndDialogsInitializeCleanlyInSta()
     {
         Exception? failure = null;

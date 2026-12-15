@@ -38,7 +38,7 @@ public sealed class MainForm : Form
     private Bitmap? navWaveImage;
     private Bitmap? navWaveImageDisabled;
 
-    private readonly ToolStripMenuItem recentProjectsMenu = new("最近使ったプロジェクト(&R)");
+    private MainMenuBuilder? mainMenu;
 
     private readonly Label navFileLabel = new() { Text = "未選択", Dock = DockStyle.Top, Height = 24, TextAlign = ContentAlignment.MiddleCenter, ForeColor = UiTheme.TextMuted, BackColor = UiTheme.SurfacePanel, Font = new Font("Yu Gothic UI", 8F), AutoEllipsis = true, Cursor = Cursors.Hand };
 
@@ -202,51 +202,27 @@ public sealed class MainForm : Form
         BackColor = UiTheme.AppBackground;
         ForeColor = UiTheme.TextPrimary;
 
-        var menu = new MenuStrip
-        {
-            Dock = DockStyle.Top,
-            BackColor = UiTheme.SurfaceElevated,
-            ForeColor = UiTheme.TextPrimary,
-            Renderer = UiTheme.CreateMenuRenderer(),
-            ShowItemToolTips = true
-        };
-        var file = new ToolStripMenuItem("ファイル(&F)");
-        file.DropDownItems.Add(new ToolStripMenuItem("新しいキャラクター(&N)", null, (_, _) => CreateNewCharacter()));
-        file.DropDownItems.Add(new ToolStripMenuItem("音源を追加…(&A)", null, (_, _) => RunObserved(OpenWaveAsync)) { ShortcutKeyDisplayString = "Ctrl+F" });
-        file.DropDownItems.Add(new ToolStripMenuItem("プロジェクトを開く…(&O)", null, (_, _) => RunObserved(OpenProjectAsync)) { ShortcutKeyDisplayString = "Ctrl+G" });
-        recentProjectsMenu.DropDownOpening += (_, _) => RebuildRecentProjectsMenu();
-        file.DropDownItems.Add(recentProjectsMenu);
-        file.DropDownItems.Add(new ToolStripMenuItem("音素DB形式JSONをインポート…(&I)", null, (_, _) => RunObserved(ImportNativeProjectAsync)));
-        file.DropDownItems.Add(new ToolStripSeparator());
-        file.DropDownItems.Add(new ToolStripMenuItem("プロジェクトを保存(&S)", null, (_, _) => SaveProject()) { ShortcutKeyDisplayString = "Ctrl+S" });
-        file.DropDownItems.Add(new ToolStripMenuItem("音素DB形式JSONで書き出し…(&E)", null, (_, _) => ExportNativeProject()));
-        file.DropDownItems.Add(new ToolStripMenuItem("選択範囲をWAV書き出し…(&W)", null, (_, _) => ExportSelectedRange()));
-
-        var editMenu = new ToolStripMenuItem("編集(&E)");
-        editMenu.DropDownItems.Add(new ToolStripMenuItem("元に戻す(&U)", null, (_, _) => Undo()) { ShortcutKeyDisplayString = "Ctrl+Z" });
-        editMenu.DropDownItems.Add(new ToolStripMenuItem("やり直し(&R)", null, (_, _) => Redo()) { ShortcutKeyDisplayString = "Ctrl+Y" });
-        editMenu.DropDownItems.Add(new ToolStripSeparator());
-        editMenu.DropDownItems.Add(new ToolStripMenuItem("選択音素を更新(&E)", null, (_, _) => EditSelected()));
-        editMenu.DropDownItems.Add(new ToolStripMenuItem("選択音素を削除(&D)", null, (_, _) => DeleteSelected()));
-
-        var optionMenu = new ToolStripMenuItem("オプション(&O)");
-        optionMenu.DropDownItems.Add(new ToolStripMenuItem("設定…(&S)", null, (_, _) => OpenSettingsDialog()));
-
-        var toolsMenu = new ToolStripMenuItem("ツール(&T)");
-        toolsMenu.DropDownItems.Add(new ToolStripMenuItem("キャラクター分析 (音域・音節長)…(&A)", null, (_, _) => OpenCharacterAnalyticsDialog()));
-        toolsMenu.DropDownItems.Add(new ToolStripMenuItem("切り出しWAVキャッシュを整理(&C)", null, (_, _) => CleanupClipCacheNow()));
-
-        var helpMenu = new ToolStripMenuItem("ヘルプ(&H)");
-        helpMenu.DropDownItems.Add(new ToolStripMenuItem("使い方…(&U)", null, (_, _) => ShowUsageHelp()));
-        helpMenu.DropDownItems.Add(new ToolStripMenuItem("問題を報告 (GitHub Issues)…(&I)", null, (_, _) => OpenIssuesPage()));
-        helpMenu.DropDownItems.Add(new ToolStripSeparator());
-        helpMenu.DropDownItems.Add(new ToolStripMenuItem("バージョン情報…(&A)", null, (_, _) => ShowAboutDialog()));
-
-        menu.Items.Add(file);
-        menu.Items.Add(editMenu);
-        menu.Items.Add(optionMenu);
-        menu.Items.Add(toolsMenu);
-        menu.Items.Add(helpMenu);
+        mainMenu = new MainMenuBuilder(new MainMenuActions(
+            CreateNewCharacter: CreateNewCharacter,
+            OpenWave: () => RunObserved(OpenWaveAsync),
+            OpenProject: () => RunObserved(OpenProjectAsync),
+            RecentProjectsProvider: () => appSettings.RecentProjectPaths,
+            OpenRecentProject: path => RunObserved(() => OpenRecentProjectAsync(path)),
+            ImportNativeProject: () => RunObserved(ImportNativeProjectAsync),
+            SaveProject: SaveProject,
+            ExportNativeProject: ExportNativeProject,
+            ExportSelectedRange: ExportSelectedRange,
+            Undo: Undo,
+            Redo: Redo,
+            EditSelected: EditSelected,
+            DeleteSelected: DeleteSelected,
+            OpenSettings: OpenSettingsDialog,
+            OpenCharacterAnalytics: OpenCharacterAnalyticsDialog,
+            CleanupClipCache: CleanupClipCacheNow,
+            ShowUsageHelp: ShowUsageHelp,
+            OpenIssuesPage: OpenIssuesPage,
+            ShowAbout: ShowAboutDialog));
+        var menu = mainMenu.Menu;
 
         var content = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
         var navigation = new Panel { Dock = DockStyle.Left, Width = 115, BackColor = UiTheme.NavBackground, Padding = new Padding(8) };
@@ -1648,27 +1624,6 @@ public sealed class MainForm : Form
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             AppLog.Write("settings", ex, "最近使ったプロジェクトを保存できませんでした");
-        }
-    }
-
-    private void RebuildRecentProjectsMenu()
-    {
-        recentProjectsMenu.DropDownItems.Clear();
-        if (appSettings.RecentProjectPaths.Count == 0)
-        {
-            recentProjectsMenu.DropDownItems.Add(new ToolStripMenuItem("(履歴なし)") { Enabled = false });
-            return;
-        }
-
-        foreach (var path in appSettings.RecentProjectPaths)
-        {
-            var captured = path;
-            var item = new ToolStripMenuItem(Path.GetFileNameWithoutExtension(captured))
-            {
-                ToolTipText = captured
-            };
-            item.Click += (_, _) => RunObserved(() => OpenRecentProjectAsync(captured));
-            recentProjectsMenu.DropDownItems.Add(item);
         }
     }
 
