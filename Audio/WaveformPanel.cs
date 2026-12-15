@@ -34,6 +34,10 @@ public sealed class WaveformPanel : Control
         DraggingRightBoundary
     }
 
+    // static のまま保持する。キーは固定パレットの色と固定の線幅だけであり、
+    // キー集合が閉じているため、キャッシュは上限のある件数で止まる。
+    // インスタンス化すると、破棄ライフサイクルのない利用側への配線変更と
+    // 破棄順序の検証が必要になるため、ここでは行わない。
     private static readonly Dictionary<Color, SolidBrush> BrushCache = new();
     private static readonly Dictionary<(Color Color, float Width), Pen> PenCache = new();
     private static readonly object GdiCacheLock = new();
@@ -79,6 +83,8 @@ public sealed class WaveformPanel : Control
 
     private string? cachedBadgeText;
     private Size cachedBadgeSize;
+    // 親（このコントロール）の Font への参照保持であり、所有しない。
+    // 破棄せず、無効化時は null化のみ行う。
     private Font? cachedBadgeFont;
 
     private double lastDragLayoutStart = double.NaN;
@@ -151,7 +157,12 @@ public sealed class WaveformPanel : Control
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
             resizeLayoutTimer.Dispose();
+            // cachedBadgeFont は親フォントへの参照保持のため破棄せず null化のみ行う。
+            cachedBadgeFont = null;
+            cachedBadgeText = null;
+        }
 
         base.Dispose(disposing);
     }
@@ -359,6 +370,9 @@ public sealed class WaveformPanel : Control
     protected override void OnFontChanged(EventArgs e)
     {
         base.OnFontChanged(e);
+        // 旧フォントへの参照を残さない。測定キャッシュは次回描画で作り直す。
+        cachedBadgeFont = null;
+        cachedBadgeText = null;
         if (!IsDisposed)
             RebuildLayout();
     }

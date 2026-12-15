@@ -77,7 +77,9 @@ internal static class UiControlHelpers
 
             var oldFont = control.Font;
             control.Font = new Font(UiTheme.UiFontFamilyName, newSize, oldFont.Style, oldFont.Unit);
-            oldFont.Dispose();
+            // システムフォントは共有資源のため破棄しない。
+            if (!oldFont.IsSystemFont)
+                oldFont.Dispose();
         }
     }
 

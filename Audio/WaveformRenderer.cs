@@ -2,6 +2,10 @@ namespace OtoShelf.Audio;
 
 internal static class WaveformRenderer
 {
+    // static のまま保持する。呼び出し側は固定パレットの色と固定の線幅だけを渡すため
+    // キー集合が閉じており、キャッシュは上限のある件数で止まる。
+    // インスタンス化すると、破棄ライフサイクルのない利用側（WaveformThumbnailCell 等）
+    // への配線変更と破棄順序の検証が必要になるため、ここでは行わない。
     private static readonly Dictionary<Color, SolidBrush> BrushCache = new();
     private static readonly Dictionary<(Color Color, float Width), Pen> PenCache = new();
     private static readonly System.Drawing.Drawing2D.GraphicsPath SharedPath = new();

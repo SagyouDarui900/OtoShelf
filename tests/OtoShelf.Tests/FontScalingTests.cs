@@ -102,6 +102,29 @@ public sealed class FontScalingTests
         });
     }
 
+    [Fact]
+    public void WaveformPanelBadgeFontCacheIsNulledNotDisposedOnFontChange()
+    {
+        RunSta(() =>
+        {
+            using var panel = new OtoShelf.Audio.WaveformPanel();
+            var cachedBadgeFont = typeof(OtoShelf.Audio.WaveformPanel)
+                .GetField("cachedBadgeFont", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+            var font = UiTheme.CreateFont();
+            var fontSize = font.Size;
+            panel.Font = font;
+            cachedBadgeFont.SetValue(panel, font);
+            Assert.Same(font, cachedBadgeFont.GetValue(panel));
+
+            // フォント変更で参照は null化されるが、親フォント自体は破棄されない。
+            panel.Font = UiTheme.CreateFont(1f);
+            Assert.Null(cachedBadgeFont.GetValue(panel));
+            Assert.Equal(fontSize, font.Size);
+            font.Dispose();
+        });
+    }
+
     /// <summary>MainForm.ApplyUiFontSize と同じ手順（基本サイズ変更→delta適用）を行う。</summary>
     private static void ApplyDeltaLikeMainForm(Form form, double newSize)
     {
