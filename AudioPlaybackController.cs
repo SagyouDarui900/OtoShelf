@@ -67,7 +67,25 @@ public sealed class AudioPlaybackController : IDisposable
     /// <summary>Audio List から再生中の音源パス。範囲再生中は null。</summary>
     public string? ListPlaybackPath { get; private set; }
 
-    public double? CurrentPositionSeconds => reader?.CurrentTime.TotalSeconds;
+    public double? CurrentPositionSeconds
+    {
+        get
+        {
+            if (reader is null)
+                return null;
+
+            try
+            {
+                return reader.CurrentTime.TotalSeconds;
+            }
+            catch (Exception ex) when (IsPlaybackException(ex))
+            {
+                // 画面反映用の読み取り失敗で未処理例外にしない。終端判定はタイマー側が行う。
+                AppLog.Write("playback-position", ex);
+                return null;
+            }
+        }
+    }
 
     public void PlayRange(string sourcePath, double startSeconds, double endSeconds)
     {
@@ -200,8 +218,18 @@ public sealed class AudioPlaybackController : IDisposable
             return false;
         }
 
-        clampedSeconds = Math.Clamp(targetSeconds, 0.0, Math.Max(0.0, reader.TotalTime.TotalSeconds - 0.02));
-        reader.CurrentTime = TimeSpan.FromSeconds(clampedSeconds);
+        try
+        {
+            clampedSeconds = Math.Clamp(targetSeconds, 0.0, Math.Max(0.0, reader.TotalTime.TotalSeconds - 0.02));
+            reader.CurrentTime = TimeSpan.FromSeconds(clampedSeconds);
+        }
+        catch (Exception ex) when (IsPlaybackException(ex))
+        {
+            // MediaFoundation のシーク失敗等で未処理例外にしない。解放して呼び出し側で表示する。
+            Stop();
+            throw;
+        }
+
         endSignaled = false;
         return true;
     }
@@ -212,11 +240,19 @@ public sealed class AudioPlaybackController : IDisposable
         if (reader is null)
             return;
 
-        // 先頭へ戻すと打ち切りプロバイダが再び供給するため、ループ再生は従来どおり継続する。
-        endSignaled = false;
-        reader.Position = 0;
-        if (player?.PlaybackState != PlaybackState.Playing)
-            player?.Play();
+        try
+        {
+            // 先頭へ戻すと打ち切りプロバイダが再び供給するため、ループ再生は従来どおり継続する。
+            endSignaled = false;
+            reader.Position = 0;
+            if (player?.PlaybackState != PlaybackState.Playing)
+                player?.Play();
+        }
+        catch (Exception ex) when (IsPlaybackException(ex))
+        {
+            Stop();
+            throw;
+        }
     }
 
     public void Stop()
@@ -264,11 +300,24 @@ public sealed class AudioPlaybackController : IDisposable
         if (reader is null)
             return;
 
-        var currentSeconds = reader.CurrentTime.TotalSeconds;
+        double currentSeconds;
+        bool stopped;
+        try
+        {
+            currentSeconds = reader.CurrentTime.TotalSeconds;
+            stopped = player?.PlaybackState == PlaybackState.Stopped;
+        }
+        catch (Exception ex) when (IsPlaybackException(ex))
+        {
+            // 位置読み取りの失敗はエラー停止として扱い、タイマー経路で未処理例外にしない。
+            SignalPlaybackError(playbackGeneration, ex);
+            return;
+        }
+
         // 終了位置での打ち切りはプロバイダ側が行うため、ここでは再生が実際に止まったことを終了とみなす。
         // 読み取り位置（バッファ先読み分を含む）だけで判定すると、末尾の音声を切り落とす場合がある。
         // 位置で条件付けると、位置0のまま停止した場合に再生中状態が残るため、停止状態だけで判定する。
-        if (player?.PlaybackState == PlaybackState.Stopped)
+        if (stopped)
             SignalEnd(playbackGeneration);
         else
             PositionChanged?.Invoke(currentSeconds);

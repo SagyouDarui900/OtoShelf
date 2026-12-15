@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+using NAudio.Wave;
 using OtoShelf.Audio;
 using OtoShelf.Models;
 
@@ -494,6 +496,126 @@ public sealed class ClipExportTests
         Assert.Equal(5, clone.ClipFadeMilliseconds);
         Assert.False(clone.ClipSnapToZeroCrossing);
         Assert.Equal(32, clone.ClipOutputBits);
+    }
+
+    // ---------- ゼロクロス探索の例外時の継続（1-2） ----------
+
+    /// <summary>位置設定で例外を投げられる偽リーダー（8000Hz・16bit・モノラル）。</summary>
+    private sealed class FakeWaveStream : WaveStream
+    {
+        private readonly byte[] data = new byte[800 * 2];
+        private long position;
+
+        public Exception? ThrowOnPositionSet { get; set; }
+
+        public override WaveFormat WaveFormat { get; } = new(SampleRate, 16, 1);
+
+        public override long Length => data.Length;
+
+        public override long Position
+        {
+            get => position;
+            set
+            {
+                if (ThrowOnPositionSet is not null)
+                    throw ThrowOnPositionSet;
+                position = Math.Clamp(value, 0, data.Length);
+            }
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var available = (int)Math.Min(count, data.Length - position);
+            if (available <= 0)
+                return 0;
+            Array.Copy(data, position, buffer, offset, available);
+            position += available;
+            return available;
+        }
+    }
+
+    /// <summary>固定のサンプル列を返し、例外注入もできる偽サンプルプロバイダ。</summary>
+    private sealed class FakeSampleProvider : ISampleProvider
+    {
+        private readonly float[] samples;
+        private int index;
+
+        public FakeSampleProvider(params float[] samples)
+        {
+            this.samples = samples;
+        }
+
+        public Exception? ThrowOnRead { get; set; }
+
+        public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(SampleRate, 1);
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            if (ThrowOnRead is not null)
+                throw ThrowOnRead;
+            var available = Math.Min(count, samples.Length - index);
+            if (available <= 0)
+                return 0;
+            Array.Copy(samples, index, buffer, offset, available);
+            index += available;
+            return available;
+        }
+    }
+
+    [Fact]
+    public void TryReadFrameSumsReadsChannelSums()
+    {
+        // モノラル4フレーム: 和はサンプルそのものである。
+        using var reader = new FakeWaveStream();
+        var provider = new FakeSampleProvider(1f, -1f, 0.5f, 0f);
+
+        var sums = AudioRangeExporter.TryReadFrameSums(reader, provider, fromFrame: 0, frameCount: 4, SampleRate, channels: 1);
+
+        Assert.Equal([1.0, -1.0, 0.5, 0.0], sums);
+    }
+
+    [Fact]
+    public void TryReadFrameSumsReturnsNullWhenSampleReadThrowsComException()
+    {
+        using var reader = new FakeWaveStream();
+        var provider = new FakeSampleProvider(1f) { ThrowOnRead = new COMException("MF read failed") };
+
+        var sums = AudioRangeExporter.TryReadFrameSums(reader, provider, fromFrame: 0, frameCount: 4, SampleRate, channels: 1);
+
+        Assert.Null(sums);
+    }
+
+    [Fact]
+    public void TryReadFrameSumsReturnsNullWhenSeekThrowsComException()
+    {
+        using var reader = new FakeWaveStream { ThrowOnPositionSet = new COMException("MF seek failed") };
+        var provider = new FakeSampleProvider(1f, -1f, 0.5f, 0f);
+
+        var sums = AudioRangeExporter.TryReadFrameSums(reader, provider, fromFrame: 0, frameCount: 4, SampleRate, channels: 1);
+
+        Assert.Null(sums);
+    }
+
+    [Fact]
+    public void SnapBoundaryReturnsTargetWhenReadThrowsComException()
+    {
+        // 目標100、窓16フレーム。読み取り失敗時は吸着せず目標をそのまま返す。
+        using var reader = new FakeWaveStream { ThrowOnPositionSet = new COMException("MF seek failed") };
+        var provider = new FakeSampleProvider(1f);
+
+        var snapped = AudioRangeExporter.SnapBoundary(reader, provider, targetFrame: 100, windowFrames: 16, totalFrames: 800, SampleRate, channels: 1, preferHigher: false);
+
+        Assert.Equal(100, snapped);
+    }
+
+    [Fact]
+    public void TryReadFrameSumsPropagatesExceptionsOutsideTheCatchFilter()
+    {
+        using var reader = new FakeWaveStream();
+        var provider = new FakeSampleProvider(1f) { ThrowOnRead = new FormatException("unexpected") };
+
+        Assert.Throws<FormatException>(() =>
+            AudioRangeExporter.TryReadFrameSums(reader, provider, fromFrame: 0, frameCount: 4, SampleRate, channels: 1));
     }
 
     // ---------- ヘルパー ----------

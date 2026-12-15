@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using NAudio;
+
 namespace OtoShelf;
 
 /// <summary>
@@ -29,6 +32,8 @@ internal static class ErrorReporting
                 "データの形式が正しくありません。対応している形式のファイルか確認してください。",
             IOException =>
                 "ファイルの読み書きに失敗しました。空き容量と、ファイルが他のアプリで使用中でないか確認してください。",
+            COMException or MmException =>
+                "音声の再生または読み取りでエラーが発生しました。出力デバイスの接続と設定を確認してください。",
             OutOfMemoryException =>
                 "メモリが不足しています。他のアプリを閉じてから、もう一度試してください。",
             _ => "予期しないエラーが発生しました。もう一度試しても直らない場合は、ログを添えて問題を報告してください。"

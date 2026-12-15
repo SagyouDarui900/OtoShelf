@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 using OtoShelf.Models;
@@ -234,7 +235,7 @@ public static class AudioRangeExporter
         return snappedLast > snappedFirst ? (snappedFirst, snappedLast) : (firstFrame, lastFrame);
     }
 
-    private static long SnapBoundary(
+    internal static long SnapBoundary(
         WaveStream reader,
         ISampleProvider sampleProvider,
         long targetFrame,
@@ -291,7 +292,7 @@ public static class AudioRangeExporter
         }
     }
 
-    private static double[]? TryReadFrameSums(
+    internal static double[]? TryReadFrameSums(
         WaveStream reader,
         ISampleProvider sampleProvider,
         long fromFrame,
@@ -326,8 +327,9 @@ public static class AudioRangeExporter
             }
             return sums;
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or InvalidOperationException or COMException)
         {
+            // FLAC 等の読み取り失敗はスナップ省略として扱い、書き出し自体は継続する。
             AppLog.Write("clip-zero-crossing", ex);
             return null;
         }

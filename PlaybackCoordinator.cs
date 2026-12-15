@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using OtoShelf.Audio;
 using OtoShelf.Models;
 
@@ -115,7 +114,7 @@ internal sealed class PlaybackCoordinator : IDisposable
         {
             playback.PlayRange(sourcePath, cutView.SelectionStart, cutView.SelectionEnd);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or COMException)
+        catch (Exception ex) when (AudioPlaybackController.IsPlaybackException(ex))
         {
             Stop();
             ErrorReporting.ShowError(ownerWindow, "音声を再生できませんでした", ex, "再生エラー");
@@ -144,7 +143,7 @@ internal sealed class PlaybackCoordinator : IDisposable
                 listView.SetPitchPlaybackPosition(clampedStart);
             setStatus($"再生中: {Path.GetFileName(sourcePath)}");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or COMException)
+        catch (Exception ex) when (AudioPlaybackController.IsPlaybackException(ex))
         {
             Stop();
             ErrorReporting.ShowError(ownerWindow, "音声を再生できませんでした", ex, "再生エラー");
@@ -177,9 +176,18 @@ internal sealed class PlaybackCoordinator : IDisposable
         if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
             return;
 
-        if (playback.TrySeekListSource(sourcePath, targetSeconds, out var clamped))
+        try
         {
-            listView.SetPitchPlaybackPosition(clamped);
+            if (playback.TrySeekListSource(sourcePath, targetSeconds, out var clamped))
+            {
+                listView.SetPitchPlaybackPosition(clamped);
+                return;
+            }
+        }
+        catch (Exception ex) when (AudioPlaybackController.IsPlaybackException(ex))
+        {
+            Stop();
+            ErrorReporting.ShowError(ownerWindow, "音声を再生できませんでした", ex, "再生エラー");
             return;
         }
 
@@ -251,8 +259,16 @@ internal sealed class PlaybackCoordinator : IDisposable
                 listView.AdvanceAudioListPlayback(wrapAround: listView.LoopChecked);
                 return;
             case PlaybackEndAction.RestartLoop:
-                playback.RestartListPlayback();
-                listView.SetPitchPlaybackPosition(0);
+                try
+                {
+                    playback.RestartListPlayback();
+                    listView.SetPitchPlaybackPosition(0);
+                }
+                catch (Exception ex) when (AudioPlaybackController.IsPlaybackException(ex))
+                {
+                    Stop();
+                    ErrorReporting.ShowError(ownerWindow, "音声を再生できませんでした", ex, "再生エラー");
+                }
                 return;
             case PlaybackEndAction.StopWithError:
                 Stop();

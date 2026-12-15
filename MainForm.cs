@@ -1693,7 +1693,7 @@ public sealed class MainForm : Form
         {
             return new AudioLoadResult(false, false, null, true);
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or COMException)
         {
             if (IsStale())
             {

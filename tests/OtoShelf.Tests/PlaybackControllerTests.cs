@@ -365,6 +365,129 @@ public sealed class PlaybackControllerTests
 
     // ---------- 2-2: 終了時の動作判定（エラー時はループ・連続へ進まない） ----------
 
+    // ---------- 1-2: シーク・ループ再開・位置読み取りの例外処理 ----------
+
+    [Fact]
+    public void TrySeekListSourceMovesPosition()
+    {
+        using var harness = new Harness(new InlineSynchronizationContext());
+        harness.Controller.PlayListSource(SourcePath, 0);
+
+        var moved = harness.Controller.TrySeekListSource(SourcePath, 0.5, out var clamped);
+
+        Assert.True(moved);
+        Assert.Equal(0.5, clamped);
+        // 0.5秒は 0.5×16000=8000バイトである。
+        Assert.Equal(8000, harness.Reader.Position);
+        Assert.True(harness.Controller.IsPlaying);
+    }
+
+    [Fact]
+    public void TrySeekListSourceReturnsFalseWhenSourceIsNotPlaying()
+    {
+        using var harness = new Harness(new InlineSynchronizationContext());
+
+        var moved = harness.Controller.TrySeekListSource(SourcePath, 0.5, out var clamped);
+
+        Assert.False(moved);
+        Assert.Equal(0, clamped);
+    }
+
+    [Fact]
+    public void TrySeekListSourceReleasesOnSeekFailure()
+    {
+        using var harness = new Harness(new InlineSynchronizationContext());
+        harness.Controller.PlayListSource(SourcePath, 0);
+        harness.Reader.ThrowOnPositionSet = new COMException("seek failed");
+
+        Assert.Throws<COMException>(() => harness.Controller.TrySeekListSource(SourcePath, 0.5, out _));
+
+        Assert.True(harness.Reader.Disposed);
+        Assert.True(harness.Player.Disposed);
+        Assert.False(harness.Controller.IsPlaying);
+        Assert.Null(harness.Controller.ListPlaybackPath);
+    }
+
+    [Fact]
+    public void RestartListPlaybackRewindsAndPlaysAgain()
+    {
+        using var harness = new Harness(new InlineSynchronizationContext());
+        harness.Controller.PlayListSource(SourcePath, 0);
+        harness.Controller.TrySeekListSource(SourcePath, 0.5, out _);
+        harness.Player.StopWithoutNotification();
+
+        harness.Controller.RestartListPlayback();
+
+        Assert.Equal(0, harness.Reader.Position);
+        Assert.Equal(PlaybackState.Playing, harness.Player.PlaybackState);
+        // 開始時のPlayと再開時のPlayで計2回である。
+        Assert.Equal(2, harness.Player.PlayCount);
+    }
+
+    [Fact]
+    public void RestartListPlaybackReleasesOnRewindFailure()
+    {
+        using var harness = new Harness(new InlineSynchronizationContext());
+        harness.Controller.PlayListSource(SourcePath, 0);
+        harness.Reader.ThrowOnPositionSet = new COMException("rewind failed");
+
+        Assert.Throws<COMException>(() => harness.Controller.RestartListPlayback());
+
+        Assert.True(harness.Reader.Disposed);
+        Assert.True(harness.Player.Disposed);
+        Assert.False(harness.Controller.IsPlaying);
+    }
+
+    [Fact]
+    public void CheckPlaybackSignalsFailureWhenPositionReadFails()
+    {
+        using var harness = new Harness(new InlineSynchronizationContext());
+        harness.Controller.PlayListSource(SourcePath, 0);
+        var readError = new COMException("read failed");
+        harness.Reader.ThrowOnPositionGet = readError;
+
+        harness.Controller.CheckPlayback();
+
+        Assert.Equal(1, harness.FailedCount);
+        Assert.Same(readError, harness.LastFailure);
+        Assert.Equal(0, harness.EndedCount);
+    }
+
+    [Fact]
+    public void CurrentPositionSecondsReturnsNullWhenReadFails()
+    {
+        using var harness = new Harness(new InlineSynchronizationContext());
+        harness.Controller.PlayListSource(SourcePath, 0.25);
+        Assert.Equal(0.25, harness.Controller.CurrentPositionSeconds);
+
+        harness.Reader.ThrowOnPositionGet = new COMException("read failed");
+
+        Assert.Null(harness.Controller.CurrentPositionSeconds);
+    }
+
+    [Theory]
+    [InlineData(typeof(IOException), true)]
+    [InlineData(typeof(UnauthorizedAccessException), true)]
+    [InlineData(typeof(NotSupportedException), true)]
+    [InlineData(typeof(ArgumentException), true)]
+    [InlineData(typeof(ArgumentOutOfRangeException), true)]
+    [InlineData(typeof(InvalidOperationException), true)]
+    [InlineData(typeof(ObjectDisposedException), true)]
+    [InlineData(typeof(COMException), true)]
+    [InlineData(typeof(MmException), true)]
+    [InlineData(typeof(FormatException), false)]
+    [InlineData(typeof(InvalidDataException), false)]
+    [InlineData(typeof(OutOfMemoryException), false)]
+    [InlineData(typeof(NullReferenceException), false)]
+    public void IsPlaybackExceptionMatchesHandComputedTable(Type exceptionType, bool expected)
+    {
+        var exception = exceptionType == typeof(MmException)
+            ? new MmException(MmResult.NoDriver, "waveOutOpen")
+            : (Exception)Activator.CreateInstance(exceptionType)!;
+
+        Assert.Equal(expected, AudioPlaybackController.IsPlaybackException(exception));
+    }
+
     // PlaybackEndAction の値: Stop=0、RestartLoop=1、AdvanceContinuous=2、StopWithError=3。
     [Theory]
     // エラー停止は設定によらずエラー表示で止める。
