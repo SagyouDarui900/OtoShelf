@@ -1,6 +1,6 @@
-using OnsoDb.Models;
+using OtoShelf.Models;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 public sealed record WaveformTimelineMetrics(
     double RowDurationSeconds = 5.0,

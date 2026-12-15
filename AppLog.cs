@@ -1,4 +1,4 @@
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>%LOCALAPPDATA%\OtoShelf\logs へ例外と警告を記録する。記録の失敗でアプリを止めない。</summary>
 internal static class AppLog

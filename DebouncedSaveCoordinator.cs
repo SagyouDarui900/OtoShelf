@@ -1,4 +1,4 @@
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>
 /// 保存要求を合流させる調整役。短時間に繰り返される保存要求は1回にまとめ、

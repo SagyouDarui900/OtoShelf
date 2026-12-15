@@ -1,4 +1,4 @@
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 public sealed class AudioPitchPreviewPanel : Control
 {

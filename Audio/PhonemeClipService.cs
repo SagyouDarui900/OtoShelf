@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 /// <summary>
 /// UIスレッドで確定させた、クリップ生成に必要な不変の入力。

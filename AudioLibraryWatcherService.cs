@@ -1,6 +1,6 @@
-﻿using OnsoDb.Audio;
+using OtoShelf.Audio;
 
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>
 /// 素材フォルダーの FileSystemWatcher 管理、変更通知のデバウンス、

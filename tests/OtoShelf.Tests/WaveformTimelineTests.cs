@@ -1,7 +1,7 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.Text;
-using OnsoDb.Audio;
-using OnsoDb.Models;
+using OtoShelf.Audio;
+using OtoShelf.Models;
 
 namespace OtoShelf.Tests;
 
@@ -178,7 +178,7 @@ public sealed class WaveformTimelineTests
         {
             try
             {
-                using var form = new OnsoDb.MainForm();
+                using var form = new OtoShelf.MainForm();
                 form.CreateControl();
                 form.Size = form.MinimumSize;
                 form.PerformLayout();

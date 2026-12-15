@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
-using OnsoDb.Audio;
+using OtoShelf.Audio;
 
 namespace OtoShelf.Tests;
 

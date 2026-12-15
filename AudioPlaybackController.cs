@@ -1,8 +1,8 @@
-﻿using System.Threading;
+using System.Threading;
 using NAudio.Wave;
-using OnsoDb.Audio;
+using OtoShelf.Audio;
 
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>
 /// 音声再生（WaveOutEvent / WaveStream）のライフサイクル、シーク、終端監視を担う。

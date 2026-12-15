@@ -1,5 +1,5 @@
-using OnsoDb.Audio;
-using OnsoDb.Models;
+using OtoShelf.Audio;
+using OtoShelf.Models;
 using Xunit.Abstractions;
 
 namespace OtoShelf.Tests;

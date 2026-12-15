@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 public sealed record FlacMetadata(int SampleRate, short Channels, short BitsPerSample, ulong TotalSamples)
 {

@@ -1,6 +1,6 @@
-using OnsoDb.Models;
+using OtoShelf.Models;
 
-namespace OnsoDb;
+namespace OtoShelf;
 
 public sealed class SettingsDialog : Form
 {

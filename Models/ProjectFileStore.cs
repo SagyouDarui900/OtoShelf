@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 
-namespace OnsoDb.Models;
+namespace OtoShelf.Models;
 
 public sealed record ProjectLoadResult(OnsoProject Project, bool ImportedFromNativeJson);
 

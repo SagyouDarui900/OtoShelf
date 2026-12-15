@@ -1,9 +1,9 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Globalization;
-using OnsoDb.Audio;
-using OnsoDb.Models;
+using OtoShelf.Audio;
+using OtoShelf.Models;
 
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>
 /// Audio List 画面。素材フォルダー・素材一覧・ピッチプレビューの UI と処理を持つ。

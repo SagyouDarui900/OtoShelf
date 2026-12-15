@@ -1,4 +1,4 @@
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>メニュー項目の実行先。MainForm が実処理への委譲を渡す。</summary>
 internal sealed record MainMenuActions(

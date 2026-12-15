@@ -1,11 +1,11 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using NAudio.Wave;
-using OnsoDb.Audio;
-using OnsoDb.Models;
+using OtoShelf.Audio;
+using OtoShelf.Models;
 
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>
 /// アプリケーションの調整役。メニュー・ナビゲーション・ステータス表示と、

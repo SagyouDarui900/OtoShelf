@@ -1,6 +1,6 @@
-using OnsoDb.Audio;
+using OtoShelf.Audio;
 
-namespace OnsoDb.Models;
+namespace OtoShelf.Models;
 
 public static class PhonemeCandidateFinder
 {

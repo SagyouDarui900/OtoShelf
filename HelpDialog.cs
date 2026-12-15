@@ -1,4 +1,4 @@
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>使い方と操作ショートカットを表示するダイアログ。</summary>
 internal sealed class HelpDialog : Form

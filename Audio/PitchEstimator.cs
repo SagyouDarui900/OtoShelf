@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 public sealed record PitchPoint(double TimeSeconds, double FrequencyHz);
 

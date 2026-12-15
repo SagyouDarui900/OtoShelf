@@ -1,7 +1,7 @@
 using System.Globalization;
-using OnsoDb.Models;
+using OtoShelf.Models;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 /// <summary>
 /// 音源検索クエリを1回だけ分割した形。検索文字列の組み立てと

@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 public readonly record struct WaveformPeak(float Minimum, float Maximum);
 

@@ -1,6 +1,6 @@
-﻿using OnsoDb.Models;
+using OtoShelf.Models;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 public sealed class PhonemeSelectedEventArgs(PhonemeEntry entry) : EventArgs
 {

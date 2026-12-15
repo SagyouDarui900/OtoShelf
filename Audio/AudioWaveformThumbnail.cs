@@ -1,6 +1,6 @@
 using NAudio.Wave.SampleProviders;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 public static class AudioWaveformThumbnail
 {

@@ -1,4 +1,4 @@
-using OnsoDb.Models;
+using OtoShelf.Models;
 
 namespace OtoShelf.Tests;
 

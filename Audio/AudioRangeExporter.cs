@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 public static class AudioRangeExporter
 {

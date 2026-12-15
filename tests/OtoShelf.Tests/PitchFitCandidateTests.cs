@@ -1,7 +1,7 @@
 using System.Text.Json;
-using OnsoDb;
-using OnsoDb.Audio;
-using OnsoDb.Models;
+using OtoShelf;
+using OtoShelf.Audio;
+using OtoShelf.Models;
 
 namespace OtoShelf.Tests;
 

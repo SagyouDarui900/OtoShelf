@@ -1,4 +1,4 @@
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>
 /// 例外を利用者向けの日本語説明に変換し、元の例外情報をログへ分離する。

@@ -1,8 +1,8 @@
-﻿using System.Globalization;
-using OnsoDb.Audio;
-using OnsoDb.Models;
+using System.Globalization;
+using OtoShelf.Audio;
+using OtoShelf.Models;
 
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>
 /// Lyric Table 画面。音素一覧の検索・表示・編集の UI と処理を持つ。

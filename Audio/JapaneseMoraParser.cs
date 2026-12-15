@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 public sealed record MoraUnit(string Text, string Consonant, string Vowel, bool IsBreath = false);
 

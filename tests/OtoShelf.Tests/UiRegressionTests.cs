@@ -1,5 +1,5 @@
-using OnsoDb;
-using OnsoDb.Models;
+using OtoShelf;
+using OtoShelf.Models;
 
 namespace OtoShelf.Tests;
 

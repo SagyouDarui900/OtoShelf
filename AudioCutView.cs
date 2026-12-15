@@ -1,8 +1,8 @@
-﻿using System.Globalization;
-using OnsoDb.Audio;
-using OnsoDb.Models;
+using System.Globalization;
+using OtoShelf.Audio;
+using OtoShelf.Models;
 
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>
 /// Audio Cut 画面。波形・歌詞入力・音素登録の UI と処理を持つ。

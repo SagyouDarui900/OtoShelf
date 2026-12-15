@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>バージョン、著作権、ライセンス、第三者表示を示すダイアログ。</summary>
 internal sealed class AboutDialog : Form

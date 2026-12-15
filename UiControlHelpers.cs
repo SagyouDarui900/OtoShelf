@@ -1,4 +1,4 @@
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>各画面で共通するコントロール生成・装飾のヘルパー。</summary>
 internal static class UiControlHelpers

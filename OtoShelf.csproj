@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>OtoShelf</AssemblyName>
-    <RootNamespace>OnsoDb</RootNamespace>
+    <RootNamespace>OtoShelf</RootNamespace>
     <Version>0.1.0</Version>
     <Product>OtoShelf</Product>
     <Company>🈂️行</Company>

@@ -1,6 +1,6 @@
-using OnsoDb.Audio;
+using OtoShelf.Audio;
 
-namespace OnsoDb.Models;
+namespace OtoShelf.Models;
 
 /// <summary>自動再リンク判定の結果区分。</summary>
 public enum AutoRelinkOutcome

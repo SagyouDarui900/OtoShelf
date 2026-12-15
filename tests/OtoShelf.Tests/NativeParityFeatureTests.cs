@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
-using OnsoDb.Audio;
-using OnsoDb.Models;
+using OtoShelf.Audio;
+using OtoShelf.Models;
 
 namespace OtoShelf.Tests;
 
@@ -401,7 +401,7 @@ public sealed class NativeParityFeatureTests
         {
             try
             {
-                using var dialog = new OnsoDb.SettingsDialog(new AppSettings());
+                using var dialog = new OtoShelf.SettingsDialog(new AppSettings());
                 dialog.CreateControl();
                 dialog.PerformLayout();
             }

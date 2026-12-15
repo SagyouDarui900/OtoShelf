@@ -1,8 +1,8 @@
 using System.Text.Json;
-using OnsoDb.Audio;
-using OnsoDb.Models;
+using OtoShelf.Audio;
+using OtoShelf.Models;
 
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>
 /// 画面間で共有するプロジェクト状態。MainForm が所有し、各画面へ渡す。

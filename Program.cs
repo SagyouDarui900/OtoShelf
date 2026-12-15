@@ -1,4 +1,4 @@
-namespace OnsoDb;
+namespace OtoShelf;
 
 internal static class Program
 {

@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
-using OnsoDb.Audio;
-using OnsoDb.Models;
+using OtoShelf.Audio;
+using OtoShelf.Models;
 
-namespace OnsoDb;
+namespace OtoShelf;
 
 /// <summary>
 /// 再生・クリップ生成・素材フォルダー監視の調整を担う。

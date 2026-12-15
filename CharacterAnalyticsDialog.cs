@@ -1,8 +1,8 @@
 using System.Drawing.Drawing2D;
-using OnsoDb.Audio;
-using OnsoDb.Models;
+using OtoShelf.Audio;
+using OtoShelf.Models;
 
-namespace OnsoDb;
+namespace OtoShelf;
 
 public sealed class CharacterAnalyticsDialog : Form
 {

@@ -1,4 +1,4 @@
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 /// <summary>
 /// 重い背景処理（F0輪郭、ピッチ推定、サムネイル生成、クリップ生成、音声読込、

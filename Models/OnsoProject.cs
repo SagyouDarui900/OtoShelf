@@ -1,4 +1,4 @@
-﻿namespace OnsoDb.Models;
+namespace OtoShelf.Models;
 
 public sealed class OnsoProject
 {

@@ -1,4 +1,4 @@
-namespace OnsoDb.Models;
+namespace OtoShelf.Models;
 
 public static class AudioSourceRelinker
 {

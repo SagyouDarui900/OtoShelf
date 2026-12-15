@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using NAudio.Wave;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 public static class AudioFileReaderFactory
 {

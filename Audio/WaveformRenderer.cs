@@ -1,4 +1,4 @@
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 internal static class WaveformRenderer
 {

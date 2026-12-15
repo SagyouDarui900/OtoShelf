@@ -1,6 +1,6 @@
-using OnsoDb.Models;
+using OtoShelf.Models;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 public sealed record PhonemeClipRequest(string SourceAudioPath, double StartSeconds, double EndSeconds, string FileName, string Pronunciation, string Label, string NoteName);
 

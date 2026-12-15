@@ -1,8 +1,8 @@
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
-using OnsoDb.Models;
+using OtoShelf.Models;
 
-namespace OnsoDb.Audio;
+namespace OtoShelf.Audio;
 
 public sealed record AudioFolderScanResult(
     IReadOnlyList<AudioSourceInfo> Sources,
