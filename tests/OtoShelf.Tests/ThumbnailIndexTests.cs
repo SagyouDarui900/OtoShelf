@@ -130,9 +130,19 @@ public sealed class ThumbnailIndexTests
 
             using var bitmap = new Bitmap(10, 10);
             using var graphics = Graphics.FromImage(bitmap);
-            Assert.Throws<ObjectDisposedException>(() => graphics.DrawLine(waveformPen, 0, 0, 5, 5));
-            Assert.Throws<ObjectDisposedException>(() => graphics.DrawLine(centerPen, 0, 0, 5, 5));
+            // 破棄済み Pen の使用は環境により ObjectDisposedException と
+            // ArgumentException のどちらかになるため、例外の種類は固定しない。
+            AssertDisposedPenThrows(graphics, waveformPen);
+            AssertDisposedPenThrows(graphics, centerPen);
         });
+    }
+
+    private static void AssertDisposedPenThrows(Graphics graphics, Pen pen)
+    {
+        var exception = Record.Exception(() => graphics.DrawLine(pen, 0, 0, 5, 5));
+        Assert.True(
+            exception is ObjectDisposedException or ArgumentException,
+            $"破棄済み Pen の使用で例外が出なかった、または想定外の例外である: {exception}");
     }
 
     private static string[] TooltipTargets(Dictionary<string, List<Row>> index, string queryPath) =>

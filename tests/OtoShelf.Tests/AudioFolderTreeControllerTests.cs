@@ -42,7 +42,9 @@ public sealed class AudioFolderTreeControllerTests
                     () => { });
                 using var host = new Form();
                 host.Controls.Add(controller.Tree);
-                host.CreateControl();
+                // TreeView の AfterSelect はハンドル作成後に発火するため、実機と同じく表示する。
+                host.Show();
+                Application.DoEvents();
 
                 controller.RefreshTree(null);
                 Assert.Equal(4, controller.Tree.Nodes.Count);

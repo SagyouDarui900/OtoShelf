@@ -64,10 +64,14 @@ public sealed class FocusVisibilityTests
             form.Controls.Add(normal);
             form.Controls.Add(primary);
             form.Show();
+            Application.DoEvents();
 
+            // 表示直後は先頭のボタンへフォーカスが移るため、先に primary へ移して
+            // フォーカスを失った側の復元から確認する。
+            primary.Focus();
+            Assert.True(primary.Focused);
             Assert.Equal(Color.FromArgb(78, 82, 108), normal.FlatAppearance.BorderColor);
             Assert.Equal(1, normal.FlatAppearance.BorderSize);
-            Assert.Equal(Color.FromArgb(84, 130, 194), primary.FlatAppearance.BorderColor);
 
             normal.Focus();
             Assert.True(normal.Focused);
@@ -103,6 +107,12 @@ public sealed class FocusVisibilityTests
             form.Controls.Add(button);
             form.Controls.Add(other);
             form.Show();
+            Application.DoEvents();
+
+            // 表示直後は先頭のボタンへフォーカスが移り枠色が変わるため、
+            // 先に other へ移して通常時の枠へ戻してから確認する。
+            other.Focus();
+            Assert.Equal(Color.FromArgb(78, 82, 108), button.FlatAppearance.BorderColor);
 
             // ハンドラーを1回外す。二重に付いていれば1回外しても残り、
             // フォーカス時に枠色が変わってしまう。

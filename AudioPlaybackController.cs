@@ -58,6 +58,7 @@ public sealed class AudioPlaybackController : IDisposable
             or UnauthorizedAccessException
             or NotSupportedException
             or ArgumentException
+            or ObjectDisposedException
             or InvalidOperationException
             or COMException
             or MmException;

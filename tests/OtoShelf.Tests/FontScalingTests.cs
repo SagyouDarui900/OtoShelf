@@ -66,8 +66,10 @@ public sealed class FontScalingTests
                 var applyUiFontSize = typeof(MainForm)
                     .GetMethod("ApplyUiFontSize", BindingFlags.NonPublic | BindingFlags.Instance)!;
 
-                var navButton = GetField<Button>(form, "cutNavButton");
-                var navFileLabel = GetField<Label>(form, "navFileLabel");
+                // ナビ部品は MainNavigationController へ分離済みのため、そちらから取る。
+                var navigation = GetField<object>(form, "navigation");
+                var navButton = GetField<Button>(navigation, "cutNavButton");
+                var navFileLabel = GetField<Label>(navigation, "navFileLabel");
                 var statusLabel = GetField<Label>(form, "status");
 
                 // 9へ正規化する（構築時の基本サイズによらず9になる）。
@@ -218,12 +220,14 @@ public sealed class FontScalingTests
                 var session = GetField<ProjectSession>(form, "session");
                 var applyUiFontSize = typeof(MainForm)
                     .GetMethod("ApplyUiFontSize", BindingFlags.NonPublic | BindingFlags.Instance)!;
-                var navigationPanel = GetField<Panel>(form, "navigationPanel");
+                // ナビ部品は MainNavigationController へ分離済みのため、そちらから取る。
+                var navigation = GetField<object>(form, "navigation");
+                var navigationPanel = GetField<Panel>(navigation, "navigationPanel");
                 var statusPanel = GetField<Panel>(form, "statusPanel");
-                var navButton = GetField<Button>(form, "cutNavButton");
-                var navFileLabel = GetField<Label>(form, "navFileLabel");
+                var navButton = GetField<Button>(navigation, "cutNavButton");
+                var navFileLabel = GetField<Label>(navigation, "navFileLabel");
                 var statusLabel = GetField<Label>(form, "status");
-                var navIcon = GetField<PictureBox>(form, "navIcon");
+                var navIcon = GetField<PictureBox>(navigation, "navIcon");
 
                 session.Settings.UiFontSize = 9;
                 applyUiFontSize.Invoke(form, null);

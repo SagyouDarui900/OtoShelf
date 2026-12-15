@@ -241,7 +241,16 @@ public sealed class AudioLibraryScanCoordinatorTests
         {
             try
             {
-                action().GetAwaiter().GetResult();
+                // await の継続は UI スレッドの同期コンテキストへ戻るため、
+                // GetResult で塞がずにメッセージを処理しながら完了を待つ。
+                var task = action();
+                var deadline = DateTime.UtcNow.AddSeconds(25);
+                while (!task.IsCompleted && DateTime.UtcNow < deadline)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(1);
+                }
+                task.GetAwaiter().GetResult();
             }
             catch (Exception ex)
             {

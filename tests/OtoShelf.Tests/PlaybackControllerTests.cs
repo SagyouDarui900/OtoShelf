@@ -481,9 +481,12 @@ public sealed class PlaybackControllerTests
     [InlineData(typeof(NullReferenceException), false)]
     public void IsPlaybackExceptionMatchesHandComputedTable(Type exceptionType, bool expected)
     {
+        // ObjectDisposedException には引数なしコンストラクタがないため個別に生成する。
         var exception = exceptionType == typeof(MmException)
             ? new MmException(MmResult.NoDriver, "waveOutOpen")
-            : (Exception)Activator.CreateInstance(exceptionType)!;
+            : exceptionType == typeof(ObjectDisposedException)
+                ? new ObjectDisposedException("test")
+                : (Exception)Activator.CreateInstance(exceptionType)!;
 
         Assert.Equal(expected, AudioPlaybackController.IsPlaybackException(exception));
     }

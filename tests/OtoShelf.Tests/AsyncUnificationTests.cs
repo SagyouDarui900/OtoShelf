@@ -163,8 +163,9 @@ public sealed class AsyncUnificationTests
             Assert.Equal(Color.FromArgb(58, 78, 120), DrawAndSample(combo, DrawItemState.Selected));
 
             // ハンドラーを1回外すと描かなくなる。二重に付いていれば残って描かれる。
+            // 名前付き色と FromArgb の同値色は Color 比較で一致しないため ARGB 値で比べる。
             combo.DrawItem -= UiControlHelpers.OnComboBoxDrawItem;
-            Assert.Equal(Color.Magenta, DrawAndSample(combo, DrawItemState.None));
+            Assert.Equal(Color.Magenta.ToArgb(), DrawAndSample(combo, DrawItemState.None).ToArgb());
         });
     }
 
