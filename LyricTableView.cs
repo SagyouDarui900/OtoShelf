@@ -152,8 +152,13 @@ public sealed class LyricTableView : UserControl
         grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
         grid.ColumnHeadersDefaultCellStyle.BackColor = UiTheme.GridHeaderBackground;
         grid.ColumnHeadersDefaultCellStyle.ForeColor = UiTheme.TextPrimary;
+        // 狭い列でヘッダー文字が折り返さないようにする。
+        grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
         grid.EnableHeadersVisualStyles = false;
         grid.CellFormatting += OnGridCellFormatting;
+        grid.CellToolTipTextNeeded += OnGridCellToolTipTextNeeded;
+        grid.EditingControlShowing += OnGridEditingControlShowing;
+        grid.ColumnWidthChanged += OnGridColumnWidthChanged;
         grid.ColumnHeaderMouseClick += OnGridColumnHeaderMouseClick;
         grid.CellMouseDown += OnGridCellMouseDown;
         grid.CellBeginEdit += (_, _) => pendingGridEditBeforeState ??= CaptureStateProvider?.Invoke();
@@ -336,6 +341,14 @@ public sealed class LyricTableView : UserControl
 
     private bool suppressGridCellEvents;
 
+    // 列ごとの基準幅（フォント9pt時）。列の追加順に並ぶ。
+    private readonly List<int> columnBaseWidths = [];
+
+    // 手で幅を変えた列。フォント変更時に上書きしない。
+    private readonly HashSet<DataGridViewColumn> userResizedColumns = [];
+
+    private bool applyingColumnWidths;
+
     private List<Guid>? lastBoundRowIds;
 
     private long lastBoundContentHash;
@@ -374,10 +387,58 @@ public sealed class LyricTableView : UserControl
     /// <summary>行高さをフォント高さから算出する。既定フォント（高さ15）では従来の46になる。</summary>
     internal static int ComputeGridRowHeight(int fontHeight) => Math.Max(30, fontHeight + 31);
 
+    internal const int MinScaledColumnWidth = 20;
+
+    /// <summary>
+    /// 列幅をUIフォントサイズへ連動させる。基準幅はフォント9pt時の幅で、
+    /// 倍率（フォントサイズ / 9）を掛ける。フォントサイズは設定範囲（9〜14）へ寄せ、
+    /// 結果は基準幅の0.5倍（最小20px）から2倍の範囲へ寄せる。
+    /// </summary>
+    internal static int ComputeScaledColumnWidth(int baseWidth, double fontSize)
+    {
+        var effectiveBase = Math.Max(1, baseWidth);
+        var clampedFontSize = double.IsFinite(fontSize)
+            ? Math.Clamp(fontSize, AppSettings.MinUiFontSize, AppSettings.MaxUiFontSize)
+            : AppSettings.DefaultUiFontSize;
+        var scaled = (int)Math.Round(
+            effectiveBase * clampedFontSize / AppSettings.DefaultUiFontSize,
+            MidpointRounding.AwayFromZero);
+        var minWidth = Math.Max(MinScaledColumnWidth, (int)Math.Ceiling(effectiveBase * 0.5));
+        var maxWidth = Math.Max(minWidth, effectiveBase * 2);
+        return Math.Clamp(scaled, minWidth, maxWidth);
+    }
+
     protected override void OnFontChanged(EventArgs e)
     {
         base.OnFontChanged(e);
         grid.RowTemplate.Height = ComputeGridRowHeight(Font.Height);
+        ApplyColumnWidths(Font.Size);
+    }
+
+    private void ApplyColumnWidths(double fontSize)
+    {
+        applyingColumnWidths = true;
+        try
+        {
+            for (var index = 0; index < grid.Columns.Count && index < columnBaseWidths.Count; index++)
+            {
+                var column = grid.Columns[index];
+                if (userResizedColumns.Contains(column))
+                    continue;
+                column.Width = ComputeScaledColumnWidth(columnBaseWidths[index], fontSize);
+            }
+        }
+        finally
+        {
+            applyingColumnWidths = false;
+        }
+    }
+
+    private void OnGridColumnWidthChanged(object? sender, DataGridViewColumnEventArgs e)
+    {
+        // 手で変えた列幅はフォント変更時に上書きしない。
+        if (!applyingColumnWidths && e.Column is not null)
+            userResizedColumns.Add(e.Column);
     }
 
     private void ConfigureGrid()
@@ -393,6 +454,7 @@ public sealed class LyricTableView : UserControl
         AddColumn("次の子音", nameof(PhonemeEntry.NextConsonant), 70, sortKey: "NextConsonant");
         AddColumn("音程(ソート用)", string.Empty, 98, sortKey: "Midicent");
         AddColumn("長さ", nameof(PhonemeEntry.DurationSeconds), 62, sortKey: "Duration");
+        columnBaseWidths.Add(170);
         var waveColumn = new WaveformThumbnailColumn(_ => session.Wave)
         {
             Width = 170,
@@ -400,6 +462,7 @@ public sealed class LyricTableView : UserControl
             SortMode = DataGridViewColumnSortMode.NotSortable
         };
         grid.Columns.Add(waveColumn);
+        columnBaseWidths.Add(72);
         grid.Columns.Add(new DataGridViewCheckBoxColumn
         {
             HeaderText = "お気に入り",
@@ -416,10 +479,12 @@ public sealed class LyricTableView : UserControl
         AddColumn("終了", nameof(PhonemeEntry.EndSeconds), 64, sortKey: "EndSeconds");
         AddColumn("種別", nameof(PhonemeEntry.Kind), 56, sortKey: "Kind");
         AddColumn("音声学", string.Empty, 76, sortKey: "PhoneticBadge");
+        ApplyColumnWidths(Font.Size);
     }
 
     private void AddColumn(string header, string property, int width, string sortKey, bool readOnly = true)
     {
+        columnBaseWidths.Add(width);
         var column = new DataGridViewTextBoxColumn
         {
             HeaderText = header,
@@ -630,53 +695,159 @@ public sealed class LyricTableView : UserControl
             || grid.Rows[e.RowIndex].DataBoundItem is not PhonemeEntry entry)
             return;
 
+        if (grid.Columns[e.ColumnIndex] is not DataGridViewTextBoxColumn)
+            return;
+
         if (grid.Columns[e.ColumnIndex].Tag is not string key)
             return;
 
+        var fullText = FormatCellText(entry, key, e.Value);
+        if (fullText is not null)
+        {
+            e.Value = fullText;
+            e.FormattingApplied = true;
+            if (key == "PhoneticBadge" && e.CellStyle is not null)
+            {
+                e.CellStyle.ForeColor = fullText switch
+                {
+                    "有声" => Color.FromArgb(118, 226, 178),
+                    "無声化" => Color.FromArgb(245, 194, 96),
+                    _ when fullText.StartsWith("ん", StringComparison.Ordinal) => Color.FromArgb(132, 206, 250),
+                    _ => UiTheme.TextMuted
+                };
+            }
+        }
+
+        // 長い文字列は列幅に合わせて末尾を省略する。全文はツールチップで出す。
+        // 編集中のセルは省略しない（編集は全文から始める）。
+        if (e.Value is string text && text.Length > 0 && !IsEditingCell(e.RowIndex, e.ColumnIndex))
+        {
+            var truncated = TruncateCellText(text, grid.Columns[e.ColumnIndex].Width);
+            if (!string.Equals(truncated, text, StringComparison.Ordinal))
+            {
+                e.Value = truncated;
+                e.FormattingApplied = true;
+            }
+        }
+    }
+
+    /// <summary>セルの表示文字列（省略前）を返す。表示文字列が決まらない場合は null。</summary>
+    private string? FormatCellText(PhonemeEntry entry, string key, object? rawValue)
+    {
         switch (key)
         {
             case "SequenceNumber":
-                e.Value = session.PhonemeIndexMap.TryGetValue(entry.Id, out var index)
+                return session.PhonemeIndexMap.TryGetValue(entry.Id, out var index)
                     ? index.ToString("0000", CultureInfo.InvariantCulture)
                     : "—";
-                e.FormattingApplied = true;
-                break;
             case "PitchName":
-                e.Value = WaveformTimelineLayout.FormatNoteName(entry);
-                e.FormattingApplied = true;
-                break;
+                return WaveformTimelineLayout.FormatNoteName(entry);
             case "Consonant":
-                e.Value = FormatConsonantForDisplay(entry);
-                e.FormattingApplied = true;
-                break;
+                return FormatConsonantForDisplay(entry);
             case "Midicent":
                 var midicent = GetMidicentSortValue(entry);
-                e.Value = midicent > 0 ? midicent.ToString("0", CultureInfo.InvariantCulture) : string.Empty;
-                e.FormattingApplied = true;
-                break;
+                return midicent > 0 ? midicent.ToString("0", CultureInfo.InvariantCulture) : string.Empty;
             case "Duration" or "StartSeconds" or "CueSeconds" or "EndSeconds":
-                if (e.Value is double seconds)
-                {
-                    e.Value = seconds.ToString("0.000", CultureInfo.InvariantCulture);
-                    e.FormattingApplied = true;
-                }
-                break;
+                return rawValue is double seconds
+                    ? seconds.ToString("0.000", CultureInfo.InvariantCulture)
+                    : null;
             case "PhoneticBadge":
-                var badge = GetPhoneticBadgeCached(entry);
-                e.Value = badge;
-                e.FormattingApplied = true;
-                if (e.CellStyle is not null)
-                {
-                    e.CellStyle.ForeColor = badge switch
-                    {
-                        "有声" => Color.FromArgb(118, 226, 178),
-                        "無声化" => Color.FromArgb(245, 194, 96),
-                        _ when badge.StartsWith("ん", StringComparison.Ordinal) => Color.FromArgb(132, 206, 250),
-                        _ => UiTheme.TextMuted
-                    };
-                }
-                break;
+                return GetPhoneticBadgeCached(entry);
+            default:
+                return rawValue as string ?? rawValue?.ToString();
         }
+    }
+
+    private bool IsEditingCell(int rowIndex, int columnIndex) =>
+        grid.IsCurrentCellInEditMode
+        && grid.CurrentCell is { } current
+        && current.RowIndex == rowIndex
+        && current.ColumnIndex == columnIndex;
+
+    private void OnGridEditingControlShowing(object? sender, DataGridViewEditingControlShowingEventArgs e)
+    {
+        // 省略表示したセルでも、編集は全文から始める。
+        if (e.Control is TextBox textBox && grid.CurrentCell?.Value is string fullText)
+            textBox.Text = fullText;
+    }
+
+    private void OnGridCellToolTipTextNeeded(object? sender, DataGridViewCellToolTipTextNeededEventArgs e)
+    {
+        if (GetCellToolTipText(e.RowIndex, e.ColumnIndex) is { } toolTipText)
+            e.ToolTipText = toolTipText;
+    }
+
+    /// <summary>省略表示されているセルの全文をツールチップ用に返す。省略されていない場合は null。</summary>
+    internal string? GetCellToolTipText(int rowIndex, int columnIndex)
+    {
+        if (rowIndex < 0 || columnIndex < 0 || rowIndex >= grid.Rows.Count || columnIndex >= grid.Columns.Count)
+            return null;
+        if (grid.Columns[columnIndex] is not DataGridViewTextBoxColumn)
+            return null;
+        if (grid.Columns[columnIndex].Tag is not string key)
+            return null;
+        if (grid.Rows[rowIndex].DataBoundItem is not PhonemeEntry entry)
+            return null;
+
+        var fullText = FormatCellText(entry, key, grid.Rows[rowIndex].Cells[columnIndex].Value);
+        if (string.IsNullOrEmpty(fullText))
+            return null;
+
+        return string.Equals(TruncateCellText(fullText, grid.Columns[columnIndex].Width), fullText, StringComparison.Ordinal)
+            ? null
+            : fullText;
+    }
+
+    internal const string CellEllipsis = "…";
+
+    // セル左右の描画余白（境界線と内側余白）の合計。省略判定で差し引く。
+    private const int CellTextHorizontalInset = 6;
+
+    /// <summary>
+    /// 文字列が最大幅に収まらない場合、末尾を「…」で省略した文字列を返す。
+    /// 幅の測定は measureText に委ねる（テストでは文字数×固定幅で手計算できる）。
+    /// </summary>
+    internal static string TruncateWithEllipsis(string text, int maxWidth, Func<string, int> measureText)
+    {
+        if (string.IsNullOrEmpty(text))
+            return text;
+        if (measureText(text) <= maxWidth)
+            return text;
+        if (measureText(CellEllipsis) > maxWidth)
+            return CellEllipsis;
+
+        var low = 0;
+        var high = text.Length;
+        while (low < high)
+        {
+            var mid = (low + high + 1) / 2;
+            if (measureText(text[..mid] + CellEllipsis) <= maxWidth)
+                low = mid;
+            else
+                high = mid - 1;
+        }
+
+        // サロゲートペアの途中で切らない。
+        if (low > 0 && low < text.Length && char.IsLowSurrogate(text[low]))
+            low--;
+        return text[..low] + CellEllipsis;
+    }
+
+    private string TruncateCellText(string text, int columnWidth)
+    {
+        var available = columnWidth - grid.DefaultCellStyle.Padding.Horizontal - CellTextHorizontalInset;
+        if (available <= 0)
+            return text;
+
+        var font = grid.Font;
+        return TruncateWithEllipsis(
+            text,
+            available,
+            candidate => TextRenderer.MeasureText(
+                candidate,
+                font,
+                Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width);
     }
 
     private void OnGridCellMouseDown(object? sender, DataGridViewCellMouseEventArgs e)
