@@ -622,9 +622,10 @@ public sealed class CharacterAnalyticsDialog : Form
         button.ForeColor = UiTheme.TextPrimary;
         button.BackColor = active ? UiTheme.NavActiveButton : UiTheme.ButtonBackground;
         button.Padding = new Padding(8, 2, 8, 2);
-        button.FlatAppearance.BorderSize = 1;
-        button.FlatAppearance.BorderColor = active ? UiTheme.PrimaryButtonBorder : UiTheme.ButtonBorder;
         button.Cursor = Cursors.Hand;
+        UiControlHelpers.AttachButtonFocusBorder(
+            button,
+            active ? UiTheme.PrimaryButtonBorder : UiTheme.ButtonBorder);
     }
 
     private static void StyleComboBox(ComboBox box)

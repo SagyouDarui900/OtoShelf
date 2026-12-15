@@ -442,7 +442,7 @@ public sealed class AudioListView : UserControl
         {
             var isSelected = e.Item?.Selected == true;
             var rowBg = isSelected
-                ? UiTheme.SelectionBackground
+                ? UiTheme.GetSelectionBackground(audioListView.Focused)
                 : e.ItemIndex % 2 == 1
                     ? UiTheme.GridAlternateRow
                     : UiTheme.GridBackground;
@@ -465,7 +465,25 @@ public sealed class AudioListView : UserControl
                     UiTheme.TextPrimary,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
+
+            // キーボード操作時のフォーカス行を判別できるよう、フォーカス矩形を描く。
+            // 列ごとに描画されるため、上辺と下辺は各列で描き、左辺は先頭列、
+            // 右辺は末尾列で描いて1行分の矩形にする。
+            if ((e.ItemState & ListViewItemStates.Focused) != 0 && audioListView.Focused)
+            {
+                using var focusPen = new Pen(UiTheme.FocusBorderColor) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash };
+                var bounds = e.Bounds;
+                e.Graphics.DrawLine(focusPen, bounds.Left, bounds.Top, bounds.Right - 1, bounds.Top);
+                e.Graphics.DrawLine(focusPen, bounds.Left, bounds.Bottom - 1, bounds.Right - 1, bounds.Bottom - 1);
+                if (e.ColumnIndex == 0)
+                    e.Graphics.DrawLine(focusPen, bounds.Left, bounds.Top, bounds.Left, bounds.Bottom - 1);
+                if (e.ColumnIndex == audioListView.Columns.Count - 1)
+                    e.Graphics.DrawLine(focusPen, bounds.Right - 1, bounds.Top, bounds.Right - 1, bounds.Bottom - 1);
+            }
         };
+        // フォーカスの有無で選択色とフォーカス矩形が変わるため、変化時に再描画する。
+        audioListView.GotFocus += (_, _) => audioListView.Invalidate();
+        audioListView.LostFocus += (_, _) => audioListView.Invalidate();
         audioListView.SelectedIndexChanged += (_, _) => SelectAudioListSource();
         audioListView.ColumnClick += (_, e) => SortAudioList(e.Column);
         audioListView.DoubleClick += (_, _) => OpenMatchedPhoneme();
@@ -534,7 +552,9 @@ public sealed class AudioListView : UserControl
             if (e.Node is null)
                 return;
             var selected = (e.State & TreeNodeStates.Selected) != 0;
-            using (var bg = new SolidBrush(selected ? UiTheme.SelectionBackground : UiTheme.GridBackground))
+            using (var bg = new SolidBrush(selected
+                ? UiTheme.GetSelectionBackground(audioFolderTree.Focused)
+                : UiTheme.GridBackground))
                 e.Graphics.FillRectangle(bg, e.Bounds);
             TextRenderer.DrawText(
                 e.Graphics,
@@ -543,7 +563,12 @@ public sealed class AudioListView : UserControl
                 e.Bounds,
                 UiTheme.TextPrimary,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            if ((e.State & TreeNodeStates.Focused) != 0 && audioFolderTree.Focused)
+                ControlPaint.DrawFocusRectangle(e.Graphics, e.Bounds);
         };
+        // フォーカスの有無で選択色とフォーカス矩形が変わるため、変化時に再描画する。
+        audioFolderTree.GotFocus += (_, _) => audioFolderTree.Invalidate();
+        audioFolderTree.LostFocus += (_, _) => audioFolderTree.Invalidate();
         audioFolderTree.BeforeExpand += ExpandAudioFolderNode;
         audioFolderTree.AfterSelect += (_, e) =>
         {

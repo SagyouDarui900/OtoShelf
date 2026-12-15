@@ -10,16 +10,17 @@ public sealed class AudioPitchPreviewPanel : Control
     private static readonly double LogFrequencyRange = Math.Log(MaximumFrequencyHz) - Math.Log(MinimumFrequencyHz);
     private static readonly double[] GridFrequencies = [55d, 110d, 220d, 440d, 880d];
 
-    private static readonly Pen GridPen = new(Color.FromArgb(55, 120, 140, 165));
-    private static readonly SolidBrush LabelBrush = new(Color.FromArgb(185, 210, 220, 230));
-    private static readonly Pen WavePen = new(Color.FromArgb(105, 145, 190, 225));
-    private static readonly Pen PitchPen = new(Color.FromArgb(100, 235, 150), 2f);
-    private static readonly SolidBrush PlayedBrush = new(Color.FromArgb(28, 255, 174, 66));
-    private static readonly Pen CursorPen = new(Color.FromArgb(255, 174, 66), 2f);
-    private static readonly SolidBrush CursorBrush = new(Color.FromArgb(255, 174, 66));
-    private static readonly SolidBrush LegendBrush = new(Color.White);
-    private static readonly SolidBrush PitchLegendBrush = new(Color.FromArgb(100, 235, 150));
-    private static readonly SolidBrush EmptyBrush = new(Color.Silver);
+    // 色は UiTheme へ集約し、再生カーソル色などは WaveformPanel と同じ値を使う。
+    private static readonly Pen GridPen = new(UiTheme.PitchGridLineColor);
+    private static readonly SolidBrush LabelBrush = new(UiTheme.PitchAxisLabelColor);
+    private static readonly Pen WavePen = new(UiTheme.WaveformLineFaintColor);
+    private static readonly Pen PitchPen = new(UiTheme.PitchCurveColor, 2f);
+    private static readonly SolidBrush PlayedBrush = new(UiTheme.PlayedOverlayColor);
+    private static readonly Pen CursorPen = new(UiTheme.PlaybackCursorColor, 2f);
+    private static readonly SolidBrush CursorBrush = new(UiTheme.PlaybackCursorColor);
+    private static readonly SolidBrush LegendBrush = new(UiTheme.TextPrimary);
+    private static readonly SolidBrush PitchLegendBrush = new(UiTheme.PitchCurveColor);
+    private static readonly SolidBrush EmptyBrush = new(UiTheme.PitchEmptyTextColor);
 
     private WaveFile? wave;
     private IReadOnlyList<PitchPoint> pitchContour = [];
@@ -316,7 +317,7 @@ public sealed class AudioPitchPreviewPanel : Control
             timeText,
             Font,
             new Rectangle(plot.Left, Height - Font.Height - 5, plot.Width, Font.Height + 2),
-            Color.FromArgb(200, 216, 232),
+            UiTheme.PitchTimeLabelColor,
             TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
     }
 

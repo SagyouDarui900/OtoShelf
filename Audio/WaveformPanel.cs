@@ -117,7 +117,7 @@ public sealed class WaveformPanel : Control
         DoubleBuffered = true;
         SetStyle(ControlStyles.Selectable | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
         BackColor = UiTheme.WaveformViewportBackground;
-        ForeColor = Color.FromArgb(46, 152, 224);
+        ForeColor = UiTheme.WaveformLineColor;
         MinimumSize = new Size(300, 180);
         AccessibleName = "波形タイムライン";
         AccessibleDescription = "波形上で範囲を選択し、音素バーの境界を調整する領域です。再生は Space キーで行えます。Ctrl+ホイールと Ctrl+プラス・マイナスで横ズーム、Ctrl+0 で1段幅を5秒へ戻し、Shift+ホイールで振幅ズームを行えます。";
@@ -564,7 +564,7 @@ public sealed class WaveformPanel : Control
 
         var coreLeftX = WaveformTimelineLayout.TimeToX(row, row.CoreStartSeconds);
         var coreRightX = WaveformTimelineLayout.TimeToX(row, row.CoreEndSeconds);
-        var boundaryPen = GetPen(Color.FromArgb(48, 52, 76));
+        var boundaryPen = GetPen(UiTheme.WaveformBoundaryColor);
         if (coreLeftX > waveformRect.Left && coreLeftX < waveformRect.Right)
             graphics.DrawLine(boundaryPen, coreLeftX, barAreaRect.Top, coreLeftX, waveformRect.Bottom);
         if (coreRightX > waveformRect.Left && coreRightX < waveformRect.Right)
@@ -578,7 +578,7 @@ public sealed class WaveformPanel : Control
 
         graphics.DrawRectangle(GetPen(UiTheme.WaveformBorder), waveformRect);
         var separatorY = row.RowBounds.Bottom - scrollOffset - 2;
-        graphics.DrawLine(GetPen(Color.FromArgb(24, 26, 46)), row.WaveformBounds.Left, separatorY, row.WaveformBounds.Right, separatorY);
+        graphics.DrawLine(GetPen(UiTheme.WaveformRowSeparatorColor), row.WaveformBounds.Left, separatorY, row.WaveformBounds.Right, separatorY);
     }
 
     private void DrawOutOfRangeMask(Graphics graphics, TimelineRowLayout row, Rectangle waveformRect)
@@ -625,16 +625,16 @@ public sealed class WaveformPanel : Control
             currentPeaks,
             peakStart,
             peakEnd,
-            Color.FromArgb(115, ForeColor),
-            ForeColor,
-            Color.FromArgb(65, Color.White),
+            UiTheme.WaveformLineFaintColor,
+            UiTheme.WaveformLineColor,
+            UiTheme.WaveformCenterLineColor,
             amplitudeScale);
     }
 
     private void DrawRowPhonemeGuides(Graphics graphics, TimelineRowLayout row, Rectangle waveformRect)
     {
-        var normalPen = GetPen(Color.FromArgb(72, 135, 195, 255), 1f);
-        var selectedPen = GetPen(Color.FromArgb(170, 255, 215, 110), 1.2f);
+        var normalPen = GetPen(UiTheme.PhonemeGuideColor, 1f);
+        var selectedPen = GetPen(UiTheme.PhonemeGuideSelectedColor, 1.2f);
         foreach (var bar in row.Bars)
         {
             var isSelected = selectedPhonemeId.HasValue && bar.Entry.Id == selectedPhonemeId.Value;
@@ -659,9 +659,9 @@ public sealed class WaveformPanel : Control
         var endX = Math.Clamp(WaveformTimelineLayout.TimeToX(row, clippedEnd), waveformRect.Left, waveformRect.Right);
         var width = Math.Max(1, endX - startX);
 
-        graphics.FillRectangle(GetBrush(Color.FromArgb(78, 95, 175, 255)), startX, waveformRect.Top, width, waveformRect.Height);
+        graphics.FillRectangle(GetBrush(UiTheme.WaveformSelectionFillColor), startX, waveformRect.Top, width, waveformRect.Height);
 
-        var edgePen = GetPen(Color.FromArgb(240, 248, 255), 1.5f);
+        var edgePen = GetPen(UiTheme.WaveformSelectionEdgeColor, 1.5f);
         if (selectionStart >= row.ViewStartSeconds && selectionStart <= row.ViewEndSeconds)
             graphics.DrawLine(edgePen, startX, waveformRect.Top, startX, waveformRect.Bottom);
         if (selectionEnd >= row.ViewStartSeconds && selectionEnd <= row.ViewEndSeconds)
@@ -682,13 +682,13 @@ public sealed class WaveformPanel : Control
             var badgeWidth = Math.Min(waveformRect.Width - 8, badgeSize.Width + 8);
             var badgeX = Math.Clamp(startX + 4, waveformRect.Left + 2, Math.Max(waveformRect.Left + 2, waveformRect.Right - badgeWidth - 2));
             var badgeRect = new Rectangle(badgeX, waveformRect.Top + 3, badgeWidth, Math.Max(16, badgeSize.Height + 2));
-            graphics.FillRectangle(GetBrush(Color.FromArgb(185, 16, 22, 48)), badgeRect);
+            graphics.FillRectangle(GetBrush(UiTheme.WaveformSelectionBadgeBackground), badgeRect);
             TextRenderer.DrawText(
                 graphics,
                 badgeText,
                 Font,
                 badgeRect,
-                Color.FromArgb(230, 240, 255),
+                UiTheme.WaveformSelectionBadgeText,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
     }
@@ -703,23 +703,23 @@ public sealed class WaveformPanel : Control
                 && interactionMode is InteractionMode.DraggingLeftBoundary or InteractionMode.DraggingRightBoundary;
 
             var fillColor = isDraggingTarget
-                ? Color.FromArgb(215, 200, 120, 48)
+                ? UiTheme.PhonemeBarDraggingColor
                 : isSelected
-                    ? Color.FromArgb(210, 180, 108, 42)
+                    ? UiTheme.PhonemeBarSelectedColor
                     : bar.Entry.IsBreath
-                        ? Color.FromArgb(185, 66, 64, 104)
-                        : Color.FromArgb(185, 42, 74, 118);
+                        ? UiTheme.PhonemeBarBreathColor
+                        : UiTheme.PhonemeBarColor;
             var borderColor = isSelected || isDraggingTarget
-                ? Color.FromArgb(255, 224, 130)
+                ? UiTheme.PhonemeBarSelectedBorderColor
                 : bar.Entry.IsFavorite
-                    ? Color.FromArgb(240, 196, 92)
-                    : Color.FromArgb(98, 146, 204);
+                    ? UiTheme.PhonemeBarFavoriteBorderColor
+                    : UiTheme.PhonemeBarBorderColor;
 
             graphics.FillRectangle(GetBrush(fillColor), rect);
             graphics.DrawRectangle(GetPen(borderColor, isSelected ? 1.5f : 1f), rect);
 
             if (bar.CueX is { } cueX && cueX >= rect.Left && cueX <= rect.Right)
-                graphics.DrawLine(GetPen(Color.FromArgb(210, 255, 210, 100), 1f), cueX, rect.Top + 1, cueX, rect.Bottom - 1);
+                graphics.DrawLine(GetPen(UiTheme.PhonemeCueColor, 1f), cueX, rect.Top + 1, cueX, rect.Bottom - 1);
 
             if (rect.Width >= 14)
             {
@@ -730,7 +730,7 @@ public sealed class WaveformPanel : Control
                     text,
                     Font,
                     textRect,
-                    Color.White,
+                    UiTheme.TextPrimary,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
         }
@@ -744,7 +744,7 @@ public sealed class WaveformPanel : Control
             return;
 
         var x = WaveformTimelineLayout.TimeToX(row, position);
-        graphics.DrawLine(GetPen(Color.FromArgb(230, 255, 95, 95), 1.5f), x, topY, x, bottomY);
+        graphics.DrawLine(GetPen(UiTheme.PlaybackCursorColor, 1.5f), x, topY, x, bottomY);
     }
 
     private int MaximumScrollOffset => Math.Max(0, layoutModel.TotalHeight - ClientSize.Height);

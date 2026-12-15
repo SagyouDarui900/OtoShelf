@@ -724,9 +724,9 @@ public sealed class MainForm : Form
 
     private void UpdateNavigationButtons()
     {
-        cutNavButton.BackColor = activePageIndex == 0 ? UiTheme.NavActiveButton : UiTheme.NavInactiveButton;
-        lyricNavButton.BackColor = activePageIndex == 1 ? UiTheme.NavActiveButton : UiTheme.NavInactiveButton;
-        audioListNavButton.BackColor = activePageIndex == 2 ? UiTheme.NavActiveButton : UiTheme.NavInactiveButton;
+        UiControlHelpers.SetNavButtonActive(cutNavButton, activePageIndex == 0);
+        UiControlHelpers.SetNavButtonActive(lyricNavButton, activePageIndex == 1);
+        UiControlHelpers.SetNavButtonActive(audioListNavButton, activePageIndex == 2);
     }
 
     private void UpdateNavWavBadge()

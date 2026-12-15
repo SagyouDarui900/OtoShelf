@@ -159,9 +159,10 @@ public sealed class EnglishReadingDialog : Form
             Padding = new Padding(8, 2, 8, 2),
             Cursor = Cursors.Hand
         };
-        button.FlatAppearance.BorderSize = 1;
-        button.FlatAppearance.BorderColor = primary ? UiTheme.PrimaryButtonBorder : UiTheme.ButtonBorder;
         button.FlatAppearance.MouseOverBackColor = primary ? UiTheme.PrimaryButtonHover : UiTheme.ButtonHover;
+        UiControlHelpers.AttachButtonFocusBorder(
+            button,
+            primary ? UiTheme.PrimaryButtonBorder : UiTheme.ButtonBorder);
         return button;
     }
 }

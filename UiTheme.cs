@@ -24,14 +24,64 @@ internal static class UiTheme
     public static readonly Color NavActiveButton = Color.FromArgb(64, 72, 104);
     public static readonly Color NavInactiveButton = Color.FromArgb(38, 40, 58);
 
+    /// <summary>アクティブナビボタンの左端アクセントバー色。</summary>
+    public static readonly Color NavAccentColor = PrimaryButtonBorder;
+
+    /// <summary>フォーカス時の枠色。通常の枠色より明るくし、対比を強める。</summary>
+    public static readonly Color FocusBorderColor = Color.FromArgb(150, 200, 255);
+
     public static readonly Color GridBackground = Color.FromArgb(16, 18, 34);
     public static readonly Color GridAlternateRow = Color.FromArgb(22, 24, 42);
     public static readonly Color GridHeaderBackground = Color.FromArgb(40, 42, 58);
     public static readonly Color GridLine = Color.FromArgb(54, 57, 78);
     public static readonly Color SelectionBackground = Color.FromArgb(58, 78, 120);
 
+    /// <summary>フォーカスを失ったコントロールの選択背景色。操作対象でないことを色で示す。</summary>
+    public static readonly Color InactiveSelectionBackground = Color.FromArgb(46, 48, 66);
+
+    /// <summary>選択背景色をフォーカス有無で使い分ける。</summary>
+    internal static Color GetSelectionBackground(bool hasFocus) =>
+        hasFocus ? SelectionBackground : InactiveSelectionBackground;
+
     public static readonly Color TextPrimary = Color.FromArgb(236, 238, 246);
     public static readonly Color TextMuted = Color.FromArgb(172, 176, 194);
+
+    // 波形・ピッチ描画の色。WaveformPanel と AudioPitchPreviewPanel で役割が重なる色は
+    // ここへ集約し、両画面で同じ値を使う。
+    public static readonly Color WaveformLineColor = Color.FromArgb(46, 152, 224);
+    public static readonly Color WaveformLineFaintColor = Color.FromArgb(115, 46, 152, 224);
+    public static readonly Color WaveformCenterLineColor = Color.FromArgb(65, 255, 255, 255);
+    public static readonly Color WaveformBoundaryColor = Color.FromArgb(48, 52, 76);
+    public static readonly Color WaveformRowSeparatorColor = Color.FromArgb(24, 26, 46);
+    public static readonly Color WaveformSelectionFillColor = Color.FromArgb(78, 95, 175, 255);
+    public static readonly Color WaveformSelectionEdgeColor = Color.FromArgb(240, 248, 255);
+    public static readonly Color WaveformSelectionBadgeBackground = Color.FromArgb(185, 16, 22, 48);
+    public static readonly Color WaveformSelectionBadgeText = Color.FromArgb(230, 240, 255);
+    public static readonly Color PhonemeGuideColor = Color.FromArgb(72, 135, 195, 255);
+    public static readonly Color PhonemeGuideSelectedColor = Color.FromArgb(170, 255, 215, 110);
+    public static readonly Color PhonemeBarColor = Color.FromArgb(185, 42, 74, 118);
+    public static readonly Color PhonemeBarBreathColor = Color.FromArgb(185, 66, 64, 104);
+    public static readonly Color PhonemeBarSelectedColor = Color.FromArgb(210, 180, 108, 42);
+    public static readonly Color PhonemeBarDraggingColor = Color.FromArgb(215, 200, 120, 48);
+    public static readonly Color PhonemeBarBorderColor = Color.FromArgb(98, 146, 204);
+    public static readonly Color PhonemeBarFavoriteBorderColor = Color.FromArgb(240, 196, 92);
+    public static readonly Color PhonemeBarSelectedBorderColor = Color.FromArgb(255, 224, 130);
+    public static readonly Color PhonemeCueColor = Color.FromArgb(210, 255, 210, 100);
+
+    /// <summary>再生カーソル色。波形画面とピッチプレビューで共通に使う。</summary>
+    public static readonly Color PlaybackCursorColor = Color.FromArgb(230, 255, 95, 95);
+
+    /// <summary>再生済み区間の重ね塗り色。再生カーソルと同じ色相で薄く塗る。</summary>
+    public static readonly Color PlayedOverlayColor = Color.FromArgb(28, 255, 95, 95);
+
+    public static readonly Color PitchCurveColor = Color.FromArgb(100, 235, 150);
+    public static readonly Color PitchGridLineColor = Color.FromArgb(55, 120, 140, 165);
+    public static readonly Color PitchAxisLabelColor = Color.FromArgb(185, 210, 220, 230);
+    public static readonly Color PitchTimeLabelColor = Color.FromArgb(200, 216, 232);
+    public static readonly Color PitchEmptyTextColor = Color.Silver;
+
+    public static readonly Color ThumbnailWaveformColor = Color.FromArgb(110, 165, 225);
+    public static readonly Color ThumbnailCenterLineColor = Color.FromArgb(70, 130, 140, 160);
 
     public const string UiFontFamilyName = "Yu Gothic UI";
 

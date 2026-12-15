@@ -124,8 +124,10 @@ internal sealed class AboutDialog : Form
     {
         UiControlHelpers.StyleButton(button, primary: false);
         button.BackColor = active ? UiTheme.NavActiveButton : UiTheme.ButtonBackground;
-        button.FlatAppearance.BorderColor = active ? UiTheme.PrimaryButtonBorder : UiTheme.ButtonBorder;
         button.Padding = new Padding(8, 2, 8, 2);
+        UiControlHelpers.AttachButtonFocusBorder(
+            button,
+            active ? UiTheme.PrimaryButtonBorder : UiTheme.ButtonBorder);
     }
 
     private static TextBox CreateTextBox(string text) => new()

@@ -117,13 +117,100 @@ internal static class UiControlHelpers
         parent.Controls.Add(button);
     }
 
+    // ボタンごとのフォーカス表示状態。通常時の枠色とナビのアクティブ状態を持つ。
+    // ボタンが破棄されれば項目も回収される。
+    private sealed class ButtonFocusState
+    {
+        public Color NormalBorderColor;
+        public bool NavActive;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Button, ButtonFocusState> ButtonStates = new();
+
+    /// <summary>
+    /// ボタンへフォーカス時の枠色変更を付ける。フォーカス中は枠を
+    /// <see cref="UiTheme.FocusBorderColor"/> の2pxにし、フォーカスを失うと
+    /// 通常時の枠色と1pxへ戻す。再度呼んでもハンドラーは二重にならない。
+    /// </summary>
+    internal static void AttachButtonFocusBorder(Button button, Color normalBorderColor)
+    {
+        ArgumentNullException.ThrowIfNull(button);
+        var state = ButtonStates.GetOrCreateValue(button);
+        state.NormalBorderColor = normalBorderColor;
+        button.GotFocus -= OnButtonGotFocus;
+        button.GotFocus += OnButtonGotFocus;
+        button.LostFocus -= OnButtonLostFocus;
+        button.LostFocus += OnButtonLostFocus;
+        if (!button.Focused)
+        {
+            button.FlatAppearance.BorderSize = 1;
+            button.FlatAppearance.BorderColor = normalBorderColor;
+        }
+    }
+
+    internal static void OnButtonGotFocus(object? sender, EventArgs e)
+    {
+        if (sender is not Button button)
+            return;
+        button.FlatAppearance.BorderSize = 2;
+        button.FlatAppearance.BorderColor = UiTheme.FocusBorderColor;
+    }
+
+    internal static void OnButtonLostFocus(object? sender, EventArgs e)
+    {
+        if (sender is not Button button)
+            return;
+        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderColor = ButtonStates.TryGetValue(button, out var state)
+            ? state.NormalBorderColor
+            : UiTheme.ButtonBorder;
+    }
+
     public static void StyleNavButton(Button button)
     {
         button.FlatStyle = FlatStyle.Flat;
-        button.FlatAppearance.BorderSize = 1;
-        button.FlatAppearance.BorderColor = UiTheme.ButtonBorder;
         button.FlatAppearance.MouseOverBackColor = UiTheme.ButtonHover;
         button.Margin = new Padding(0, 4, 0, 0);
+        AttachButtonFocusBorder(button, UiTheme.ButtonBorder);
+        button.Paint -= OnNavButtonPaint;
+        button.Paint += OnNavButtonPaint;
+    }
+
+    /// <summary>
+    /// ナビボタンのアクティブ表示を設定する。背景色に加えて左端のアクセントバーと
+    /// 太字テキストで示し、色だけに依存しない判別にする。
+    /// </summary>
+    internal static void SetNavButtonActive(Button button, bool active)
+    {
+        ArgumentNullException.ThrowIfNull(button);
+        var state = ButtonStates.GetOrCreateValue(button);
+        state.NavActive = active;
+        button.BackColor = active ? UiTheme.NavActiveButton : UiTheme.NavInactiveButton;
+
+        var isBold = (button.Font.Style & FontStyle.Bold) != 0;
+        if (isBold != active)
+        {
+            var oldFont = button.Font;
+            var parentFont = button.Parent?.Font;
+            var style = active ? oldFont.Style | FontStyle.Bold : oldFont.Style & ~FontStyle.Bold;
+            button.Font = new Font(oldFont.FontFamily, oldFont.Size, style, oldFont.Unit);
+            // 親と共有するフォントとシステムフォントは破棄しない。
+            if (!oldFont.IsSystemFont && !ReferenceEquals(oldFont, parentFont))
+                oldFont.Dispose();
+        }
+
+        button.Invalidate();
+    }
+
+    internal static void OnNavButtonPaint(object? sender, PaintEventArgs e)
+    {
+        if (sender is not Button button
+            || !ButtonStates.TryGetValue(button, out var state)
+            || !state.NavActive)
+            return;
+
+        using var brush = new SolidBrush(UiTheme.NavAccentColor);
+        e.Graphics.FillRectangle(brush, 0, 0, 3, button.Height);
     }
 
     public static void StyleButton(Button button, bool primary = false)
@@ -132,10 +219,9 @@ internal static class UiControlHelpers
         button.ForeColor = UiTheme.TextPrimary;
         button.BackColor = primary ? UiTheme.PrimaryButtonBackground : UiTheme.ButtonBackground;
         button.Padding = new Padding(4, 1, 4, 1);
-        button.FlatAppearance.BorderSize = 1;
-        button.FlatAppearance.BorderColor = primary ? UiTheme.PrimaryButtonBorder : UiTheme.ButtonBorder;
         button.FlatAppearance.MouseOverBackColor = primary ? UiTheme.PrimaryButtonHover : UiTheme.ButtonHover;
         button.Cursor = Cursors.Hand;
+        AttachButtonFocusBorder(button, primary ? UiTheme.PrimaryButtonBorder : UiTheme.ButtonBorder);
     }
 
     public static void StyleInput(Control control)
