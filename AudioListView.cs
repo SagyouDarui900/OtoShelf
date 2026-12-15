@@ -10,7 +10,7 @@ namespace OtoShelf;
 /// </summary>
 public sealed class AudioListView : UserControl
 {
-    public const string BookmarksFolderTag = "onso-db://bookmarks";
+    public const string BookmarksFolderTag = AudioFolderTreeController.BookmarksFolderTag;
 
     private readonly ProjectSession session;
 
@@ -47,7 +47,7 @@ public sealed class AudioListView : UserControl
         audioListView.SelectedItems.Count > 0 ? audioListView.SelectedItems[0].Tag as AudioSourceInfo : null;
 
     public string? LastPreviewedAudioPath => lastPreviewedAudioPath;
-    public string? SelectedFolderPath => selectedAudioFolderPath;
+    public string? SelectedFolderPath => folderTree.SelectedFolderPath;
 
     private readonly ToolTip toolTip = new();
 
@@ -61,11 +61,17 @@ public sealed class AudioListView : UserControl
     public AudioListView(ProjectSession session)
     {
         this.session = session;
+        folderTree = new AudioFolderTreeController(
+            session,
+            message => StatusMessage?.Invoke(message),
+            () => RefreshAudioSourceList(session.ActiveAudioPath),
+            FocusFirstAudioListItem,
+            UnregisterSelectedAudioFolder);
         Dock = DockStyle.Fill;
         BackColor = UiTheme.AppBackground;
         BuildUi();
         UiControlHelpers.EnableDoubleBuffering(audioListView);
-        UiControlHelpers.EnableDoubleBuffering(audioFolderTree);
+        UiControlHelpers.EnableDoubleBuffering(folderTree.Tree);
     }
 
     public void SetPlayButtonPlaying(bool playing)
@@ -96,7 +102,14 @@ public sealed class AudioListView : UserControl
         audioPreviewStatus.Text = "音源を追加してください。";
     }
 
-    public void FocusFolderTree() => audioFolderTree.Focus();
+    public void FocusFolderTree() => folderTree.Focus();
+
+    private void FocusFirstAudioListItem()
+    {
+        if (audioListView.Items.Count > 0 && audioListView.SelectedItems.Count == 0)
+            audioListView.Items[0].Selected = true;
+        audioListView.Focus();
+    }
 
     private void RunObserved(Func<Task> operation)
     {
@@ -172,7 +185,6 @@ public sealed class AudioListView : UserControl
     {
         ConfigureAudioListView();
         ConfigureSearchAndDrag();
-        ConfigureFolderTree();
         var folderPanel = BuildFolderPanel();
         var sourceListPanel = BuildSourceListPanel();
         var preview = BuildPreviewPanel();
@@ -429,53 +441,8 @@ public sealed class AudioListView : UserControl
                 session.IsInternalFileDrag = false;
             }
         };
-        AttachLibraryDropTargets(audioFolderTree, audioListView, this);
+        AttachLibraryDropTargets(folderTree.Tree, audioListView, this);
         audioPitchPreview.SeekRequested += (_, seconds) => SeekRequested?.Invoke(seconds);
-    }
-
-    private void ConfigureFolderTree()
-    {
-        audioFolderTree.DrawNode += (_, e) =>
-        {
-            if (e.Node is null)
-                return;
-            var selected = (e.State & TreeNodeStates.Selected) != 0;
-            using (var bg = new SolidBrush(selected
-                ? UiTheme.GetSelectionBackground(audioFolderTree.Focused)
-                : UiTheme.GridBackground))
-                e.Graphics.FillRectangle(bg, e.Bounds);
-            TextRenderer.DrawText(
-                e.Graphics,
-                e.Node.Text,
-                e.Node.NodeFont ?? audioFolderTree.Font,
-                e.Bounds,
-                UiTheme.TextPrimary,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            if ((e.State & TreeNodeStates.Focused) != 0 && audioFolderTree.Focused)
-                ControlPaint.DrawFocusRectangle(e.Graphics, e.Bounds);
-        };
-        // フォーカスの有無で選択色とフォーカス矩形が変わるため、変化時に再描画する。
-        audioFolderTree.GotFocus += (_, _) => audioFolderTree.Invalidate();
-        audioFolderTree.LostFocus += (_, _) => audioFolderTree.Invalidate();
-        audioFolderTree.BeforeExpand += ExpandAudioFolderNode;
-        audioFolderTree.AfterSelect += (_, e) =>
-        {
-            if (suppressAudioFolderSelection || e.Node is not TreeNode node)
-                return;
-            selectedAudioFolderPath = node.Tag as string;
-            RefreshAudioSourceList(session.ActiveAudioPath);
-        };
-        audioFolderTree.KeyDown += (_, e) =>
-        {
-            if (e.KeyCode == Keys.Enter)
-            {
-                e.Handled = e.SuppressKeyPress = true;
-                if (audioListView.Items.Count > 0 && audioListView.SelectedItems.Count == 0)
-                    audioListView.Items[0].Selected = true;
-                audioListView.Focus();
-            }
-        };
-        ConfigureFolderTreeContextMenu();
     }
 
     private void ConfigureAudioListContextMenu()
@@ -498,25 +465,6 @@ public sealed class AudioListView : UserControl
                 item.Selected = true;
                 item.Focused = true;
             }
-        };
-    }
-
-    private void ConfigureFolderTreeContextMenu()
-    {
-        var menu = new ContextMenuStrip();
-        var unregisterItem = new ToolStripMenuItem("フォルダー登録を解除");
-        unregisterItem.Click += (_, _) => UnregisterSelectedAudioFolder();
-        menu.Items.Add(unregisterItem);
-        menu.Opening += (_, _) =>
-            unregisterItem.Enabled = session.IsRegisteredAudioFolder(audioFolderTree.SelectedNode?.Tag as string);
-        audioFolderTree.ContextMenuStrip = menu;
-        audioFolderTree.MouseDown += (_, e) =>
-        {
-            if (e.Button != MouseButtons.Right)
-                return;
-            var node = audioFolderTree.GetNodeAt(e.Location);
-            if (node is not null)
-                audioFolderTree.SelectedNode = node;
         };
     }
 
@@ -575,7 +523,7 @@ public sealed class AudioListView : UserControl
     /// </summary>
     private void UnregisterSelectedAudioFolder()
     {
-        var folder = audioFolderTree.SelectedNode?.Tag as string;
+        var folder = folderTree.SelectedNode?.Tag as string;
         if (!session.IsRegisteredAudioFolder(folder))
         {
             StatusMessage?.Invoke("登録を解除するフォルダーをツリーから選択してください。");
@@ -659,12 +607,12 @@ public sealed class AudioListView : UserControl
         folderToolbar.Controls.Add(unregisterFolderButton);
 
         var folderPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
-        folderPanel.Controls.Add(audioFolderTree);
+        folderPanel.Controls.Add(folderTree.Tree);
         folderPanel.Controls.Add(folderToolbar);
 
         folderToolbar.TabIndex = 0;
-        audioFolderTree.TabIndex = 1;
-        audioFolderTree.AccessibleName = "素材フォルダー";
+        folderTree.Tree.TabIndex = 1;
+        folderTree.Tree.AccessibleName = "素材フォルダー";
         addFolderButton.TabIndex = 0;
         rescanButton.TabIndex = 1;
         bookmarkButton.TabIndex = 2;
@@ -851,18 +799,7 @@ public sealed class AudioListView : UserControl
 
     private readonly TextBox audioSourceMemo = new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical };
 
-    private readonly TreeView audioFolderTree = new()
-    {
-        Dock = DockStyle.Fill,
-        HideSelection = false,
-        ShowNodeToolTips = true,
-        FullRowSelect = true,
-        BorderStyle = BorderStyle.None,
-        DrawMode = TreeViewDrawMode.OwnerDrawText,
-        BackColor = UiTheme.GridBackground,
-        ForeColor = UiTheme.TextPrimary,
-        LineColor = UiTheme.GridLine
-    };
+    private readonly AudioFolderTreeController folderTree;
 
     private readonly AudioPitchPreviewPanel audioPitchPreview = new() { Dock = DockStyle.Fill };
 
@@ -904,13 +841,9 @@ public sealed class AudioListView : UserControl
 
     private bool suppressAudioListSelection;
 
-    private bool suppressAudioFolderSelection;
-
     private int audioListSortColumn;
 
     private bool audioListSortAscending = true;
-
-    private string? selectedAudioFolderPath;
 
     private AudioSourceInfo? selectedLibrarySource;
 
@@ -977,83 +910,6 @@ public sealed class AudioListView : UserControl
         thumbnailItemIndex = AudioThumbnailCache.BuildThumbnailIndex(
             audioListView.Items.Cast<ListViewItem>()
                 .Select(item => (item, ThumbnailIndexKeyForItem(item))));
-
-    private FolderCountContext? activeFolderCountContext;
-
-    private sealed class FolderCountContext
-    {
-        public required string[] NormalizedSourcePaths { get; init; }
-        public required int BookmarkCount { get; init; }
-        private readonly Dictionary<string, (string Full, string Prefix)> folderNorms = new(StringComparer.OrdinalIgnoreCase);
-
-        public int CountFor(string? folderTag)
-        {
-            if (string.IsNullOrWhiteSpace(folderTag))
-                return NormalizedSourcePaths.Length;
-            if (string.Equals(folderTag, BookmarksFolderTag, StringComparison.Ordinal))
-                return BookmarkCount;
-
-            if (!folderNorms.TryGetValue(folderTag, out var norm))
-            {
-                string full;
-                try
-                {
-                    full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderTag));
-                }
-                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-                {
-                    AppLog.Write("AudioListView.FolderCountContext", ex);
-                    full = folderTag;
-                }
-
-                var prefix = Path.EndsInDirectorySeparator(full) ? full : full + Path.DirectorySeparatorChar;
-                norm = (full, prefix);
-                folderNorms[folderTag] = norm;
-            }
-
-            var count = 0;
-            foreach (var path in NormalizedSourcePaths)
-            {
-                if (path.Length == 0)
-                    continue;
-                if (string.Equals(path, norm.Full, StringComparison.OrdinalIgnoreCase)
-                    || path.StartsWith(norm.Prefix, StringComparison.OrdinalIgnoreCase))
-                    count++;
-            }
-
-            return count;
-        }
-    }
-
-    private FolderCountContext BuildFolderCountContext()
-    {
-        var sources = session.Project.AudioSources;
-        var paths = new string[sources.Count];
-        var bookmarks = 0;
-        for (var i = 0; i < sources.Count; i++)
-        {
-            if (sources[i].IsBookmarked)
-                bookmarks++;
-            var raw = string.IsNullOrWhiteSpace(sources[i].ResolvedPath) ? sources[i].OriginalPath : sources[i].ResolvedPath;
-            if (string.IsNullOrWhiteSpace(raw))
-            {
-                paths[i] = string.Empty;
-                continue;
-            }
-
-            try
-            {
-                paths[i] = Path.GetFullPath(raw);
-            }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-            {
-                AppLog.Write("AudioListView.BuildFolderCountContext", ex);
-                paths[i] = raw;
-            }
-        }
-
-        return new FolderCountContext { NormalizedSourcePaths = paths, BookmarkCount = bookmarks };
-    }
 
     private void ToggleAudioPreviewPane()
     {
@@ -1371,126 +1227,7 @@ public sealed class AudioListView : UserControl
         session.Settings.AudioListPreviewSplitterDistance = distance;
     }
 
-    public void RefreshAudioFolderTree(string? selectedPath)
-    {
-        suppressAudioFolderSelection = true;
-        activeFolderCountContext = BuildFolderCountContext();
-        audioFolderTree.BeginUpdate();
-        try
-        {
-            audioFolderTree.Nodes.Clear();
-            var allNode = new TreeNode(FormatFolderNodeText("すべての音源", null)) { Name = "すべての音源" };
-            var bookmarksNode = new TreeNode(FormatFolderNodeText("★ お気に入り", BookmarksFolderTag))
-            {
-                Name = "★ お気に入り",
-                Tag = BookmarksFolderTag
-            };
-            audioFolderTree.Nodes.Add(allNode);
-            audioFolderTree.Nodes.Add(bookmarksNode);
-            TreeNode? selectedNode = null;
-            if (string.Equals(selectedPath, BookmarksFolderTag, StringComparison.Ordinal))
-                selectedNode = bookmarksNode;
-            foreach (var folder in session.Project.AudioFolders
-                         .Distinct(StringComparer.OrdinalIgnoreCase)
-                         .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
-            {
-                var node = CreateAudioFolderNode(folder);
-                audioFolderTree.Nodes.Add(node);
-                if (!string.IsNullOrWhiteSpace(selectedPath) && AudioPaths.Same(folder, selectedPath))
-                    selectedNode = node;
-            }
-
-            selectedAudioFolderPath = selectedNode?.Tag as string;
-            audioFolderTree.SelectedNode = selectedNode ?? allNode;
-        }
-        finally
-        {
-            audioFolderTree.EndUpdate();
-            activeFolderCountContext = null;
-            suppressAudioFolderSelection = false;
-        }
-    }
-
-    private TreeNode CreateAudioFolderNode(string path)
-    {
-        var trimmedPath = Path.TrimEndingDirectorySeparator(path);
-        var name = Path.GetFileName(trimmedPath);
-        var baseName = string.IsNullOrWhiteSpace(name) ? path : name;
-        var node = new TreeNode(FormatFolderNodeText(baseName, path))
-        {
-            Name = baseName,
-            Tag = path,
-            ToolTipText = path
-        };
-        if (Directory.Exists(path))
-            node.Nodes.Add(new TreeNode());
-        return node;
-    }
-
-    private void ExpandAudioFolderNode(object? sender, TreeViewCancelEventArgs e)
-    {
-        if (e.Node is not TreeNode node || node.Tag is not string path
-            || node.Nodes.Count != 1 || node.Nodes[0].Tag is not null)
-            return;
-
-        node.Nodes.Clear();
-        activeFolderCountContext ??= BuildFolderCountContext();
-        try
-        {
-            foreach (var childPath in Directory.EnumerateDirectories(path).OrderBy(child => child, StringComparer.OrdinalIgnoreCase))
-                node.Nodes.Add(CreateAudioFolderNode(childPath));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            StatusMessage?.Invoke(ErrorReporting.StatusText("サブフォルダーを表示できませんでした", ex));
-        }
-        finally
-        {
-            activeFolderCountContext = null;
-        }
-    }
-
-    private void UpdateAudioFolderTreeCounts()
-    {
-        if (audioFolderTree.Nodes.Count == 0)
-            return;
-
-        activeFolderCountContext = BuildFolderCountContext();
-        audioFolderTree.BeginUpdate();
-        try
-        {
-            UpdateFolderNodesRecursive(audioFolderTree.Nodes);
-        }
-        finally
-        {
-            audioFolderTree.EndUpdate();
-            activeFolderCountContext = null;
-        }
-    }
-
-    private void UpdateFolderNodesRecursive(TreeNodeCollection nodes)
-    {
-        foreach (TreeNode node in nodes)
-        {
-            if (node.Nodes.Count == 1 && node.Nodes[0].Tag is null && string.IsNullOrEmpty(node.Nodes[0].Text))
-            {
-                if (!string.IsNullOrEmpty(node.Name))
-                    node.Text = FormatFolderNodeText(node.Name, node.Tag as string);
-                continue;
-            }
-
-            if (!string.IsNullOrEmpty(node.Name))
-                node.Text = FormatFolderNodeText(node.Name, node.Tag as string);
-            if (node.Nodes.Count > 0)
-                UpdateFolderNodesRecursive(node.Nodes);
-        }
-    }
-
-    private string FormatFolderNodeText(string baseName, string? folderTag)
-    {
-        var context = activeFolderCountContext ?? BuildFolderCountContext();
-        return $"{baseName} ({context.CountFor(folderTag)})";
-    }
+    public void RefreshAudioFolderTree(string? selectedPath) => folderTree.RefreshTree(selectedPath);
 
     public void SelectAudioListPaths(IReadOnlyCollection<string> selectedPaths)
     {
@@ -1521,7 +1258,7 @@ public sealed class AudioListView : UserControl
             ? audioListView.SelectedItems[0].Tag as AudioSourceInfo
             : null;
         DisplayAudioSourceProperties(selectedLibrarySource);
-        UpdateAudioFolderTreeCounts();
+        folderTree.UpdateCounts();
     }
 
     public void RefreshAudioSourceList(string? selectedPath)
@@ -1586,7 +1323,7 @@ public sealed class AudioListView : UserControl
                 return text;
             }
 
-            foreach (var source in session.Project.AudioSources.Where(IsInSelectedAudioFolder))
+            foreach (var source in session.Project.AudioSources.Where(folderTree.IsInSelectedFolder))
             {
                 var exists = !string.IsNullOrWhiteSpace(source.ResolvedPath) && File.Exists(source.ResolvedPath);
                 thumbnailCache.RefreshFileState(source, exists);
@@ -1672,7 +1409,7 @@ public sealed class AudioListView : UserControl
             ? audioListView.SelectedItems[0].Tag as AudioSourceInfo
             : null;
         DisplayAudioSourceProperties(selectedLibrarySource);
-        UpdateAudioFolderTreeCounts();
+        folderTree.UpdateCounts();
     }
 
     private void ApplyWaveformErrorTooltip(ListViewItem item, AudioSourceInfo source)
@@ -1973,13 +1710,6 @@ public sealed class AudioListView : UserControl
         private static int CompareBoolean(bool left, bool right) => left.CompareTo(right);
     }
 
-    private bool IsInSelectedAudioFolder(AudioSourceInfo source) =>
-        string.IsNullOrWhiteSpace(selectedAudioFolderPath)
-            ? true
-            : string.Equals(selectedAudioFolderPath, BookmarksFolderTag, StringComparison.Ordinal)
-                ? source.IsBookmarked
-                : AudioPaths.IsWithinFolder(source.ResolvedPath, selectedAudioFolderPath);
-
     private string GetAudioSourceStatus(AudioSourceInfo source, bool exists)
     {
         if (!exists)
@@ -2018,8 +1748,8 @@ public sealed class AudioListView : UserControl
             item.SubItems[7].Text = shouldBookmark ? "★" : string.Empty;
         }
         session.IsDirty = true;
-        UpdateAudioFolderTreeCounts();
-        if (string.Equals(selectedAudioFolderPath, BookmarksFolderTag, StringComparison.Ordinal) && !shouldBookmark)
+        folderTree.UpdateCounts();
+        if (string.Equals(folderTree.SelectedFolderPath, BookmarksFolderTag, StringComparison.Ordinal) && !shouldBookmark)
             RefreshAudioSourceList(session.ActiveAudioPath);
         StatusMessage?.Invoke(shouldBookmark
             ? $"選択した{selected.Length}件をお気に入りに登録しました。"
