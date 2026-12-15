@@ -1,3 +1,4 @@
+using System.Text.Json;
 using OtoShelf.Models;
 
 namespace OtoShelf.Tests;
@@ -116,6 +117,96 @@ public sealed class AppSettingsTests
             // Clone は値を引き継ぐ。
             Assert.False(new AppSettings { AutoPlayOnTableSelect = false }.Clone().AutoPlayOnTableSelect);
             Assert.True(new AppSettings { AutoPlayOnTableSelect = true }.Clone().AutoPlayOnTableSelect);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    // ---------- 原子的書き込み（2-3） ----------
+
+    [Fact]
+    public void SaveWritesCompleteJsonAndLeavesNoTemporaryFiles()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var path = Path.Combine(directory.FullName, "settings.json");
+            var settings = new AppSettings { AutoSaveProject = true, WindowWidth = 1500, UiFontSize = 12.0 };
+            AppSettingsStore.Save(settings, path);
+
+            // 保存後のファイルは完全なJSONであり、既存キーがそのまま書かれる。
+            var json = File.ReadAllText(path);
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            Assert.True(root.GetProperty("AutoSaveProject").GetBoolean());
+            Assert.Equal(1500, root.GetProperty("WindowWidth").GetInt32());
+            Assert.Equal(12.0, root.GetProperty("UiFontSize").GetDouble());
+
+            var loaded = AppSettingsStore.Load(path);
+            Assert.True(loaded.AutoSaveProject);
+            Assert.Equal(1500, loaded.WindowWidth);
+            Assert.Equal(12.0, loaded.UiFontSize);
+
+            // 一時ファイルは残らない。
+            Assert.Empty(Directory.GetFiles(directory.FullName, "*.tmp"));
+            Assert.Single(Directory.GetFiles(directory.FullName));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SaveOverwritesExistingFileWithExactNewContent()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var path = Path.Combine(directory.FullName, "settings.json");
+            var first = new AppSettings { WindowWidth = 1500 };
+            first.RememberRecentProject(Path.Combine(directory.FullName, "a.json"));
+            AppSettingsStore.Save(first, path);
+
+            var second = new AppSettings();
+            AppSettingsStore.Save(second, path);
+
+            // 置換後の内容は2回目のシリアライズ結果と完全一致し、1回目の残りはない。
+            var expected = JsonSerializer.Serialize(second, new JsonSerializerOptions { WriteIndented = true });
+            Assert.Equal(expected, File.ReadAllText(path));
+            Assert.Empty(Directory.GetFiles(directory.FullName, "*.tmp"));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SaveFailureKeepsExistingFileAndLeavesNoTemporaryFiles()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var path = Path.Combine(directory.FullName, "settings.json");
+            AppSettingsStore.Save(new AppSettings { WindowWidth = 1500 }, path);
+            var originalBytes = File.ReadAllBytes(path);
+
+            // 保存先を排他ロックして置換を失敗させる。
+            using (var locked = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var failure = Record.Exception(() => AppSettingsStore.Save(new AppSettings { WindowWidth = 800 }, path));
+                Assert.True(failure is IOException or UnauthorizedAccessException,
+                    $"置換失敗は IOException / UnauthorizedAccessException のはずが {failure?.GetType().Name} だった。");
+            }
+
+            // 既存ファイルは壊れず、一時ファイルも残らない。
+            Assert.Equal(originalBytes, File.ReadAllBytes(path));
+            Assert.Equal(1500, AppSettingsStore.Load(path).WindowWidth);
+            Assert.Empty(Directory.GetFiles(directory.FullName, "*.tmp"));
+            Assert.Single(Directory.GetFiles(directory.FullName));
         }
         finally
         {

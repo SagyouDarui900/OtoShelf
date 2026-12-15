@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace OtoShelf.Models;
@@ -173,12 +174,40 @@ public static class AppSettingsStore
     public static void Save(AppSettings settings, string? path = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        var targetPath = path ?? DefaultSettingsPath;
-        var directory = Path.GetDirectoryName(targetPath);
-        if (!string.IsNullOrWhiteSpace(directory))
-            Directory.CreateDirectory(directory);
+        var targetPath = Path.GetFullPath(path ?? DefaultSettingsPath);
+        var directory = Path.GetDirectoryName(targetPath)
+            ?? throw new ArgumentException("保存先フォルダーを判定できません。", nameof(path));
+        Directory.CreateDirectory(directory);
 
         var json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(targetPath, json);
+
+        // 一時ファイルへ書き切ってから置換する。書き込み途中で終了しても既存の設定は壊れない。
+        var temporaryPath = Path.Combine(directory, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var stream = new FileStream(
+                       temporaryPath,
+                       FileMode.CreateNew,
+                       FileAccess.Write,
+                       FileShare.None,
+                       81920,
+                       FileOptions.WriteThrough))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+            {
+                writer.Write(json);
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+
+            if (File.Exists(targetPath))
+                File.Replace(temporaryPath, targetPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
+            else
+                File.Move(temporaryPath, targetPath);
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+                File.Delete(temporaryPath);
+        }
     }
 }
