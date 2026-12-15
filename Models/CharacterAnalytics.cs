@@ -59,10 +59,46 @@ public sealed record CharacterAnalyticsResult(
     PitchDistributionStats Pitch,
     DurationDistributionStats Duration);
 
+/// <summary>音価ごとのカバー率の比較行。本プロジェクトと比較プロジェクトを並べる。</summary>
+public sealed record BpmCoverageComparisonRow(
+    string NoteName,
+    double RequiredMs,
+    int PrimaryCoveredCount,
+    double PrimaryCoveragePercent,
+    int ComparisonCoveredCount,
+    double ComparisonCoveragePercent);
+
+/// <summary>
+/// 2プロジェクトの比較集計。音域分布は両プロジェクト共通の範囲で
+/// KDE曲線を計算し直し、同じ横軸で重ねて描けるようにする。
+/// <see cref="MedianDifferenceMidicent"/> は比較側中央値から本プロジェクト中央値を引いた値（セント）。
+/// <see cref="PracticalRangeOverlapPercent"/> は実用音域（5-95%）同士の重なりを
+/// 両範囲の和集合に対する百分率で表す。どちらかのピッチデータがない場合は null。
+/// </summary>
+public sealed record CharacterComparisonResult(
+    CharacterAnalyticsResult Primary,
+    CharacterAnalyticsResult Comparison,
+    double SharedRangeMinMidicent,
+    double SharedRangeMaxMidicent,
+    IReadOnlyList<KdePoint> PrimaryKdeOnSharedRange,
+    IReadOnlyList<KdePoint> ComparisonKdeOnSharedRange,
+    double? MedianDifferenceMidicent,
+    double? PracticalRangeOverlapPercent,
+    IReadOnlyList<BpmCoverageComparisonRow> BpmRows);
+
 public static class CharacterAnalytics
 {
     private const double MinValidMidicent = 1200.0;  // C0
     private const double MaxValidMidicent = 11900.0; // B8
+
+    // KDE計算結果のキャッシュ。入力（ソート済み値列・範囲・サンプル数）が
+    // 変わらない限り再計算しない。描画や再集計のたびに同じ入力で
+    // 呼ばれるため、キー一致時は同じ結果インスタンスを返す。
+    private const int MaximumCachedKdeCurves = 16;
+    private static readonly object KdeCacheLock = new();
+    private static readonly Dictionary<KdeCacheKey, IReadOnlyList<KdePoint>> KdeCache = new();
+
+    private readonly record struct KdeCacheKey(long ValuesHash, int Count, double RangeMin, double RangeMax, int SampleCount);
 
     public static double? ResolveMidicent(PhonemeEntry entry)
     {
@@ -117,6 +153,108 @@ public static class CharacterAnalytics
             durationStats);
     }
 
+    /// <summary>
+    /// 本プロジェクトと比較プロジェクトを同じ条件で集計し、比較用に並べる。
+    /// 音源フィルタ（<see cref="CharacterAnalyticsFilter.SourceAudioPath"/>）は
+    /// 本プロジェクト側にだけ適用し、比較側には適用しない（音源パスは
+    /// プロジェクトごとに異なるため）。母音・お気に入り・BPM・Bin数の条件は
+    /// 両側へ同じく適用する。比較側の音素データは変更しない。
+    /// </summary>
+    public static CharacterComparisonResult Compare(
+        IEnumerable<PhonemeEntry> primaryEntries,
+        IEnumerable<PhonemeEntry> comparisonEntries,
+        CharacterAnalyticsFilter? filter = null)
+    {
+        ArgumentNullException.ThrowIfNull(primaryEntries);
+        ArgumentNullException.ThrowIfNull(comparisonEntries);
+        filter ??= new CharacterAnalyticsFilter();
+
+        var primaryList = primaryEntries.Where(entry => entry is not null).ToList();
+        var comparisonList = comparisonEntries.Where(entry => entry is not null).ToList();
+
+        var primary = Analyze(primaryList, filter);
+        var comparisonFilter = filter with { SourceAudioPath = null };
+        var comparison = Analyze(comparisonList, comparisonFilter);
+
+        var primaryValues = GetSortedMidicents(primaryList, filter);
+        var comparisonValues = GetSortedMidicents(comparisonList, comparisonFilter);
+
+        var (sharedMin, sharedMax) = ComputeSharedPitchRange(primaryValues, comparisonValues);
+        var primaryKde = primaryValues.Count == 0
+            ? []
+            : ComputePitchKde(primaryValues, sharedMin, sharedMax);
+        var comparisonKde = comparisonValues.Count == 0
+            ? []
+            : ComputePitchKde(comparisonValues, sharedMin, sharedMax);
+
+        double? medianDifference = primary.Pitch.MedianMidicent is { } primaryMedian
+            && comparison.Pitch.MedianMidicent is { } comparisonMedian
+                ? comparisonMedian - primaryMedian
+                : null;
+
+        double? overlapPercent = null;
+        if (primary.Pitch.PracticalLowMidicent is { } primaryLow
+            && primary.Pitch.PracticalHighMidicent is { } primaryHigh
+            && comparison.Pitch.PracticalLowMidicent is { } comparisonLow
+            && comparison.Pitch.PracticalHighMidicent is { } comparisonHigh)
+        {
+            var overlap = Math.Max(0.0, Math.Min(primaryHigh, comparisonHigh) - Math.Max(primaryLow, comparisonLow));
+            var union = Math.Max(primaryHigh, comparisonHigh) - Math.Min(primaryLow, comparisonLow);
+            overlapPercent = union > 0 ? overlap * 100.0 / union : 100.0;
+        }
+
+        var bpmRows = primary.Duration.BpmCoverages
+            .Zip(comparison.Duration.BpmCoverages, (primaryRow, comparisonRow) => new BpmCoverageComparisonRow(
+                primaryRow.NoteName,
+                primaryRow.RequiredMs,
+                primaryRow.CoveredCount,
+                primaryRow.CoveragePercent,
+                comparisonRow.CoveredCount,
+                comparisonRow.CoveragePercent))
+            .ToArray();
+
+        return new CharacterComparisonResult(
+            primary,
+            comparison,
+            sharedMin,
+            sharedMax,
+            primaryKde,
+            comparisonKde,
+            medianDifference,
+            overlapPercent,
+            bpmRows);
+    }
+
+    private static IReadOnlyList<double> GetSortedMidicents(
+        IReadOnlyList<PhonemeEntry> entries,
+        CharacterAnalyticsFilter filter) =>
+        entries
+            .Where(entry => MatchesFilter(entry, filter))
+            .Select(ResolveMidicent)
+            .Where(value => value.HasValue)
+            .Select(value => value!.Value)
+            .OrderBy(value => value)
+            .ToList();
+
+    private static (double Min, double Max) ComputeSharedPitchRange(
+        IReadOnlyList<double> primaryValues,
+        IReadOnlyList<double> comparisonValues)
+    {
+        var all = primaryValues.Concat(comparisonValues).ToList();
+        if (all.Count == 0)
+            return (0.0, 0.0);
+
+        var gridMin = Math.Floor(all.Min() / 100.0) * 100.0 - 50.0;
+        var gridMax = Math.Ceiling(all.Max() / 100.0) * 100.0 + 50.0;
+        if (gridMax - gridMin < 200.0)
+        {
+            gridMin -= 100.0;
+            gridMax += 100.0;
+        }
+
+        return (gridMin, gridMax);
+    }
+
     public static IReadOnlyList<KdePoint> ComputePitchKde(
         IReadOnlyList<double> sortedMidicents,
         double rangeMin,
@@ -126,6 +264,53 @@ public static class CharacterAnalytics
         if (sortedMidicents.Count == 0 || sampleCount < 2)
             return [];
 
+        var cacheKey = new KdeCacheKey(
+            ComputeValuesHash(sortedMidicents),
+            sortedMidicents.Count,
+            rangeMin,
+            rangeMax,
+            sampleCount);
+        lock (KdeCacheLock)
+        {
+            if (KdeCache.TryGetValue(cacheKey, out var cached))
+                return cached;
+        }
+
+        var computed = ComputePitchKdeUncached(sortedMidicents, rangeMin, rangeMax, sampleCount);
+
+        lock (KdeCacheLock)
+        {
+            if (KdeCache.Count >= MaximumCachedKdeCurves)
+                KdeCache.Clear();
+            KdeCache[cacheKey] = computed;
+        }
+
+        return computed;
+    }
+
+    private static long ComputeValuesHash(IReadOnlyList<double> values)
+    {
+        // FNV-1a（64bit）。値列の内容が変わればキーも変わる。
+        var hash = unchecked((long)14695981039346656037UL);
+        foreach (var value in values)
+        {
+            var bits = BitConverter.DoubleToInt64Bits(value);
+            for (var shift = 0; shift < 64; shift += 8)
+            {
+                hash ^= (bits >> shift) & 0xFF;
+                hash = unchecked(hash * 1099511628211L);
+            }
+        }
+
+        return hash;
+    }
+
+    private static IReadOnlyList<KdePoint> ComputePitchKdeUncached(
+        IReadOnlyList<double> sortedMidicents,
+        double rangeMin,
+        double rangeMax,
+        int sampleCount)
+    {
         var span = Math.Max(100.0, rangeMax - rangeMin);
         var stdDev = ComputeStdDev(sortedMidicents);
         var bandwidth = stdDev > 1.0

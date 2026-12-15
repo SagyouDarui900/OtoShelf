@@ -39,6 +39,27 @@ public sealed class CharacterAnalyticsDialog : Form
     private readonly Panel pitchPage = new() { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
     private readonly Panel durationPage = new() { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground, Visible = false };
 
+    private readonly Button openComparisonButton = new() { Text = "比較プロジェクトを開く", AutoSize = true };
+    private readonly Button clearComparisonButton = new() { Text = "比較を解除", AutoSize = true, Enabled = false };
+    private readonly Label comparisonLabel = new() { AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(8, 6, 0, 0) };
+
+    // 比較プロジェクトは読み取り専用で保持し、保存はしない。
+    private OnsoProject? comparisonProject;
+    private string comparisonName = string.Empty;
+    private bool bpmGridHasComparisonColumns;
+
+    // 集計結果のキャッシュ。フィルタと入力データの指紋が変わらない限り
+    // 再集計（KDE計算を含む）を行わない。
+    private AnalyticsCacheKey? cachedKey;
+    private CharacterAnalyticsResult? cachedPrimaryResult;
+    private CharacterComparisonResult? cachedComparisonResult;
+
+    private readonly record struct AnalyticsCacheKey(
+        CharacterAnalyticsFilter Filter,
+        long PrimaryFingerprint,
+        long ComparisonFingerprint,
+        bool HasComparison);
+
     public CharacterAnalyticsDialog(OnsoProject project)
     {
         ArgumentNullException.ThrowIfNull(project);
@@ -113,6 +134,11 @@ public sealed class CharacterAnalyticsDialog : Form
         pitchTabButton.Click += (_, _) => SwitchView(showPitch: true);
         durationTabButton.Click += (_, _) => SwitchView(showPitch: false);
 
+        StyleButton(openComparisonButton, active: false);
+        StyleButton(clearComparisonButton, active: false);
+        openComparisonButton.Click += (_, _) => OpenComparisonProject();
+        clearComparisonButton.Click += (_, _) => ClearComparisonProject();
+
         filterBar.Controls.Add(pitchTabButton);
         filterBar.Controls.Add(durationTabButton);
         filterBar.Controls.Add(favoritesOnlyBox);
@@ -120,6 +146,9 @@ public sealed class CharacterAnalyticsDialog : Form
         filterBar.Controls.Add(vowelBox);
         filterBar.Controls.Add(CreateMutedLabel("音源"));
         filterBar.Controls.Add(sourceBox);
+        filterBar.Controls.Add(openComparisonButton);
+        filterBar.Controls.Add(clearComparisonButton);
+        filterBar.Controls.Add(comparisonLabel);
 
         BuildPitchPage();
         BuildDurationPage();
@@ -253,6 +282,48 @@ public sealed class CharacterAnalyticsDialog : Form
         StyleButton(durationTabButton, active: !showPitch);
     }
 
+    private void OpenComparisonProject()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Filter = "プロジェクトJSON (*.json)|*.json",
+            Title = "比較プロジェクトを開く（読み取り専用）"
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        ProjectLoadResult loadResult;
+        try
+        {
+            loadResult = ProjectFileStore.Load(dialog.FileName);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException or ArgumentException)
+        {
+            ErrorReporting.ShowError(this, "比較プロジェクトを読み込めませんでした", ex, "読み込みエラー");
+            return;
+        }
+
+        // 比較側は読み取り専用として保持し、保存しない。
+        comparisonProject = loadResult.Project;
+        comparisonName = string.IsNullOrWhiteSpace(loadResult.Project.Name)
+            ? Path.GetFileNameWithoutExtension(dialog.FileName)
+            : loadResult.Project.Name;
+        comparisonLabel.Text = $"比較: {comparisonName}（音素 {comparisonProject.Phonemes.Count} 件・読み取り専用）";
+        clearComparisonButton.Enabled = true;
+        cachedKey = null;
+        RefreshAnalytics();
+    }
+
+    private void ClearComparisonProject()
+    {
+        comparisonProject = null;
+        comparisonName = string.Empty;
+        comparisonLabel.Text = string.Empty;
+        clearComparisonButton.Enabled = false;
+        cachedKey = null;
+        RefreshAnalytics();
+    }
+
     private void RefreshAnalytics()
     {
         var sourcePath = (sourceBox.SelectedItem as SourceChoice)?.Path;
@@ -271,31 +342,109 @@ public sealed class CharacterAnalyticsDialog : Form
             DurationBinCount: durationBins,
             TargetBpm: bpm);
 
-        var result = CharacterAnalytics.Analyze(project.Phonemes, filter);
-        UpdatePitchView(result);
-        UpdateDurationView(result, bpm);
+        var key = new AnalyticsCacheKey(
+            filter,
+            ComputeEntriesFingerprint(project.Phonemes),
+            comparisonProject is null ? 0 : ComputeEntriesFingerprint(comparisonProject.Phonemes),
+            comparisonProject is not null);
+        if (cachedKey != key || cachedPrimaryResult is null)
+        {
+            cachedKey = key;
+            if (comparisonProject is not null)
+            {
+                cachedComparisonResult = CharacterAnalytics.Compare(project.Phonemes, comparisonProject.Phonemes, filter);
+                cachedPrimaryResult = cachedComparisonResult.Primary;
+            }
+            else
+            {
+                cachedComparisonResult = null;
+                cachedPrimaryResult = CharacterAnalytics.Analyze(project.Phonemes, filter);
+            }
+        }
+
+        UpdatePitchView(cachedPrimaryResult, cachedComparisonResult);
+        UpdateDurationView(cachedPrimaryResult, cachedComparisonResult, bpm);
     }
 
-    private void UpdatePitchView(CharacterAnalyticsResult result)
+    /// <summary>
+    /// 集計に影響する音素フィールドから指紋を作る。入力データが変わらない限り
+    /// 同じ値になり、集計結果キャッシュが効く。集計自体より十分に安い計算である。
+    /// </summary>
+    private static long ComputeEntriesFingerprint(IReadOnlyList<PhonemeEntry> entries)
+    {
+        var hash = unchecked((long)14695981039346656037UL);
+        void Mix(long value)
+        {
+            for (var shift = 0; shift < 64; shift += 8)
+            {
+                hash ^= (value >> shift) & 0xFF;
+                hash = unchecked(hash * 1099511628211L);
+            }
+        }
+
+        Mix(entries.Count);
+        foreach (var entry in entries)
+        {
+            Mix(BitConverter.DoubleToInt64Bits(entry.StartSeconds));
+            Mix(BitConverter.DoubleToInt64Bits(entry.EndSeconds));
+            Mix(entry.PitchHz.HasValue ? BitConverter.DoubleToInt64Bits(entry.PitchHz.Value) : long.MinValue);
+            Mix(entry.PitchMidi.HasValue ? BitConverter.DoubleToInt64Bits(entry.PitchMidi.Value) : long.MinValue);
+            Mix(entry.NativeMidicent.HasValue ? BitConverter.DoubleToInt64Bits(entry.NativeMidicent.Value) : long.MinValue);
+            Mix(entry.IsFavorite ? 1 : 0);
+            Mix(entry.Vowel?.GetHashCode() ?? 0);
+            Mix(entry.SourceAudioPath?.GetHashCode() ?? 0);
+        }
+
+        return hash;
+    }
+
+    private void UpdatePitchView(CharacterAnalyticsResult result, CharacterComparisonResult? comparison)
     {
         var pitch = result.Pitch;
-        if (pitch.AnalyzedCount == 0 || pitch.MinMidicent is null || pitch.MaxMidicent is null)
+        var comparisonPitch = comparison?.Comparison.Pitch;
+        var hasPrimaryPitch = pitch.AnalyzedCount > 0 && pitch.MinMidicent is not null && pitch.MaxMidicent is not null;
+        var hasComparisonPitch = comparisonPitch is { AnalyzedCount: > 0, MinMidicent: not null, MaxMidicent: not null };
+
+        if (!hasPrimaryPitch && !hasComparisonPitch)
         {
             pitchSummaryLabel.Text = $"対象音素: {result.FilteredEntriesCount} 件 / ピッチデータなし（Audio Cut で「音程推定」または音素DB形式JSONを取り込むと音域を分析できます）";
             pitchChart.Clear("ピッチデータがありません");
             return;
         }
 
-        pitchSummaryLabel.Text =
-            $"対象音素: {result.FilteredEntriesCount} 件 (ピッチ有効: {pitch.AnalyzedCount} 件 / ★{result.FavoriteCount} 件)\n" +
-            $"全音域: {CharacterAnalytics.FormatMidicentLabel(pitch.MinMidicent.Value)} ～ {CharacterAnalytics.FormatMidicentLabel(pitch.MaxMidicent.Value)}" +
-            $"  |  実用音域(5-95%): {CharacterAnalytics.FormatMidicentLabel(pitch.PracticalLowMidicent!.Value)} ～ {CharacterAnalytics.FormatMidicentLabel(pitch.PracticalHighMidicent!.Value)}" +
-            $"  |  中央値: {CharacterAnalytics.FormatMidicentLabel(pitch.MedianMidicent!.Value)}";
+        var summary = hasPrimaryPitch
+            ? $"対象音素: {result.FilteredEntriesCount} 件 (ピッチ有効: {pitch.AnalyzedCount} 件 / ★{result.FavoriteCount} 件)\n" +
+              $"全音域: {CharacterAnalytics.FormatMidicentLabel(pitch.MinMidicent!.Value)} ～ {CharacterAnalytics.FormatMidicentLabel(pitch.MaxMidicent!.Value)}" +
+              $"  |  実用音域(5-95%): {CharacterAnalytics.FormatMidicentLabel(pitch.PracticalLowMidicent!.Value)} ～ {CharacterAnalytics.FormatMidicentLabel(pitch.PracticalHighMidicent!.Value)}" +
+              $"  |  中央値: {CharacterAnalytics.FormatMidicentLabel(pitch.MedianMidicent!.Value)}"
+            : $"対象音素: {result.FilteredEntriesCount} 件 / 本プロジェクトはピッチデータなし";
+        if (comparison is not null)
+        {
+            summary += hasComparisonPitch
+                ? $"\n比較「{comparisonName}」: 全音域 {CharacterAnalytics.FormatMidicentLabel(comparisonPitch!.MinMidicent!.Value)} ～ {CharacterAnalytics.FormatMidicentLabel(comparisonPitch.MaxMidicent!.Value)}" +
+                  $"  |  実用音域(5-95%): {CharacterAnalytics.FormatMidicentLabel(comparisonPitch.PracticalLowMidicent!.Value)} ～ {CharacterAnalytics.FormatMidicentLabel(comparisonPitch.PracticalHighMidicent!.Value)}" +
+                  $"  |  中央値: {CharacterAnalytics.FormatMidicentLabel(comparisonPitch.MedianMidicent!.Value)}" +
+                  (comparison.MedianDifferenceMidicent is { } difference
+                      ? $"（中央値の差 {difference:+0;-0;0}c）"
+                      : string.Empty) +
+                  (comparison.PracticalRangeOverlapPercent is { } overlap
+                      ? $"  |  実用音域の重なり: {overlap:0.0}%"
+                      : string.Empty)
+                : $"\n比較「{comparisonName}」: ピッチデータなし";
+        }
 
+        pitchSummaryLabel.Text = summary;
+        pitchSummaryLabel.Height = comparison is null ? 44 : 62;
+
+        // 棒グラフはピッチデータのある側（本プロジェクト優先）の分布を表示し、
+        // 比較時は両プロジェクトのKDE曲線を共通範囲で重ねる。
+        var barSource = hasPrimaryPitch ? pitch : comparisonPitch!;
         var semitoneMode = pitchModeBox.SelectedIndex == 1;
+        List<AnalyticsBar> bars;
+        Func<double, string> axisFormatter;
         if (semitoneMode)
         {
-            var bars = pitch.SemitoneBuckets
+            bars = barSource.SemitoneBuckets
                 .Select(bucket => new AnalyticsBar(
                     (bucket.MidiNote - 0.5) * 100.0,
                     (bucket.MidiNote + 0.5) * 100.0,
@@ -303,18 +452,11 @@ public sealed class CharacterAnalyticsDialog : Form
                     bucket.Count,
                     $"{bucket.NoteName} ({bucket.MidiNote * 100}c): {bucket.Count} 件"))
                 .ToList();
-            pitchChart.SetData(
-                bars,
-                showKdeBox.Checked ? pitch.KdeCurve : [],
-                pitch.PracticalLowMidicent,
-                pitch.PracticalHighMidicent,
-                pitch.MedianMidicent,
-                [],
-                cent => WaveformTimelineLayout.FormatMidiNoteName(Math.Round(cent / 100.0)));
+            axisFormatter = cent => WaveformTimelineLayout.FormatMidiNoteName(Math.Round(cent / 100.0));
         }
         else
         {
-            var bars = pitch.HistogramBins
+            bars = barSource.HistogramBins
                 .Select(bin => new AnalyticsBar(
                     bin.StartMidicent,
                     bin.EndMidicent,
@@ -322,20 +464,31 @@ public sealed class CharacterAnalyticsDialog : Form
                     bin.Count,
                     $"{Math.Round(bin.StartMidicent):0}～{Math.Round(bin.EndMidicent):0}c ({bin.Label}): {bin.Count} 件"))
                 .ToList();
-            pitchChart.SetData(
-                bars,
-                showKdeBox.Checked ? pitch.KdeCurve : [],
-                pitch.PracticalLowMidicent,
-                pitch.PracticalHighMidicent,
-                pitch.MedianMidicent,
-                [],
-                cent => $"{WaveformTimelineLayout.FormatMidiNoteName(Math.Round(cent / 100.0))} ({Math.Round(cent / 100.0) * 100:0})");
+            axisFormatter = cent => $"{WaveformTimelineLayout.FormatMidiNoteName(Math.Round(cent / 100.0))} ({Math.Round(cent / 100.0) * 100:0})";
         }
+
+        var showKde = showKdeBox.Checked;
+        pitchChart.SetData(
+            bars,
+            showKde ? (comparison?.PrimaryKdeOnSharedRange ?? pitch.KdeCurve) : [],
+            hasPrimaryPitch ? pitch.PracticalLowMidicent : null,
+            hasPrimaryPitch ? pitch.PracticalHighMidicent : null,
+            hasPrimaryPitch ? pitch.MedianMidicent : null,
+            [],
+            axisFormatter,
+            comparisonKde: showKde && comparison is not null ? comparison.ComparisonKdeOnSharedRange : null,
+            comparisonMedian: hasComparisonPitch ? comparisonPitch!.MedianMidicent : null,
+            xRange: comparison is not null && (hasPrimaryPitch || hasComparisonPitch)
+                ? (comparison.SharedRangeMinMidicent, comparison.SharedRangeMaxMidicent)
+                : null,
+            primaryLegend: comparison is not null && hasPrimaryPitch ? "本プロジェクト" : null,
+            comparisonLegend: comparison is not null && hasComparisonPitch ? $"比較: {comparisonName}" : null);
     }
 
-    private void UpdateDurationView(CharacterAnalyticsResult result, double bpm)
+    private void UpdateDurationView(CharacterAnalyticsResult result, CharacterComparisonResult? comparison, double bpm)
     {
         var dur = result.Duration;
+        EnsureBpmGridColumns(comparison is not null);
         if (dur.AnalyzedCount == 0 || dur.MedianMs is null)
         {
             durationSummaryLabel.Text = $"対象音素: {result.FilteredEntriesCount} 件 / 有効な音節長データがありません";
@@ -347,8 +500,18 @@ public sealed class CharacterAnalyticsDialog : Form
         var aboveNote = dur.AboveDisplayMaxCount > 0
             ? $"  (※ {dur.DisplayMaxMs:0}ms超: {dur.AboveDisplayMaxCount}件)"
             : string.Empty;
-        durationSummaryLabel.Text =
+        var summary =
             $"対象音素: {dur.AnalyzedCount} 件  |  最小: {dur.MinMs:0.0} ms  |  中央値: {dur.MedianMs:0.0} ms  |  平均: {dur.AverageMs:0.0} ms  |  90%点: {dur.Percentile90Ms:0.0} ms  |  最大: {dur.MaxMs:0.0} ms{aboveNote}";
+        var comparisonDuration = comparison?.Comparison.Duration;
+        if (comparison is not null)
+        {
+            summary += comparisonDuration is { AnalyzedCount: > 0, MedianMs: not null }
+                ? $"\n比較「{comparisonName}」: 対象 {comparisonDuration.AnalyzedCount} 件  |  中央値: {comparisonDuration.MedianMs:0.0} ms  |  平均: {comparisonDuration.AverageMs:0.0} ms  |  90%点: {comparisonDuration.Percentile90Ms:0.0} ms  |  最大: {comparisonDuration.MaxMs:0.0} ms"
+                : $"\n比較「{comparisonName}」: 有効な音節長データがありません";
+        }
+
+        durationSummaryLabel.Text = summary;
+        durationSummaryLabel.Height = comparison is null ? 44 : 62;
 
         var bars = dur.HistogramBins
             .Select(bin => new AnalyticsBar(
@@ -376,13 +539,47 @@ public sealed class CharacterAnalyticsDialog : Form
             ms => $"{ms:0}ms");
 
         bpmCoverageGrid.Rows.Clear();
-        foreach (var row in dur.BpmCoverages)
+        if (comparison is not null && comparisonDuration is not null)
         {
-            bpmCoverageGrid.Rows.Add(
-                row.NoteName,
-                $"{row.RequiredMs:0.0} ms",
-                $"{row.CoveredCount} / {dur.AnalyzedCount}",
-                $"{row.CoveragePercent:0.0}%");
+            foreach (var row in comparison.BpmRows)
+            {
+                bpmCoverageGrid.Rows.Add(
+                    row.NoteName,
+                    $"{row.RequiredMs:0.0} ms",
+                    $"{row.PrimaryCoveredCount} / {dur.AnalyzedCount}",
+                    $"{row.PrimaryCoveragePercent:0.0}%",
+                    $"{row.ComparisonCoveredCount} / {comparisonDuration.AnalyzedCount}",
+                    $"{row.ComparisonCoveragePercent:0.0}%");
+            }
+        }
+        else
+        {
+            foreach (var row in dur.BpmCoverages)
+            {
+                bpmCoverageGrid.Rows.Add(
+                    row.NoteName,
+                    $"{row.RequiredMs:0.0} ms",
+                    $"{row.CoveredCount} / {dur.AnalyzedCount}",
+                    $"{row.CoveragePercent:0.0}%");
+            }
+        }
+    }
+
+    private void EnsureBpmGridColumns(bool hasComparison)
+    {
+        if (bpmGridHasComparisonColumns == hasComparison && bpmCoverageGrid.Columns.Count > 0)
+            return;
+
+        bpmGridHasComparisonColumns = hasComparison;
+        bpmCoverageGrid.Columns.Clear();
+        bpmCoverageGrid.Columns.Add("NoteName", "音価");
+        bpmCoverageGrid.Columns.Add("RequiredMs", "必要長さ (ms)");
+        bpmCoverageGrid.Columns.Add("CoveredCount", hasComparison ? "本プロジェクト該当数" : "該当音素数");
+        bpmCoverageGrid.Columns.Add("CoveragePercent", hasComparison ? "本プロジェクトカバー率" : "カバー率");
+        if (hasComparison)
+        {
+            bpmCoverageGrid.Columns.Add("ComparisonCoveredCount", "比較該当数");
+            bpmCoverageGrid.Columns.Add("ComparisonCoveragePercent", "比較カバー率");
         }
     }
 
@@ -420,10 +617,15 @@ public sealed class CharacterAnalyticsDialog : Form
         private readonly ToolTip hoverTip = new();
         private IReadOnlyList<AnalyticsBar> bars = [];
         private IReadOnlyList<KdePoint> kdeCurve = [];
+        private IReadOnlyList<KdePoint> comparisonKdeCurve = [];
         private IReadOnlyList<AnalyticsGuideLine> guideLines = [];
         private double? rangeBandLow;
         private double? rangeBandHigh;
         private double? medianValue;
+        private double? comparisonMedianValue;
+        private (double Min, double Max)? xRangeOverride;
+        private string? primaryLegendText;
+        private string? comparisonLegendText;
         private Func<double, string> formatAxisValue = v => $"{v:0}";
         private string emptyMessage = string.Empty;
         private string lastHoverText = string.Empty;
@@ -439,10 +641,15 @@ public sealed class CharacterAnalyticsDialog : Form
         {
             bars = [];
             kdeCurve = [];
+            comparisonKdeCurve = [];
             guideLines = [];
             rangeBandLow = null;
             rangeBandHigh = null;
             medianValue = null;
+            comparisonMedianValue = null;
+            xRangeOverride = null;
+            primaryLegendText = null;
+            comparisonLegendText = null;
             emptyMessage = message;
             Invalidate();
         }
@@ -454,13 +661,23 @@ public sealed class CharacterAnalyticsDialog : Form
             double? bandHigh,
             double? median,
             IReadOnlyList<AnalyticsGuideLine> guides,
-            Func<double, string> axisFormatter)
+            Func<double, string> axisFormatter,
+            IReadOnlyList<KdePoint>? comparisonKde = null,
+            double? comparisonMedian = null,
+            (double Min, double Max)? xRange = null,
+            string? primaryLegend = null,
+            string? comparisonLegend = null)
         {
             bars = newBars;
             kdeCurve = newKde;
+            comparisonKdeCurve = comparisonKde ?? [];
             rangeBandLow = bandLow;
             rangeBandHigh = bandHigh;
             medianValue = median;
+            comparisonMedianValue = comparisonMedian;
+            xRangeOverride = xRange;
+            primaryLegendText = primaryLegend;
+            comparisonLegendText = comparisonLegend;
             guideLines = guides;
             formatAxisValue = axisFormatter;
             emptyMessage = string.Empty;
@@ -484,8 +701,7 @@ public sealed class CharacterAnalyticsDialog : Form
                 return;
             }
 
-            var xMin = bars[0].Start;
-            var xMax = bars[^1].End;
+            var (xMin, xMax) = GetXRange();
             var span = Math.Max(1e-6, xMax - xMin);
             var ratio = (double)(e.X - plot.Left) / Math.Max(1, plot.Width);
             var targetX = xMin + ratio * span;
@@ -520,8 +736,7 @@ public sealed class CharacterAnalyticsDialog : Form
                 return;
             }
 
-            var xMin = bars[0].Start;
-            var xMax = bars[^1].End;
+            var (xMin, xMax) = GetXRange();
             var xSpan = Math.Max(1e-6, xMax - xMin);
             var maxCount = Math.Max(1, bars.Max(bar => bar.Count));
 
@@ -569,23 +784,24 @@ public sealed class CharacterAnalyticsDialog : Form
                     g.DrawRectangle(barBorderPen, rect);
             }
 
-            if (kdeCurve.Count >= 2)
+            // KDE曲線は2本とも同じ縦軸スケール（両曲線の最大密度）で描く。
+            var maxDensity = Math.Max(
+                kdeCurve.Count >= 2 ? kdeCurve.Max(pt => pt.Density) : 0,
+                comparisonKdeCurve.Count >= 2 ? comparisonKdeCurve.Max(pt => pt.Density) : 0);
+            if (maxDensity > 0)
             {
-                var maxDensity = kdeCurve.Max(pt => pt.Density);
-                if (maxDensity > 0)
-                {
-                    var pts = kdeCurve
-                        .Select(pt => new PointF(
-                            plot.Left + (float)((pt.Midicent - xMin) / xSpan * plot.Width),
-                            plot.Bottom - (float)(pt.Density / maxDensity * (plot.Height * 0.92))))
-                        .ToArray();
-                    using var kdePen = new Pen(Color.FromArgb(56, 211, 153), 2.2F);
-                    g.DrawLines(kdePen, pts);
-                }
+                DrawKdeCurve(g, plot, kdeCurve, xMin, xSpan, maxDensity, Color.FromArgb(56, 211, 153));
+                DrawKdeCurve(g, plot, comparisonKdeCurve, xMin, xSpan, maxDensity, Color.FromArgb(244, 180, 74));
             }
 
             if (medianValue is { } median && median >= xMin && median <= xMax)
                 DrawVerticalGuide(g, plot, ValueToX(median, xMin, xSpan, plot), $"中央値: {formatAxisValue(median)}", Color.FromArgb(220, 230, 245), topOffset: 2);
+
+            if (comparisonMedianValue is { } comparisonMedian && comparisonMedian >= xMin && comparisonMedian <= xMax)
+                DrawVerticalGuide(g, plot, ValueToX(comparisonMedian, xMin, xSpan, plot), $"比較中央値: {formatAxisValue(comparisonMedian)}", Color.FromArgb(244, 180, 74), topOffset: 34);
+
+            if (primaryLegendText is not null || comparisonLegendText is not null)
+                DrawLegend(g, plot);
 
             var guideOffset = 18;
             foreach (var guide in guideLines)
@@ -612,6 +828,65 @@ public sealed class CharacterAnalyticsDialog : Form
                     new Rectangle(x - 42, plot.Bottom + 4, 84, 22),
                     UiTheme.TextMuted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.Top);
+            }
+        }
+
+        private (double Min, double Max) GetXRange() =>
+            xRangeOverride is { } range && range.Max > range.Min
+                ? range
+                : (bars[0].Start, bars[^1].End);
+
+        private static void DrawKdeCurve(
+            Graphics g,
+            Rectangle plot,
+            IReadOnlyList<KdePoint> curve,
+            double xMin,
+            double xSpan,
+            double maxDensity,
+            Color color)
+        {
+            if (curve.Count < 2)
+                return;
+            var pts = curve
+                .Select(pt => new PointF(
+                    plot.Left + (float)((pt.Midicent - xMin) / xSpan * plot.Width),
+                    plot.Bottom - (float)(pt.Density / maxDensity * (plot.Height * 0.92))))
+                .ToArray();
+            using var pen = new Pen(color, 2.2F);
+            g.DrawLines(pen, pts);
+        }
+
+        private void DrawLegend(Graphics g, Rectangle plot)
+        {
+            var entries = new List<(string Text, Color Color)>();
+            if (primaryLegendText is not null)
+                entries.Add((primaryLegendText, Color.FromArgb(56, 211, 153)));
+            if (comparisonLegendText is not null)
+                entries.Add((comparisonLegendText, Color.FromArgb(244, 180, 74)));
+            if (entries.Count == 0)
+                return;
+
+            var textWidth = entries.Max(entry => TextRenderer.MeasureText(entry.Text, Font).Width);
+            var boxWidth = textWidth + 34;
+            var boxHeight = entries.Count * 18 + 8;
+            var box = new Rectangle(plot.Right - boxWidth - 8, plot.Top + 8, boxWidth, boxHeight);
+            using (var bg = new SolidBrush(Color.FromArgb(210, UiTheme.GridBackground)))
+                g.FillRectangle(bg, box);
+            using (var border = new Pen(UiTheme.GridLine))
+                g.DrawRectangle(border, box);
+
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var y = box.Top + 8 + i * 18;
+                using var pen = new Pen(entries[i].Color, 2.2F);
+                g.DrawLine(pen, box.Left + 8, y + 7, box.Left + 26, y + 7);
+                TextRenderer.DrawText(
+                    g,
+                    entries[i].Text,
+                    Font,
+                    new Rectangle(box.Left + 30, y, boxWidth - 34, 16),
+                    UiTheme.TextPrimary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
         }
 
