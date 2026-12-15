@@ -36,28 +36,35 @@ public sealed class WaveformPanel : Control
 
     private static readonly Dictionary<Color, SolidBrush> BrushCache = new();
     private static readonly Dictionary<(Color Color, float Width), Pen> PenCache = new();
+    private static readonly object GdiCacheLock = new();
 
     private static SolidBrush GetBrush(Color color)
     {
-        if (!BrushCache.TryGetValue(color, out var brush))
+        lock (GdiCacheLock)
         {
-            brush = new SolidBrush(color);
-            BrushCache[color] = brush;
-        }
+            if (!BrushCache.TryGetValue(color, out var brush))
+            {
+                brush = new SolidBrush(color);
+                BrushCache[color] = brush;
+            }
 
-        return brush;
+            return brush;
+        }
     }
 
     private static Pen GetPen(Color color, float width = 1f)
     {
-        var key = (color, width);
-        if (!PenCache.TryGetValue(key, out var pen))
+        lock (GdiCacheLock)
         {
-            pen = new Pen(color, width);
-            PenCache[key] = pen;
-        }
+            var key = (color, width);
+            if (!PenCache.TryGetValue(key, out var pen))
+            {
+                pen = new Pen(color, width);
+                PenCache[key] = pen;
+            }
 
-        return pen;
+            return pen;
+        }
     }
 
     private readonly VScrollBar scrollBar = new()

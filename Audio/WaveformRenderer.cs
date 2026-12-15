@@ -5,6 +5,7 @@ internal static class WaveformRenderer
     private static readonly Dictionary<Color, SolidBrush> BrushCache = new();
     private static readonly Dictionary<(Color Color, float Width), Pen> PenCache = new();
     private static readonly System.Drawing.Drawing2D.GraphicsPath SharedPath = new();
+    private static readonly object DrawLock = new();
     private static PointF[]? upperBuffer;
     private static PointF[]? lowerBuffer;
     private static PointF[]? polygonBuffer;
@@ -34,6 +35,24 @@ internal static class WaveformRenderer
     }
 
     public static void Draw(
+        Graphics graphics,
+        Rectangle bounds,
+        IReadOnlyList<WaveformPeak> peaks,
+        int startIndex,
+        int endIndex,
+        Color fillColor,
+        Color outlineColor,
+        Color centerLineColor)
+    {
+        // 共有バッファとキャッシュを複数スレッドから同時に使わないよう直列化する。
+        // 通常の描画はUIスレッドのみだが、テスト等で並行描画されても壊れないようにする。
+        lock (DrawLock)
+        {
+            DrawCore(graphics, bounds, peaks, startIndex, endIndex, fillColor, outlineColor, centerLineColor);
+        }
+    }
+
+    private static void DrawCore(
         Graphics graphics,
         Rectangle bounds,
         IReadOnlyList<WaveformPeak> peaks,
