@@ -25,6 +25,35 @@ public sealed class AppSettings
     public int? WindowWidth { get; set; }
     public int? WindowHeight { get; set; }
     public bool WindowMaximized { get; set; }
+    public double WaveformRowDurationSeconds { get; set; } = DefaultWaveformRowDurationSeconds;
+    public double WaveformAmplitudeScale { get; set; } = 1.0;
+    public int? AudioListFolderSplitterDistance { get; set; }
+    public int? AudioListPreviewSplitterDistance { get; set; }
+    public int? AudioCutSplitterDistance { get; set; }
+    public double UiFontSize { get; set; } = DefaultUiFontSize;
+
+    public const double DefaultWaveformRowDurationSeconds = 5.0;
+    public const double MinWaveformRowDurationSeconds = 0.5;
+    public const double MaxWaveformRowDurationSeconds = 30.0;
+    public const double MinWaveformAmplitudeScale = 0.5;
+    public const double MaxWaveformAmplitudeScale = 8.0;
+    public const double DefaultUiFontSize = 9.0;
+    public const double MinUiFontSize = 9.0;
+    public const double MaxUiFontSize = 14.0;
+
+    /// <summary>範囲外の保存値を有効範囲へ寄せる。読込時と適用時に使う。</summary>
+    public void Normalize()
+    {
+        WaveformRowDurationSeconds = double.IsFinite(WaveformRowDurationSeconds)
+            ? Math.Clamp(WaveformRowDurationSeconds, MinWaveformRowDurationSeconds, MaxWaveformRowDurationSeconds)
+            : DefaultWaveformRowDurationSeconds;
+        WaveformAmplitudeScale = double.IsFinite(WaveformAmplitudeScale)
+            ? Math.Clamp(WaveformAmplitudeScale, MinWaveformAmplitudeScale, MaxWaveformAmplitudeScale)
+            : 1.0;
+        UiFontSize = double.IsFinite(UiFontSize)
+            ? Math.Clamp(UiFontSize, MinUiFontSize, MaxUiFontSize)
+            : DefaultUiFontSize;
+    }
 
     public const int MaxRecentProjects = 10;
 
@@ -68,7 +97,13 @@ public sealed class AppSettings
         WindowTop = WindowTop,
         WindowWidth = WindowWidth,
         WindowHeight = WindowHeight,
-        WindowMaximized = WindowMaximized
+        WindowMaximized = WindowMaximized,
+        WaveformRowDurationSeconds = WaveformRowDurationSeconds,
+        WaveformAmplitudeScale = WaveformAmplitudeScale,
+        AudioListFolderSplitterDistance = AudioListFolderSplitterDistance,
+        AudioListPreviewSplitterDistance = AudioListPreviewSplitterDistance,
+        AudioCutSplitterDistance = AudioCutSplitterDistance,
+        UiFontSize = UiFontSize
     };
 
     public string ResolveWaveOutputDirectory(string? baseDirectory = null)
@@ -109,6 +144,7 @@ public static class AppSettingsStore
                 .Take(AppSettings.MaxRecentProjects)
                 .ToList();
             loaded.ClipMarginMilliseconds = Math.Clamp(loaded.ClipMarginMilliseconds, 0, 2000);
+            loaded.Normalize();
             return loaded;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
