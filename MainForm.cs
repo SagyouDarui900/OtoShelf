@@ -92,6 +92,8 @@ public sealed class MainForm : Form
         RestoreWindowState();
         playback.PositionChanged += OnPlaybackPositionChanged;
         playback.PlaybackEnded += OnPlaybackEnded;
+        session.AutoSaveCompleted += OnAutoSaveCompleted;
+        session.AutoSaveFailed += OnAutoSaveFailed;
         libraryWatcher.RescanRequested += () => RunObserved(RescanAudioFoldersAsync);
         libraryWatcher.WatcherError += message => SetStatus(message);
         BuildUi();
@@ -252,6 +254,11 @@ public sealed class MainForm : Form
         work.Controls.Add(listView);
         work.Controls.Add(lyricView);
         work.Controls.Add(cutView);
+        // タブ順序: ナビゲーションで画面を選び、次に表示中の作業画面へ進む。
+        work.TabIndex = 1;
+        cutView.TabIndex = 0;
+        lyricView.TabIndex = 1;
+        listView.TabIndex = 2;
 
         navIcon.MouseDown += OnNavIconMouseDown;
         navIcon.MouseMove += OnNavIconMouseMove;
@@ -265,6 +272,16 @@ public sealed class MainForm : Form
         UiControlHelpers.StyleNavButton(cutNavButton);
         UiControlHelpers.StyleNavButton(lyricNavButton);
         UiControlHelpers.StyleNavButton(audioListNavButton);
+        navigation.TabIndex = 0;
+        cutNavButton.TabIndex = 0;
+        lyricNavButton.TabIndex = 1;
+        audioListNavButton.TabIndex = 2;
+        cutNavButton.AccessibleName = "Audio Cut画面";
+        lyricNavButton.AccessibleName = "Lyric Table画面";
+        audioListNavButton.AccessibleName = "Audio List画面";
+        navIcon.AccessibleName = "切り出し音声のドラッグ用アイコン";
+        navIcon.AccessibleDescription = "切り出し済みまたは開いている音声ファイルをDAWへドラッグできます。";
+        navFileLabel.AccessibleName = "選択中の音声ファイル名";
         navigation.Controls.Add(audioListNavButton);
         navigation.Controls.Add(lyricNavButton);
         navigation.Controls.Add(cutNavButton);
@@ -272,6 +289,7 @@ public sealed class MainForm : Form
         navigation.Controls.Add(navIcon);
         content.Controls.Add(work);
         content.Controls.Add(navigation);
+        content.TabIndex = 0;
 
         var statusPanel = new Panel
         {
@@ -285,6 +303,7 @@ public sealed class MainForm : Form
         status.ForeColor = UiTheme.TextPrimary;
         status.TextAlign = ContentAlignment.MiddleLeft;
         statusPanel.Controls.Add(status);
+        statusPanel.TabIndex = 1;
 
         Controls.Add(content);
         Controls.Add(statusPanel);
@@ -369,7 +388,7 @@ public sealed class MainForm : Form
             completedTask =>
             {
                 if (completedTask.Exception?.GetBaseException() is { } error)
-                    PostToUi(() => SetStatus($"処理に失敗しました: {error.Message}"));
+                    PostToUi(() => SetStatus(ErrorReporting.StatusText("処理に失敗しました", error)));
             },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
@@ -406,6 +425,19 @@ public sealed class MainForm : Form
                 return;
 
             var discovered = results.SelectMany(result => result.Sources).ToArray();
+            // 統合前に自動再リンクする。移動先が別音源として登録される前に
+            // 既存音源へ結び付けるため、統合ループより前に行う。
+            var autoRelink = AudioSourceAutoRelinker.TryAutoRelink(project, discovered);
+            if (autoRelink.HasChanges)
+            {
+                isDirty = true;
+                if (activeAudioPath is not null
+                    && autoRelink.PathRemap.TryGetValue(Path.GetFullPath(activeAudioPath), out var remappedActivePath))
+                {
+                    activeAudioPath = remappedActivePath;
+                }
+            }
+            listView.SetRelinkCandidateCounts(autoRelink.CandidateCounts);
             var addedCount = 0;
             var metadataChanged = false;
             var existingByPath = new Dictionary<string, AudioSourceInfo>(StringComparer.OrdinalIgnoreCase);
@@ -1216,6 +1248,8 @@ public sealed class MainForm : Form
         StopPlayback();
         listView.CancelAudioPitchPreview();
         project = loaded;
+        session.MarkAutoSaveSatisfied();
+        listView.SetRelinkCandidateCounts(null);
         ConfigureAudioFolderWatchers();
         projectPath = loadResult.ImportedFromNativeJson ? null : Path.GetFullPath(fileName);
         if (projectPath is not null)
@@ -1228,6 +1262,36 @@ public sealed class MainForm : Form
         activeAudioPath = string.IsNullOrEmpty(audioPath) ? null : audioPath;
         SetActiveLyricSequence(activeAudioPath);
         RefreshAudioSourceSelector(activeAudioPath);
+
+        // 欠落音源の自動再リンク（登録フォルダーをスキャンして候補が1件のときだけ結び付ける）。
+        // スキャンは背景で、再リンクの適用はUIスレッドで行う。
+        AutoRelinkResult autoRelink;
+        if (project.AudioSources.Any(AudioSourceAutoRelinker.IsMissing))
+        {
+            var (availableSources, scanWarnings) = await Task.Run(
+                () => AudioSourceAutoRelinker.ScanAvailableSources(project));
+            if (!ReferenceEquals(project, loaded) || IsDisposed)
+                return;
+            autoRelink = AudioSourceAutoRelinker.TryAutoRelink(project, availableSources, scanWarnings);
+        }
+        else
+        {
+            autoRelink = AudioSourceAutoRelinker.TryAutoRelink(project, []);
+        }
+        if (!ReferenceEquals(project, loaded) || IsDisposed)
+            return;
+        if (autoRelink.HasChanges)
+        {
+            if (!string.IsNullOrEmpty(audioPath)
+                && autoRelink.PathRemap.TryGetValue(Path.GetFullPath(audioPath), out var remappedAudioPath))
+            {
+                audioPath = remappedAudioPath;
+                activeAudioPath = remappedAudioPath;
+                SetActiveLyricSequence(activeAudioPath);
+                RefreshAudioSourceSelector(activeAudioPath);
+            }
+        }
+        listView.SetRelinkCandidateCounts(autoRelink.CandidateCounts);
 
         string? audioLoadError = null;
         var audioLoaded = false;
@@ -1253,7 +1317,7 @@ public sealed class MainForm : Form
             }
         }
 
-        isDirty = loadResult.ImportedFromNativeJson;
+        isDirty = loadResult.ImportedFromNativeJson || autoRelink.HasChanges;
         ApplyFilter();
         if (!audioLoaded && !string.IsNullOrEmpty(audioPath))
             SetStatus(audioLoadError is null
@@ -1356,8 +1420,29 @@ public sealed class MainForm : Form
     {
         isDirty = true;
         UpdateWindowTitle();
-        if (appSettings.AutoSaveProject && !string.IsNullOrWhiteSpace(projectPath))
-            TrySaveProject(silent: true);
+        session.RequestAutoSave();
+    }
+
+    private void OnAutoSaveCompleted()
+    {
+        PostToUi(() =>
+        {
+            if (IsDisposed)
+                return;
+            if (!session.HasPendingAutoSave)
+                isDirty = false;
+            UpdateWindowTitle();
+            SetStatus("自動保存しました");
+        });
+    }
+
+    private void OnAutoSaveFailed(Exception error)
+    {
+        PostToUi(() =>
+        {
+            if (!IsDisposed)
+                SetStatus(ErrorReporting.StatusText("自動保存に失敗しました", error));
+        });
     }
 
     private void SaveProject() => TrySaveProject();
@@ -1398,6 +1483,8 @@ public sealed class MainForm : Form
                 return false;
             }
 
+            // 背景の自動保存と書き込みが競合しないよう、先に保留分を書き切る。
+            session.FlushAutoSave();
             project.Version = 2;
             if (string.IsNullOrWhiteSpace(project.Name))
                 project.Name = Path.GetFileNameWithoutExtension(fullTargetPath);
@@ -1406,6 +1493,7 @@ public sealed class MainForm : Form
             projectPath = fullTargetPath;
             RememberRecentProject(fullTargetPath);
             CleanupProjectStaleClipsSafely();
+            session.MarkAutoSaveSatisfied();
             isDirty = false;
             UpdateWindowTitle();
             SetStatus(silent ? "自動保存しました" : "保存しました");
@@ -1608,6 +1696,8 @@ public sealed class MainForm : Form
     private bool ConfirmSaveChanges()
     {
         cutView.CommitPendingLyricEdit();
+        if (session.HasPendingAutoSave && session.FlushAutoSave())
+            isDirty = false;
         if (!isDirty)
             return true;
 
@@ -1724,7 +1814,7 @@ public sealed class MainForm : Form
     }
 
     private static Task<WaveFile> LoadWaveFileAsync(string path, CancellationToken cancellationToken = default) =>
-        Task.Run(() => WaveFile.Load(path), cancellationToken);
+        BackgroundWork.RunWaveLoadAsync(path, cancellationToken);
 
     private void LoadAudioSource(string path, Action? afterLoad = null) =>
         _ = LoadAudioSourceAsync(path, null, afterLoad);

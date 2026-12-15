@@ -137,8 +137,9 @@ public static class NativeProjectExporter
         {
             return Path.GetRelativePath(baseDirectory, Path.GetFullPath(path));
         }
-        catch (ArgumentException)
+        catch (ArgumentException ex)
         {
+            AppLog.Write("NativeProjectExporter.MakeRelativePath", ex);
             return path;
         }
     }

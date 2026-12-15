@@ -16,8 +16,9 @@ internal static class UiControlHelpers
             {
                 cachedAppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             }
-            catch
+            catch (Exception ex)
             {
+                AppLog.Write("UiControlHelpers.ApplyAppIcon", ex);
                 cachedAppIcon = null;
             }
         }

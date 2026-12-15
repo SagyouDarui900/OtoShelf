@@ -101,8 +101,9 @@ public sealed class AudioListView : UserControl
         {
             BeginInvoke(action);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException ex)
         {
+            AppLog.Write("AudioListView.PostToUi", ex);
         }
     }
 
@@ -123,7 +124,7 @@ public sealed class AudioListView : UserControl
             completedTask =>
             {
                 if (completedTask.Exception?.GetBaseException() is { } error)
-                    PostToUi(() => StatusMessage?.Invoke($"処理に失敗しました: {error.Message}"));
+                    PostToUi(() => StatusMessage?.Invoke(ErrorReporting.StatusText("処理に失敗しました", error)));
             },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
@@ -140,7 +141,6 @@ public sealed class AudioListView : UserControl
             thumbnailGenerationCancellation?.Dispose();
             thumbnailGenerationCancellation = null;
             audioSearchDebounceTimer.Dispose();
-            audioWaveformConcurrency.Dispose();
             toolTip.Dispose();
         }
 
@@ -160,7 +160,7 @@ public sealed class AudioListView : UserControl
         audioListView.Columns.Add("ch", 34);
         audioListView.Columns.Add("音素", 44);
         audioListView.Columns.Add("★", 30);
-        audioListView.Columns.Add("状態", 108);
+        audioListView.Columns.Add("状態", 170);
         audioListView.Columns.Add("一致音素", 96);
         audioListView.Columns.Add("波形", 125);
         audioListView.DrawColumnHeader += (_, e) =>
@@ -456,6 +456,44 @@ public sealed class AudioListView : UserControl
         preview.Controls.Add(sourceProperties);
         layout.Controls.Add(preview, 2, 0);
         Controls.Add(layout);
+
+        // タブ移動順を画面上の操作順に合わせる（左ペイン→中央ペイン→右ペイン）。
+        folderPanel.TabIndex = 0;
+        sourceListPanel.TabIndex = 1;
+        preview.TabIndex = 2;
+        folderToolbar.TabIndex = 0;
+        audioFolderTree.TabIndex = 1;
+        audioFolderTree.AccessibleName = "素材フォルダー";
+        addFolderButton.TabIndex = 0;
+        rescanButton.TabIndex = 1;
+        bookmarkButton.TabIndex = 2;
+        bookmarkButton.AccessibleName = "選択素材のお気に入り切り替え";
+        bulkEditButton.TabIndex = 3;
+        relinkButton.TabIndex = 4;
+        searchToolbar.TabIndex = 0;
+        audioListView.TabIndex = 1;
+        audioListView.AccessibleName = "素材一覧";
+        audioLibrarySearch.TabIndex = 0;
+        audioLibrarySearch.AccessibleName = "素材・音素検索";
+        openPhonemeButton.TabIndex = 1;
+        clearSearchButton.TabIndex = 2;
+        audioListPlayButton.TabIndex = 3;
+        audioListPlayButton.AccessibleName = "選択した音源を再生または停止";
+        audioListAutoPlayBox.TabIndex = 4;
+        audioListLoopBox.TabIndex = 5;
+        audioListContinuousBox.TabIndex = 6;
+        togglePreviewPaneButton.TabIndex = 7;
+        previewHeader.TabIndex = 0;
+        togglePitchGraphButton.TabIndex = 0;
+        togglePitchGraphButton.AccessibleName = "ピッチグラフの表示切り替え";
+        audioPitchPreview.TabIndex = 1;
+        audioPitchPreview.AccessibleName = "ピッチプレビュー";
+        sourceProperties.TabIndex = 2;
+        audioSourceTags.TabIndex = 0;
+        audioSourceTags.AccessibleName = "タグ";
+        audioSourceMemo.TabIndex = 1;
+        audioSourceMemo.AccessibleName = "メモ";
+        savePropertiesButton.TabIndex = 2;
         ApplyAudioListPreviewCollapseState();
     }
 
@@ -525,6 +563,47 @@ public sealed class AudioListView : UserControl
 
     private AudioSourceInfo? selectedLibrarySource;
 
+    // 欠落音源の再リンク候補数（旧パスの完全パス -> 候補数）。
+    // 自動再リンク（AudioSourceAutoRelinker）の結果をコーディネーターが
+    // SetRelinkCandidateCounts で渡し、欠落表示へ候補数を出すために使う。
+    private readonly Dictionary<string, int> relinkCandidateCounts =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 欠落音源の再リンク候補数を設定し、一覧の欠落表示へ反映する。
+    /// キーは欠落音源の旧パス（完全パス）。null の場合は候補数表示を消す。
+    /// </summary>
+    public void SetRelinkCandidateCounts(IReadOnlyDictionary<string, int>? counts)
+    {
+        relinkCandidateCounts.Clear();
+        if (counts is not null)
+        {
+            foreach (var pair in counts)
+                relinkCandidateCounts[pair.Key] = pair.Value;
+        }
+
+        RefreshAudioSourceList(session.ActiveAudioPath);
+    }
+
+    private int? GetRelinkCandidateCount(AudioSourceInfo source)
+    {
+        var path = string.IsNullOrWhiteSpace(source.ResolvedPath) ? source.OriginalPath : source.ResolvedPath;
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+        string key;
+        try
+        {
+            key = Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            AppLog.Write("AudioListView.GetRelinkCandidateCount", ex);
+            key = path;
+        }
+
+        return relinkCandidateCounts.TryGetValue(key, out var count) ? count : null;
+    }
+
     private CancellationTokenSource? pitchPreviewCancellation;
 
     private long pitchPreviewGeneration;
@@ -541,7 +620,6 @@ public sealed class AudioListView : UserControl
     private readonly ConcurrentDictionary<string, long> pendingAudioWaveforms =
         new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly SemaphoreSlim audioWaveformConcurrency = new(2);
 
     private readonly System.Windows.Forms.Timer audioSearchDebounceTimer = new() { Interval = 200 };
 
@@ -582,6 +660,7 @@ public sealed class AudioListView : UserControl
                 }
                 catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
                 {
+                    AppLog.Write("AudioListView.FolderCountContext", ex);
                     full = folderTag;
                 }
 
@@ -626,6 +705,7 @@ public sealed class AudioListView : UserControl
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {
+                AppLog.Write("AudioListView.BuildFolderCountContext", ex);
                 paths[i] = raw;
             }
         }
@@ -801,6 +881,9 @@ public sealed class AudioListView : UserControl
 
     public void SelectAudioListPaths(IReadOnlyCollection<string> selectedPaths)
     {
+        var normalizedSelectedPaths = selectedPaths
+            .Select(AudioPaths.Normalize)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         suppressAudioListSelection = true;
         audioListView.BeginUpdate();
         try
@@ -808,7 +891,7 @@ public sealed class AudioListView : UserControl
             foreach (ListViewItem item in audioListView.Items)
             {
                 var isSelected = item.Tag is AudioSourceInfo source
-                    && selectedPaths.Any(path => AudioPaths.Same(source.ResolvedPath, path));
+                    && normalizedSelectedPaths.Contains(AudioPaths.Normalize(source.ResolvedPath));
                 item.Selected = isSelected;
                 item.Focused = isSelected;
                 if (isSelected)
@@ -947,6 +1030,12 @@ public sealed class AudioListView : UserControl
                     if (matchedPhoneme is not null)
                         item.ToolTipText += $"\n一致音素: {matchedPhoneme.Pronunciation} / {matchedPhoneme.Kind}";
                     ApplyWaveformErrorTooltip(item, source);
+                    if (!exists && GetRelinkCandidateCount(source) is { } candidateCount)
+                    {
+                        item.ToolTipText += candidateCount == 0
+                            ? "\n再リンク候補: なし（登録フォルダー内に同名・同条件のファイルがありません）"
+                            : $"\n再リンク候補: {candidateCount}件（「音源を再リンク」で選択できます）";
+                    }
                     var isSelected = !string.IsNullOrWhiteSpace(selectedPath)
                         && AudioPaths.Same(source.ResolvedPath, selectedPath);
                     audioListView.Items.Add(item);
@@ -992,6 +1081,7 @@ public sealed class AudioListView : UserControl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
+            AppLog.Write("AudioListView.UpdateThumbnailFileState", ex);
             thumbnailFileStates[source.ResolvedPath] = new ThumbnailFileState(source.ResolvedPath, Exists: false, default, StatFailed: true);
         }
     }
@@ -1157,15 +1247,7 @@ public sealed class AudioListView : UserControl
         var stillCurrent = false;
         try
         {
-            await audioWaveformConcurrency.WaitAsync(token).ConfigureAwait(false);
-            try
-            {
-                peaks = AudioWaveformThumbnail.Load(path, 128, token);
-            }
-            finally
-            {
-                audioWaveformConcurrency.Release();
-            }
+            peaks = await BackgroundWork.RunThumbnailAsync(path, 128, token).ConfigureAwait(false);
 
             try
             {
@@ -1190,6 +1272,7 @@ public sealed class AudioListView : UserControl
             }
             catch (Exception statEx) when (statEx is IOException or UnauthorizedAccessException or ArgumentException)
             {
+                AppLog.Write("AudioListView.LoadAudioWaveformThumbnailAsync", statEx);
                 stillCurrent = false;
             }
         }
@@ -1343,10 +1426,19 @@ public sealed class AudioListView : UserControl
                 ? source.IsBookmarked
                 : AudioPaths.IsWithinFolder(source.ResolvedPath, selectedAudioFolderPath);
 
-    private static string GetAudioSourceStatus(AudioSourceInfo source, bool exists)
+    private string GetAudioSourceStatus(AudioSourceInfo source, bool exists)
     {
         if (!exists)
-            return "音源が見つかりません";
+        {
+            // 自動再リンクで決められなかった欠落音源は、候補数を表示して
+            // 手動再リンクで選べることを分かる形にする。
+            return GetRelinkCandidateCount(source) switch
+            {
+                null => "音源が見つかりません",
+                0 => "音源が見つかりません（候補なし）",
+                var count => $"音源が見つかりません（候補{count}件）"
+            };
+        }
         if (source.IsSupported == false)
             return source.StatusMessage ?? "非対応形式";
         return source.StatusMessage ?? "利用可能";
@@ -1493,7 +1585,7 @@ public sealed class AudioListView : UserControl
         WaveFile replacementWave;
         try
         {
-            replacementWave = await Task.Run(() => WaveFile.Load(replacementPath));
+            replacementWave = await BackgroundWork.RunWaveLoadAsync(replacementPath);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
@@ -1633,6 +1725,12 @@ public sealed class AudioListView : UserControl
         buttons.Controls.Add(cancel);
         buttons.Controls.Add(browse);
         buttons.Controls.Add(useCandidate);
+        list.TabIndex = 0;
+        list.AccessibleName = "再リンク候補";
+        buttons.TabIndex = 1;
+        useCandidate.TabIndex = 0;
+        browse.TabIndex = 1;
+        cancel.TabIndex = 2;
         layout.Controls.Add(instructions, 0, 0);
         layout.Controls.Add(list, 0, 1);
         layout.Controls.Add(buttons, 0, 2);
@@ -1746,6 +1844,16 @@ public sealed class AudioListView : UserControl
         UiControlHelpers.StyleButton(cancel);
         buttons.Controls.Add(apply);
         buttons.Controls.Add(cancel);
+        fields.TabIndex = 0;
+        applyTags.TabIndex = 0;
+        tagsInput.TabIndex = 1;
+        tagsInput.AccessibleName = "タグ";
+        applyMemo.TabIndex = 2;
+        memoInput.TabIndex = 3;
+        memoInput.AccessibleName = "メモ";
+        buttons.TabIndex = 1;
+        apply.TabIndex = 0;
+        cancel.TabIndex = 1;
         dialog.Controls.Add(fields);
         dialog.Controls.Add(buttons);
         dialog.AcceptButton = apply;
@@ -1980,9 +2088,7 @@ public sealed class AudioListView : UserControl
         audioPreviewStatus.Text = "ピッチカーブを解析中…";
         try
         {
-            var contour = await Task.Run(
-                () => PitchEstimator.EstimatePitchContour(sourceWave, cancellationToken),
-                cancellationToken);
+            var contour = await BackgroundWork.RunPitchContourAsync(sourceWave, cancellationToken);
             if (cancellationToken.IsCancellationRequested || generation != pitchPreviewGeneration)
                 return;
 
@@ -2045,10 +2151,11 @@ public sealed class AudioListView : UserControl
             currentIndex = audioListView.SelectedItems[0].Index;
         else if (!string.IsNullOrWhiteSpace((PlaybackStateProvider?.Invoke().Path)))
         {
+            var normalizedPlaybackPath = AudioPaths.Normalize(PlaybackStateProvider?.Invoke().Path);
             for (var i = 0; i < audioListView.Items.Count; i++)
             {
                 if (audioListView.Items[i].Tag is AudioSourceInfo candidate
-                    && AudioPaths.Same(candidate.ResolvedPath, (PlaybackStateProvider?.Invoke().Path)))
+                    && AudioPaths.SameAsNormalized(candidate.ResolvedPath, normalizedPlaybackPath))
                 {
                     currentIndex = i;
                     break;

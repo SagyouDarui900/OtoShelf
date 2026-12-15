@@ -219,7 +219,94 @@ public sealed class AudioCutView : UserControl
         };
         waveform.PhonemeBoundaryEdited += (_, args) => OnWaveformBoundaryEdited(args);
         waveform.RowDurationChanged += (_, _) => SyncRowDurationSelector();
+        ApplyTabOrderAndAccessibleNames(header, lyricPanel, lyricHeader, lyricQuickButtons, cutTopArea, cutToolbar, cutSplitContainer, cutLayout);
 
+    }
+
+    /// <summary>
+    /// タブ順序を操作順（音源選択 → 歌詞 → ツールバー → 波形）に整え、
+    /// アイコンのみのボタンと入力欄へ読み上げ用の名前を付ける。
+    /// </summary>
+    private void ApplyTabOrderAndAccessibleNames(
+        FlowLayoutPanel header,
+        Panel lyricPanel,
+        Panel lyricHeader,
+        FlowLayoutPanel lyricQuickButtons,
+        Panel cutTopArea,
+        FlowLayoutPanel cutToolbar,
+        SplitContainer cutSplitContainer,
+        TableLayoutPanel cutLayout)
+    {
+        cutLayout.TabIndex = 0;
+        header.TabIndex = 0;
+        cutSplitContainer.TabIndex = 1;
+        cutSplitContainer.Panel1.TabIndex = 0;
+        cutSplitContainer.Panel2.TabIndex = 1;
+        cutTopArea.TabIndex = 0;
+        lyricPanel.TabIndex = 0;
+        cutToolbar.TabIndex = 1;
+        lyricHeader.TabIndex = 0;
+        lyricQuickButtons.TabIndex = 0;
+        lyricInputBox.TabIndex = 1;
+        waveform.TabIndex = 0;
+
+        audioSourceSelector.TabIndex = 0;
+        rowDurationSelector.TabIndex = 1;
+        audioFileLabel.TabStop = false;
+        lyricProgress.TabStop = false;
+
+        audioSourceSelector.AccessibleName = "音源選択";
+        rowDurationSelector.AccessibleName = "1段の時間幅";
+        lyricInputBox.AccessibleName = "歌詞入力";
+        labelBox.AccessibleName = "発音";
+        kindBox.AccessibleName = "種別";
+        prevBox.AccessibleName = "前母音";
+        nextBox.AccessibleName = "次子音";
+        pitchBox.AccessibleName = "音程（MIDIノート番号）";
+        cueBox.AccessibleName = "cue位置（秒）";
+        useCountBox.AccessibleName = "使用回数";
+        memoBox.AccessibleName = "メモ";
+
+        var quickButtonNames = new[]
+        {
+            "歌詞に息を挿入",
+            "現在のモーラをわに置換",
+            "現在のモーラをおに置換",
+            "現在のモーラををに置換",
+            "現在のモーラを削除"
+        };
+        var quickButtons = lyricQuickButtons.Controls.OfType<Button>().ToList();
+        for (var index = 0; index < quickButtons.Count; index++)
+        {
+            quickButtons[index].TabIndex = index;
+            if (index < quickButtonNames.Length)
+                quickButtons[index].AccessibleName = quickButtonNames[index];
+        }
+
+        var toolbarButtonNames = new Dictionary<string, string>
+        {
+            ["再生 (Space)"] = "選択範囲を再生",
+            ["登録 (Shift)"] = "音素を登録",
+            ["更新"] = "選択音素を更新",
+            ["削除"] = "選択音素を削除",
+            ["★"] = "お気に入り切り替え",
+            ["音程推定"] = "選択範囲の音程を推定",
+            ["Undo"] = "元に戻す",
+            ["Redo"] = "やり直し"
+        };
+        var toolbarTabIndex = 0;
+        foreach (Control control in cutToolbar.Controls)
+        {
+            if (control is Label)
+            {
+                control.TabStop = false;
+                continue;
+            }
+
+            control.TabIndex = toolbarTabIndex++;
+            if (control is Button button && toolbarButtonNames.TryGetValue(button.Text, out var accessibleName))
+                button.AccessibleName = accessibleName;
+        }
     }
 
     public void SetWave(WaveFile wave)
@@ -635,12 +722,41 @@ public sealed class AudioCutView : UserControl
         ? null
         : PitchEstimator.EstimatePitchHz(session.Wave, waveform.SelectionStart, waveform.SelectionEnd);
 
+    private int pitchEstimateGeneration;
+
     private void FillPitchEstimate()
     {
-        if (!HasValidSelection())
+        if (!HasValidSelection() || session.Wave is null)
             return;
 
-        var pitchHz = EstimatePitchHz();
+        var wave = session.Wave;
+        var start = waveform.SelectionStart;
+        var end = waveform.SelectionEnd;
+        var generation = ++pitchEstimateGeneration;
+        StatusMessage?.Invoke("音程を推定しています…");
+        _ = FillPitchEstimateAsync(wave, start, end, generation);
+    }
+
+    private async Task FillPitchEstimateAsync(WaveFile wave, double start, double end, int generation)
+    {
+        double? pitchHz;
+        try
+        {
+            pitchHz = await BackgroundWork.RunPitchEstimateAsync(wave, start, end);
+        }
+        catch (Exception ex)
+        {
+            if (generation == pitchEstimateGeneration && !IsDisposed)
+                StatusMessage?.Invoke(ErrorReporting.StatusText("音程推定に失敗しました", ex));
+            return;
+        }
+
+        // 推定中に選択範囲や音源が変わっていたら、古い結果を適用しない。
+        if (generation != pitchEstimateGeneration || IsDisposed
+            || !ReferenceEquals(session.Wave, wave)
+            || waveform.SelectionStart != start || waveform.SelectionEnd != end)
+            return;
+
         if (pitchHz is null)
         {
             pitchBox.Clear();
@@ -727,10 +843,11 @@ public sealed class AudioCutView : UserControl
 
     public void RefreshAudioCutTimeline(Guid? selectedEntryId)
     {
+        var normalizedActivePath = AudioPaths.Normalize(session.ActiveAudioPath);
         var timelineEntries = string.IsNullOrWhiteSpace(session.ActiveAudioPath)
             ? []
             : session.Project.Phonemes
-                .Where(entry => AudioPaths.Same(entry.SourceAudioPath, session.ActiveAudioPath))
+                .Where(entry => AudioPaths.SameAsNormalized(entry.SourceAudioPath, normalizedActivePath))
                 .OrderBy(entry => entry.StartSeconds)
                 .ThenBy(entry => entry.EndSeconds)
                 .ToList();
@@ -780,9 +897,10 @@ public sealed class AudioCutView : UserControl
             }).ToList();
             audioSourceSelector.DisplayMember = nameof(AudioSourceChoice.DisplayName);
             audioSourceSelector.DataSource = choices;
+            var normalizedSelectedPath = AudioPaths.Normalize(selectedPath);
             audioSourceSelector.SelectedItem = string.IsNullOrWhiteSpace(selectedPath)
                 ? null
-                : choices.FirstOrDefault(choice => AudioPaths.Same(choice.Source.ResolvedPath, selectedPath));
+                : choices.FirstOrDefault(choice => AudioPaths.SameAsNormalized(choice.Source.ResolvedPath, normalizedSelectedPath));
         }
         finally
         {
@@ -797,9 +915,10 @@ public sealed class AudioCutView : UserControl
         try
         {
             var choices = audioSourceSelector.Items.Cast<AudioSourceChoice>();
+            var normalizedSelectedPath = AudioPaths.Normalize(selectedPath);
             audioSourceSelector.SelectedItem = string.IsNullOrWhiteSpace(selectedPath)
                 ? null
-                : choices.FirstOrDefault(choice => AudioPaths.Same(choice.Source.ResolvedPath, selectedPath));
+                : choices.FirstOrDefault(choice => AudioPaths.SameAsNormalized(choice.Source.ResolvedPath, normalizedSelectedPath));
         }
         finally
         {
