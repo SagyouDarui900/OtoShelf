@@ -34,6 +34,78 @@ public sealed class SettingsDialogLayoutTests
             SettingsDialog.ComputeClientHeight(contentHeight, buttonRowHeight, maxClientHeight));
     }
 
+    // 幅の期待値は 540 * フォントサイズ / 9（四捨五入、AwayFromZero）から手計算した。
+    [InlineData(9.0, 1920, 540)] // 540*9/9 = 540
+    [InlineData(12.0, 1920, 720)] // 540*12/9 = 720
+    [InlineData(14.0, 1920, 840)] // 540*14/9 = 840
+    [InlineData(14.0, 800, 760)] // 上限 800-40 = 760 で止まる
+    [InlineData(14.0, 500, 460)] // 上限 500-40 = 460 で止まる
+    [InlineData(9.0, 400, 360)] // 上限 400-40 = 360 で止まる
+    [InlineData(14.0, 300, 320)] // 上限 300-40 = 260 は下限320を下回るため320
+    [InlineData(20.0, 1920, 840)] // フォントは14で止まる
+    [InlineData(5.0, 1920, 540)] // フォントは9で止まる
+    [InlineData(double.NaN, 1920, 540)] // 不正値は既定9
+    [Theory]
+    public void ComputeDialogWidthMatchesHandCalculation(double fontSize, int workingAreaWidth, int expected) =>
+        Assert.Equal(expected, SettingsDialog.ComputeDialogWidth(fontSize, workingAreaWidth));
+
+    [Fact]
+    public void FontSizeSettingIsInDisplayGroupAndOutputBitsUsesStyleInput()
+    {
+        RunSta(() =>
+        {
+            var previous = UiTheme.SetBaseFontSize(14);
+            try
+            {
+                using var dialog = new SettingsDialog(new AppSettings { UiFontSize = 14 });
+                dialog.CreateControl();
+
+                var groups = Descendants(dialog).OfType<GroupBox>().ToArray();
+                var displayGroup = groups.Single(group => group.Text == "表示");
+                var outputGroup = groups.Single(group => group.Text.StartsWith("音声出力", StringComparison.Ordinal));
+
+                // UIフォントサイズは「表示」グループにあり、「音声出力 / D&D」にはない。
+                var fontSizeBox = Descendants(displayGroup).OfType<NumericUpDown>()
+                    .Single(box => box.AccessibleName == "UIフォントサイズ");
+                Assert.DoesNotContain(
+                    Descendants(outputGroup).OfType<NumericUpDown>(),
+                    box => box.AccessibleName == "UIフォントサイズ");
+
+                // 出力形式は StyleInput を通る（OwnerDrawFixed になる）。
+                var outputBitsBox = Descendants(outputGroup).OfType<ComboBox>().Single();
+                Assert.Equal(DrawMode.OwnerDrawFixed, outputBitsBox.DrawMode);
+                Assert.Equal(FlatStyle.Flat, outputBitsBox.FlatStyle);
+
+                // 各行の RowStyle は AutoSize で明示される（表示:1行、音声出力:7行、全体:4行）。
+                var displayLayout = Descendants(displayGroup).OfType<TableLayoutPanel>().Single();
+                Assert.Single(displayLayout.RowStyles);
+                Assert.Equal(SizeType.AutoSize, displayLayout.RowStyles[0].SizeType);
+                var outputLayout = Descendants(outputGroup).OfType<TableLayoutPanel>().Single();
+                Assert.Equal(7, outputLayout.RowStyles.Count);
+                Assert.All(outputLayout.RowStyles.Cast<RowStyle>(), style => Assert.Equal(SizeType.AutoSize, style.SizeType));
+                var rootLayout = dialog.Controls.OfType<Panel>().Single(panel => panel.AutoScroll)
+                    .Controls.OfType<TableLayoutPanel>().Single();
+                Assert.Equal(4, rootLayout.RowStyles.Count);
+                Assert.All(rootLayout.RowStyles.Cast<RowStyle>(), style => Assert.Equal(SizeType.AutoSize, style.SizeType));
+
+                // ラベルと入力欄は Anchor=Left で垂直中央に揃う。
+                Assert.Equal(AnchorStyles.Left, fontSizeBox.Anchor);
+                var fontSizeLabel = Descendants(displayGroup).OfType<Label>()
+                    .Single(label => label.Text == "UIフォントサイズ");
+                Assert.Equal(AnchorStyles.Left, fontSizeLabel.Anchor);
+
+                // 幅はフォント14の計算値（作業領域でクランプ）になる。
+                Assert.Equal(
+                    SettingsDialog.ComputeDialogWidth(14, Screen.PrimaryScreen!.WorkingArea.Width),
+                    dialog.Width);
+            }
+            finally
+            {
+                UiTheme.SetBaseFontSize(previous);
+            }
+        });
+    }
+
     [Fact]
     public void SaveButtonIsAcceptButtonWithSaveText()
     {

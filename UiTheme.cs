@@ -52,6 +52,24 @@ internal static class UiTheme
     public static Font CreateFont(float sizeOffset = 0f, FontStyle style = FontStyle.Regular) =>
         new(UiFontFamilyName, Math.Max(6f, BaseFontSize + sizeOffset), style);
 
+    /// <summary>
+    /// 固定寸法をUIフォントサイズへ連動させる。基準寸法はフォント9pt時の値で、
+    /// 倍率（フォントサイズ / 9）を掛ける。フォントサイズは設定範囲（9〜14）へ寄せ、
+    /// 結果は基準寸法から基準寸法の2倍の範囲へ寄せる。フォント9では基準寸法と一致する。
+    /// </summary>
+    internal static int ScaleDimension(int baseDimension, double fontSize)
+    {
+        if (baseDimension <= 0)
+            return baseDimension;
+        var clampedFontSize = double.IsFinite(fontSize)
+            ? Math.Clamp(fontSize, OtoShelf.Models.AppSettings.MinUiFontSize, OtoShelf.Models.AppSettings.MaxUiFontSize)
+            : OtoShelf.Models.AppSettings.DefaultUiFontSize;
+        var scaled = (int)Math.Round(
+            baseDimension * clampedFontSize / OtoShelf.Models.AppSettings.DefaultUiFontSize,
+            MidpointRounding.AwayFromZero);
+        return Math.Clamp(scaled, baseDimension, baseDimension * 2);
+    }
+
     public static ToolStripRenderer CreateMenuRenderer() => new DarkToolStripRenderer();
 
     private sealed class DarkToolStripRenderer()
