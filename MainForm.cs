@@ -908,7 +908,7 @@ public sealed class MainForm : Form
         if (SameAudioPath(state.LyricSequenceAudioPath, lyricSequenceAudioPath))
         {
             activeLyrics = state.ActiveLyrics;
-            lyricUnits = JapaneseMoraParser.Parse(activeLyrics, appSettings.RegisterAllCharacters).ToList();
+            lyricUnits = session.ParseLyrics(activeLyrics).ToList();
             lyricIndex = Math.Clamp(state.LyricIndex, 0, lyricUnits.Count);
             cutView.SetLyricInputText(activeLyrics);
             cutView.UpdateLyricProgress();
@@ -1329,7 +1329,7 @@ public sealed class MainForm : Form
         ApplyUiFontSize();
         lyricView.SetAutoPlayChecked(appSettings.AutoPlayOnTableSelect);
         playbackCoordinator.ClearClipCache();
-        lyricUnits = JapaneseMoraParser.Parse(activeLyrics, appSettings.RegisterAllCharacters).ToList();
+        lyricUnits = session.ParseLyrics(activeLyrics).ToList();
         lyricIndex = session.FindNextUnassignedLyricPosition();
         cutView.UpdateLyricProgress();
         ApplyFilter(forcePopulateTable: activePageIndex == 1);

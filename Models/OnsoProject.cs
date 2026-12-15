@@ -10,6 +10,8 @@ public sealed class OnsoProject
     public string Lyrics { get; set; } = string.Empty;
     /// <summary>プロジェクト側歌詞に対するモーラ位置ごとの目標ピッチ（MIDIノート番号、null は未設定）。</summary>
     public List<double?> TargetPitches { get; set; } = [];
+    /// <summary>英単語の読み上書き（小文字化した単語→カタカナ読み）。音素DB形式JSONへは書き出さない。</summary>
+    public Dictionary<string, string> EnglishReadingOverrides { get; set; } = new(StringComparer.Ordinal);
     public List<PhonemeEntry> Phonemes { get; set; } = [];
     public List<AudioSourceInfo> AudioSources { get; set; } = [];
     public List<string> AudioFolders { get; set; } = [];

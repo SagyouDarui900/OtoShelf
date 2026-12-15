@@ -279,6 +279,25 @@ public sealed class ProjectSession
         return null;
     }
 
+    /// <summary>プロジェクトの英語読み上書きを適用して歌詞をモーラ列へ解析する。</summary>
+    public IReadOnlyList<MoraUnit> ParseLyrics(string? lyrics) =>
+        JapaneseMoraParser.Parse(lyrics, Settings.RegisterAllCharacters, Project.EnglishReadingOverrides);
+
+    /// <summary>プロジェクトの英語読み上書きを適用して、指定モーラの歌詞テキスト範囲を返す。</summary>
+    public (int StartIndex, int Length)? FindLyricMoraSpan(string? lyrics, int moraIndex) =>
+        JapaneseMoraParser.FindMoraTextSpan(lyrics, moraIndex, Settings.RegisterAllCharacters, Project.EnglishReadingOverrides);
+
+    /// <summary>
+    /// 英語の読み上書きを差し替え、モーラ列と割当範囲を現在の歌詞へ合わせて更新する。
+    /// 変更フラグを立てる（表示更新は呼び出し側）。
+    /// </summary>
+    public void ApplyEnglishReadingOverrides(Dictionary<string, string> overrides)
+    {
+        Project.EnglishReadingOverrides = EnglishKanaConverter.NormalizeOverrides(overrides);
+        SaveCurrentLyrics(ActiveLyrics);
+        IsDirty = true;
+    }
+
     /// <summary>現在の音源に対する歌詞シーケンスの状態を切り替える（表示更新は呼び出し側）。</summary>
     public void SetActiveLyricSequence(string? sourcePath)
     {
@@ -290,7 +309,7 @@ public sealed class ProjectSession
         ActiveLyrics = source is null || (isPrimarySource && string.IsNullOrEmpty(source.Lyrics))
             ? Project.Lyrics
             : source.Lyrics;
-        LyricUnits = JapaneseMoraParser.Parse(ActiveLyrics, Settings.RegisterAllCharacters).ToList();
+        LyricUnits = ParseLyrics(ActiveLyrics).ToList();
         LyricIndex = FindNextUnassignedLyricPosition();
         CandidateEntries = null;
     }
@@ -299,7 +318,7 @@ public sealed class ProjectSession
     public void SaveCurrentLyrics(string value)
     {
         ActiveLyrics = value;
-        LyricUnits = JapaneseMoraParser.Parse(ActiveLyrics, Settings.RegisterAllCharacters).ToList();
+        LyricUnits = ParseLyrics(ActiveLyrics).ToList();
         var normalizedSequencePath = AudioPaths.Normalize(LyricSequenceAudioPath);
         var maxPosition = LyricUnits.Count;
 

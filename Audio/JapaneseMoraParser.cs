@@ -69,19 +69,39 @@ public static class JapaneseMoraParser
         Parse(lyrics, includeAllCharacters: false);
 
     public static IReadOnlyList<MoraUnit> Parse(string? lyrics, bool includeAllCharacters) =>
-        ParseCore(lyrics, includeAllCharacters).Select(item => item.Unit).ToList();
+        Parse(lyrics, includeAllCharacters, englishOverrides: null);
 
-    public static (int StartIndex, int Length)? FindMoraTextSpan(string? lyrics, int moraIndex, bool includeAllCharacters = false)
+    /// <summary>
+    /// 歌詞をモーラ列へ解析する。英単語は <see cref="EnglishKanaConverter"/> でカタカナ読みへ変換し、
+    /// その仮名モーラ列として扱う。englishOverrides はプロジェクトの読み上書き辞書である。
+    /// </summary>
+    public static IReadOnlyList<MoraUnit> Parse(
+        string? lyrics,
+        bool includeAllCharacters,
+        IReadOnlyDictionary<string, string>? englishOverrides) =>
+        ParseCore(lyrics, includeAllCharacters, englishOverrides).Select(item => item.Unit).ToList();
+
+    public static (int StartIndex, int Length)? FindMoraTextSpan(string? lyrics, int moraIndex, bool includeAllCharacters = false) =>
+        FindMoraTextSpan(lyrics, moraIndex, includeAllCharacters, englishOverrides: null);
+
+    public static (int StartIndex, int Length)? FindMoraTextSpan(
+        string? lyrics,
+        int moraIndex,
+        bool includeAllCharacters,
+        IReadOnlyDictionary<string, string>? englishOverrides)
     {
         if (moraIndex < 0)
             return null;
-        var parsed = ParseCore(lyrics, includeAllCharacters);
+        var parsed = ParseCore(lyrics, includeAllCharacters, englishOverrides);
         if (moraIndex >= parsed.Count)
             return null;
         return (parsed[moraIndex].StartIndex, parsed[moraIndex].Length);
     }
 
-    private static List<(MoraUnit Unit, int StartIndex, int Length)> ParseCore(string? lyrics, bool includeAllCharacters)
+    private static List<(MoraUnit Unit, int StartIndex, int Length)> ParseCore(
+        string? lyrics,
+        bool includeAllCharacters,
+        IReadOnlyDictionary<string, string>? englishOverrides)
     {
         var raw = lyrics ?? string.Empty;
         var rawElements = new List<(string Text, int StartIndex, int Length)>();
@@ -97,18 +117,41 @@ public static class JapaneseMoraParser
         {
             var rawElement = rawElements[i];
             var element = ToHiragana(rawElement.Text.Normalize(NormalizationForm.FormC));
-            if (includeAllCharacters ? string.IsNullOrWhiteSpace(element) : IsSeparator(element))
-                continue;
 
-            if (element.Equals("b", StringComparison.OrdinalIgnoreCase)
-                && i + 1 < rawElements.Count
-                && ToHiragana(rawElements[i + 1].Text.Normalize(NormalizationForm.FormC)).Equals("r", StringComparison.OrdinalIgnoreCase))
+            // 英単語はカタカナ読みへ変換し、仮名モーラ列として扱う。
+            // 単語から生じたモーラのテキスト範囲は単語全体を指す。
+            // 独立した "br" だけをブレスとし、単語内部の "br" では発動しない。
+            if (IsEnglishLetterElement(element))
             {
-                var nextRaw = rawElements[i + 1];
-                items.Add((new MoraUnit("息", string.Empty, string.Empty, true), rawElement.StartIndex, nextRaw.StartIndex + nextRaw.Length - rawElement.StartIndex));
-                i++;
+                var wordEnd = i;
+                while (wordEnd + 1 < rawElements.Count
+                       && (IsEnglishLetterElement(NormalizedElement(rawElements[wordEnd + 1].Text))
+                           || (IsApostropheElement(NormalizedElement(rawElements[wordEnd + 1].Text))
+                               && wordEnd + 2 < rawElements.Count
+                               && IsEnglishLetterElement(NormalizedElement(rawElements[wordEnd + 2].Text)))))
+                {
+                    wordEnd++;
+                }
+
+                var wordStartIndex = rawElement.StartIndex;
+                var wordLength = rawElements[wordEnd].StartIndex + rawElements[wordEnd].Length - wordStartIndex;
+                var word = EnglishKanaConverter.NormalizeWord(raw.Substring(wordStartIndex, wordLength));
+                if (word == "br")
+                {
+                    items.Add((new MoraUnit("息", string.Empty, string.Empty, true), wordStartIndex, wordLength));
+                }
+                else
+                {
+                    var kana = ToHiragana(EnglishKanaConverter.Convert(word, englishOverrides));
+                    foreach (var unit in SplitKanaMorae(kana))
+                        items.Add((unit, wordStartIndex, wordLength));
+                }
+                i = wordEnd;
                 continue;
             }
+
+            if (includeAllCharacters ? string.IsNullOrWhiteSpace(element) : IsSeparator(element))
+                continue;
 
             if (element == "息")
             {
@@ -449,6 +492,32 @@ public static class JapaneseMoraParser
         }
 
         return candidates.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static string NormalizedElement(string text) => ToHiragana(text.Normalize(NormalizationForm.FormC));
+
+    private static bool IsEnglishLetterElement(string element) =>
+        element.Length == 1 && EnglishKanaConverter.IsLetter(element[0]);
+
+    private static bool IsApostropheElement(string element) =>
+        element.Length == 1 && EnglishKanaConverter.IsApostrophe(element[0]);
+
+    /// <summary>ひらがな化済みの仮名列をモーラ単位へ分ける（小書き仮名は直前のモーラへ結合する）。</summary>
+    private static List<MoraUnit> SplitKanaMorae(string kana)
+    {
+        var units = new List<MoraUnit>();
+        foreach (var character in kana)
+        {
+            var text = character.ToString();
+            if (SmallKana.Contains(text) && units.Count > 0 && !units[^1].IsBreath
+                && units[^1].Text is not ("っ" or "ん" or "ー"))
+            {
+                units[^1] = CreateUnit(units[^1].Text + text);
+                continue;
+            }
+            units.Add(CreateUnit(text));
+        }
+        return units;
     }
 
     private static bool IsSeparator(string element)

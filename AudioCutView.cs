@@ -474,7 +474,7 @@ public sealed class AudioCutView : UserControl
             return;
 
         hasPendingLyricEdit = true;
-        session.LyricUnits = JapaneseMoraParser.Parse(lyricInputBox.Text, session.Settings.RegisterAllCharacters).ToList();
+        session.LyricUnits = session.ParseLyrics(lyricInputBox.Text).ToList();
         session.LyricIndex = session.FindNextUnassignedLyricPosition();
         UpdateLyricProgress();
     }
@@ -488,7 +488,7 @@ public sealed class AudioCutView : UserControl
         }
 
         CommitPendingLyricEdit();
-        var span = JapaneseMoraParser.FindMoraTextSpan(lyricInputBox.Text, session.LyricIndex, session.Settings.RegisterAllCharacters);
+        var span = session.FindLyricMoraSpan(lyricInputBox.Text, session.LyricIndex);
         UndoSnapshotRequested?.Invoke();
         var updatedText = span is { } target
             ? lyricInputBox.Text.Insert(target.StartIndex, "息")
@@ -529,7 +529,7 @@ public sealed class AudioCutView : UserControl
         }
         else
         {
-            var span = JapaneseMoraParser.FindMoraTextSpan(currentText, session.LyricIndex, session.Settings.RegisterAllCharacters);
+            var span = session.FindLyricMoraSpan(currentText, session.LyricIndex);
             if (span is not { } target)
             {
                 if (replacement.Length == 0)

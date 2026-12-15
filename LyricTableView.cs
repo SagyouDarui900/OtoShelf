@@ -117,6 +117,7 @@ public sealed class LyricTableView : UserControl
         filterRow2.Controls.Add(targetPitchNoteLabel);
         UiControlHelpers.AddButton(filterRow2, "ピッチ設定", ApplyTargetPitch);
         UiControlHelpers.AddButton(filterRow2, "ピッチ解除", ClearTargetPitch);
+        UiControlHelpers.AddButton(filterRow2, "英語の読み", OpenEnglishReadingDialog);
         filter.Controls.Add(filterRow1, 0, 0);
         filter.Controls.Add(filterRow2, 0, 1);
 
@@ -785,6 +786,32 @@ public sealed class LyricTableView : UserControl
         if (session.CandidateEntries is not null)
             ShowMoraCandidates();
     }
+    private void OpenEnglishReadingDialog()
+    {
+        CommitLyricEditRequested?.Invoke();
+        var words = EnglishKanaConverter.ExtractWords(session.ActiveLyrics);
+        if (words.Count == 0)
+        {
+            MessageBox.Show(OwnerWindow, "歌詞に英単語がありません。", "英語の読み", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        using var dialog = new EnglishReadingDialog(words, session.Project.EnglishReadingOverrides);
+        if (dialog.ShowDialog(OwnerWindow) != DialogResult.OK)
+            return;
+
+        var hadCandidates = session.CandidateEntries is not null;
+        UndoSnapshotRequested?.Invoke();
+        session.ApplyEnglishReadingOverrides(dialog.ResultOverrides);
+        ProjectDirty?.Invoke();
+        LyricProgressRefreshRequested?.Invoke();
+        RequestFilterImmediate(false);
+        if (hadCandidates && session.LyricIndex < session.LyricUnits.Count)
+            ShowMoraCandidates();
+        else
+            StatusMessage?.Invoke("英語の読みを更新しました。");
+    }
+
     private void ShowMoraCandidates()
     {
         CommitLyricEditRequested?.Invoke();

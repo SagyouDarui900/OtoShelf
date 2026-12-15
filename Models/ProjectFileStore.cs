@@ -56,6 +56,7 @@ public static class ProjectFileStore
         loaded.AudioFolders ??= [];
         loaded.LyricAssignments ??= [];
         loaded.TargetPitches ??= [];
+        loaded.EnglishReadingOverrides = Audio.EnglishKanaConverter.NormalizeOverrides(loaded.EnglishReadingOverrides);
         foreach (var source in loaded.AudioSources)
         {
             if (source is null)
