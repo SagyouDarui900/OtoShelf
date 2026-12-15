@@ -327,6 +327,13 @@ public static class JapaneseMoraParser
         _ => value
     };
 
+    /// <summary>
+    /// ローマ字読みの生成上限（音素1件あたり）。通常の発音（1〜2モーラ、
+    /// 組合せ最大でも数十通り）では上限に達しない。異常に長い発音文字列が
+    /// 混入した場合の組合せ爆発（例: 3候補×10モーラ=59,049通り）を防ぐ。
+    /// </summary>
+    public const int MaxRomajiReadings = 64;
+
     public static IReadOnlyList<string> GetRomajiReadings(string? value)
     {
         var normalized = NormalizePhoneme(value);
@@ -350,10 +357,31 @@ public static class JapaneseMoraParser
             foreach (var prefix in combinations)
             foreach (var part in parts)
                 next.Add(prefix + part);
-            combinations = next;
+
+            // 決定的な打ち切り: 生成順（接頭辞の順×候補の順）を保ったまま
+            // 重複を除去し、上限を超えた分を切り捨てる。組合せの相異なる件数は
+            // モーラを増やすごとに減らないため、最終件数が上限以下の通常の
+            // 発音では途中でも上限に達せず、結果は従来と一致する。
+            combinations = TruncateRomajiCombinations(next);
         }
 
-        return combinations.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return combinations;
+    }
+
+    private static List<string> TruncateRomajiCombinations(List<string> combinations)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>(Math.Min(combinations.Count, MaxRomajiReadings));
+        foreach (var combination in combinations)
+        {
+            if (!seen.Add(combination))
+                continue;
+            result.Add(combination);
+            if (result.Count >= MaxRomajiReadings)
+                break;
+        }
+
+        return result;
     }
 
     private static IReadOnlyList<string> GetMoraRomajiParts(MoraUnit mora)

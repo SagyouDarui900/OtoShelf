@@ -46,11 +46,16 @@ public static class AudioLibraryScanner
                     if (!AudioFileFormats.IsSupportedExtension(Path.GetExtension(path)))
                         continue;
 
-                    sources.Add(ReadSource(path));
+                    var read = ReadSource(path, cancellationToken);
+                    if (read.Source is not null)
+                        sources.Add(read.Source);
+                    if (read.Warning is not null)
+                        warnings.Add(read.Warning);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                AppLog.Write("AudioLibraryScanner.Scan", ex);
                 warnings.Add($"ファイルを列挙できません: {directory}（{ErrorReporting.Describe(ex)}）");
             }
 
@@ -66,6 +71,7 @@ public static class AudioLibraryScanner
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
+                        AppLog.Write("AudioLibraryScanner.Scan", ex);
                         warnings.Add($"サブフォルダーを確認できません: {child}（{ErrorReporting.Describe(ex)}）");
                         continue;
                     }
@@ -74,6 +80,7 @@ public static class AudioLibraryScanner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                AppLog.Write("AudioLibraryScanner.Scan", ex);
                 warnings.Add($"サブフォルダーを列挙できません: {directory}（{ErrorReporting.Describe(ex)}）");
             }
         }
@@ -83,7 +90,9 @@ public static class AudioLibraryScanner
             warnings);
     }
 
-    private static AudioSourceInfo ReadSource(string path)
+    private sealed record SourceReadResult(AudioSourceInfo? Source, string? Warning);
+
+    private static SourceReadResult ReadSource(string path, CancellationToken cancellationToken)
     {
         var fullPath = Path.GetFullPath(path);
 
@@ -99,6 +108,7 @@ public static class AudioLibraryScanner
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
+            AppLog.Write("AudioLibraryScanner.TryGetFileState", ex);
             statSucceeded = false;
         }
 
@@ -107,7 +117,7 @@ public static class AudioLibraryScanner
             && cached.LastWriteUtc == lastWriteUtc
             && cached.Length == length)
         {
-            return new AudioSourceInfo
+            return new SourceReadResult(new AudioSourceInfo
             {
                 OriginalPath = fullPath,
                 ResolvedPath = fullPath,
@@ -118,7 +128,7 @@ public static class AudioLibraryScanner
                 Channels = cached.Channels,
                 IsSupported = cached.IsSupported,
                 StatusMessage = cached.StatusMessage
-            };
+            }, null);
         }
 
         var source = new AudioSourceInfo
@@ -130,7 +140,73 @@ public static class AudioLibraryScanner
         };
 
         var readSucceeded = false;
+        var deferredForRetry = false;
+        var vanished = false;
         try
+        {
+            AudioFileReadRetry.Execute(
+                () =>
+                {
+                    ReadSourceMetadata(fullPath, source);
+                    return true;
+                },
+                cancellationToken);
+            readSucceeded = true;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // 列挙後に消えたファイル。次回スキャンでは列挙されないため、今回は含めない。
+            vanished = true;
+        }
+        catch (Exception ex) when (AudioFileReadRetry.IsRetryable(ex))
+        {
+            // 再試行しても開けない（他アプリが書き出し中など）。存在するファイルとして
+            // 扱い、対応可否は未確定のまま次回スキャンへ回す。欠落とは判定しない。
+            deferredForRetry = true;
+            source.IsSupported = null;
+            source.StatusMessage = "ファイル使用中のため次回スキャンで再確認";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
+        {
+            source.IsSupported = false;
+            source.StatusMessage = $"読み込み不可: {ErrorReporting.Describe(ex)}";
+        }
+
+        if (vanished)
+            return new SourceReadResult(null, null);
+
+        if (deferredForRetry)
+        {
+            return new SourceReadResult(source, $"ファイルが使用中のため次回スキャンで再確認します: {fullPath}");
+        }
+
+        if (readSucceeded && statSucceeded)
+        {
+            if (MetadataCache.Count > 8192)
+                MetadataCache.Clear();
+            MetadataCache[fullPath] = new CachedMetadata(
+                lastWriteUtc,
+                length,
+                source.DurationSeconds,
+                source.SampleRate,
+                source.BitsPerSample,
+                source.Channels,
+                source.IsSupported,
+                source.StatusMessage);
+        }
+
+        return new SourceReadResult(source, null);
+    }
+
+    private static void ReadSourceMetadata(string fullPath, AudioSourceInfo source)
+    {
+        // 再試行時に前回の部分的な設定が残らないよう、読み取り前に初期化する。
+        source.DurationSeconds = null;
+        source.SampleRate = null;
+        source.BitsPerSample = null;
+        source.Channels = null;
+        source.IsSupported = null;
+        source.StatusMessage = "未検証";
         {
             if (string.Equals(Path.GetExtension(fullPath), ".flac", StringComparison.OrdinalIgnoreCase))
             {
@@ -178,29 +254,50 @@ public static class AudioLibraryScanner
                     : supportedPcmFormat ? "WAVヘッダー不正" : "非対応形式";
             }
 
-            readSucceeded = true;
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
-        {
-            source.IsSupported = false;
-            source.StatusMessage = $"読み込み不可: {ErrorReporting.Describe(ex)}";
-        }
+    }
+}
 
-        if (readSucceeded && statSucceeded)
-        {
-            if (MetadataCache.Count > 8192)
-                MetadataCache.Clear();
-            MetadataCache[fullPath] = new CachedMetadata(
-                lastWriteUtc,
-                length,
-                source.DurationSeconds,
-                source.SampleRate,
-                source.BitsPerSample,
-                source.Channels,
-                source.IsSupported,
-                source.StatusMessage);
-        }
+/// <summary>
+/// 音声ファイルの読み取り再試行。他アプリ（REAPERの書き出し等）がファイルを
+/// 使用中の場合は短い間隔で再試行し、それでも開けなければ呼び出し側が
+/// 次回スキャンへ回す。ファイルが消えた場合（NotFound系）は再試行しない。
+/// </summary>
+public static class AudioFileReadRetry
+{
+    public const int MaxAttempts = 3;
 
-        return source;
+    public static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>再試行の対象になる例外か（使用中を示すI/Oエラーで、消滅ではない）。</summary>
+    public static bool IsRetryable(Exception exception) =>
+        exception is IOException and not (FileNotFoundException or DirectoryNotFoundException);
+
+    public static T Execute<T>(
+        Func<T> attempt,
+        CancellationToken cancellationToken = default,
+        int maxAttempts = MaxAttempts,
+        TimeSpan? retryDelay = null,
+        Action<TimeSpan>? sleep = null)
+    {
+        ArgumentNullException.ThrowIfNull(attempt);
+        if (maxAttempts < 1)
+            throw new ArgumentOutOfRangeException(nameof(maxAttempts));
+
+        var delay = retryDelay ?? RetryDelay;
+        var sleepAction = sleep ?? (duration => Thread.Sleep(duration));
+        for (var attemptIndex = 1; ; attemptIndex++)
+        {
+            try
+            {
+                return attempt();
+            }
+            catch (Exception ex) when (IsRetryable(ex) && attemptIndex < maxAttempts)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                sleepAction(delay);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
     }
 }

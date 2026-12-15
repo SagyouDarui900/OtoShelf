@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
@@ -72,34 +73,44 @@ public static class AudioRangeExporter
             channels * (OutputBitsPerSample / 8),
             OutputBitsPerSample);
         var samplesRemaining = checked((lastFrame - firstFrame) * channels);
-        var sampleBuffer = new float[BufferFrames * channels];
-        var byteBuffer = new byte[sampleBuffer.Length * sizeof(short)];
-
-        reader.CurrentTime = TimeSpan.FromSeconds((double)firstFrame / sampleRate);
-        using var writer = new WaveFileWriter(destinationPath, format);
-        while (samplesRemaining > 0)
+        // ステレオでは131,072バイト級のLOH割り当てになるため、プールから借りる。
+        // 借りた配列は要求より大きい場合があるため、使用長は論理長で制限する。
+        var logicalSampleCount = BufferFrames * channels;
+        var sampleBuffer = ArrayPool<float>.Shared.Rent(logicalSampleCount);
+        var byteBuffer = ArrayPool<byte>.Shared.Rent(logicalSampleCount * sizeof(short));
+        try
         {
-            var requestedSamples = (int)Math.Min(sampleBuffer.Length, samplesRemaining);
-            var samplesRead = sampleProvider.Read(sampleBuffer, 0, requestedSamples);
-            if (samplesRead == 0)
+            reader.CurrentTime = TimeSpan.FromSeconds((double)firstFrame / sampleRate);
+            using var writer = new WaveFileWriter(destinationPath, format);
+            while (samplesRemaining > 0)
             {
-                var remainingFrames = samplesRemaining / channels;
-                if (remainingFrames <= EndToleranceFrames)
-                    break;
-                throw new EndOfStreamException("音声の終端が指定範囲より前に到達しました。");
-            }
+                var requestedSamples = (int)Math.Min(logicalSampleCount, samplesRemaining);
+                var samplesRead = sampleProvider.Read(sampleBuffer, 0, requestedSamples);
+                if (samplesRead == 0)
+                {
+                    var remainingFrames = samplesRemaining / channels;
+                    if (remainingFrames <= EndToleranceFrames)
+                        break;
+                    throw new EndOfStreamException("音声の終端が指定範囲より前に到達しました。");
+                }
 
-            for (var i = 0; i < samplesRead; i++)
-            {
-                var sample = Math.Clamp(sampleBuffer[i], -1f, 1f);
-                var pcm = sample <= -1f
-                    ? short.MinValue
-                    : (short)Math.Round(sample * short.MaxValue, MidpointRounding.AwayFromZero);
-                BinaryPrimitives.WriteInt16LittleEndian(byteBuffer.AsSpan(i * sizeof(short), sizeof(short)), pcm);
-            }
+                for (var i = 0; i < samplesRead; i++)
+                {
+                    var sample = Math.Clamp(sampleBuffer[i], -1f, 1f);
+                    var pcm = sample <= -1f
+                        ? short.MinValue
+                        : (short)Math.Round(sample * short.MaxValue, MidpointRounding.AwayFromZero);
+                    BinaryPrimitives.WriteInt16LittleEndian(byteBuffer.AsSpan(i * sizeof(short), sizeof(short)), pcm);
+                }
 
-            writer.Write(byteBuffer, 0, samplesRead * sizeof(short));
-            samplesRemaining -= samplesRead;
+                writer.Write(byteBuffer, 0, samplesRead * sizeof(short));
+                samplesRemaining -= samplesRead;
+            }
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(sampleBuffer, clearArray: true);
+            ArrayPool<byte>.Shared.Return(byteBuffer, clearArray: true);
         }
     }
 }

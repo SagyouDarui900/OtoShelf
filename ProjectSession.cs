@@ -1,3 +1,4 @@
+using System.Text.Json;
 using OnsoDb.Audio;
 using OnsoDb.Models;
 
@@ -14,7 +15,22 @@ public sealed class ProjectSession
     public WaveFile? Wave { get; set; }
     public string? ActiveAudioPath { get; set; }
     public Guid? SelectedPhonemeId { get; set; }
-    public bool IsDirty { get; set; }
+    private bool isDirty;
+
+    /// <summary>
+    /// 未保存の変更があるか。true に設定すると自動保存も要求する
+    /// （設定経路によらず、変更が自動保存の対象から漏れないようにするため）。
+    /// </summary>
+    public bool IsDirty
+    {
+        get => isDirty;
+        set
+        {
+            isDirty = value;
+            if (value)
+                RequestAutoSave();
+        }
+    }
     public AppSettings Settings { get; set; } = AppSettingsStore.Load();
     public List<MoraUnit> LyricUnits { get; set; } = new();
     public string ActiveLyrics { get; set; } = string.Empty;
@@ -23,6 +39,164 @@ public sealed class ProjectSession
     public List<PhonemeEntry>? CandidateEntries { get; set; }
     public bool IsInternalFileDrag { get; set; }
     public Dictionary<Guid, int> PhonemeIndexMap { get; } = [];
+
+    private DebouncedSaveCoordinator? autoSaveCoordinator;
+    private SynchronizationContext? autoSaveContext;
+
+    /// <summary>自動保存が完了したときに発生する（背景スレッドから通知される場合がある）。</summary>
+    public event Action? AutoSaveCompleted;
+
+    /// <summary>自動保存が失敗したときに発生する。保留分は次の要求・フラッシュで再試行される。</summary>
+    public event Action<Exception>? AutoSaveFailed;
+
+    /// <summary>未保存の自動保存要求が残っているか。</summary>
+    public bool HasPendingAutoSave => autoSaveCoordinator?.HasPendingSave ?? false;
+
+    /// <summary>
+    /// 自動保存を要求する。自動保存が無効、または保存先が未定の場合は何もしない。
+    /// 連続した編集は合流され、最後の編集から約1秒後に背景で保存される。
+    /// スナップショット（JSON文字列化）は生成時のスレッド文脈で確定し、
+    /// ファイル書き込みとfsyncは背景で行う。
+    /// </summary>
+    public void RequestAutoSave()
+    {
+        if (!Settings.AutoSaveProject || string.IsNullOrWhiteSpace(ProjectPath))
+            return;
+
+        // スナップショット確定先の文脈は、UIスレッドからの要求で常に更新する
+        // （最初の要求が背景スレッドから来ても、後続のUI要求で正しい文脈になる）。
+        if (SynchronizationContext.Current is { } currentContext)
+            autoSaveContext = currentContext;
+
+        GetOrCreateAutoSaveCoordinator().RequestSave();
+    }
+
+    /// <summary>
+    /// 保留中の自動保存を書き切る。終了時・プロジェクト切替時・明示保存時に呼ぶ。
+    /// 戻り値は保存できたかどうか（保留がなければtrue）。
+    /// </summary>
+    public async Task<bool> FlushAutoSaveAsync(CancellationToken cancellationToken = default)
+    {
+        if (autoSaveCoordinator is null || !autoSaveCoordinator.HasPendingSave)
+            return true;
+
+        return await autoSaveCoordinator.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 保留中の自動保存を同期的に書き切る。UIスレッドから呼ぶ終了処理用。
+    /// スナップショット確定と書き込みを呼び出しスレッド上で行い、
+    /// 背景保存の完了待ちでUIスレッドが詰まらないようにする。
+    /// </summary>
+    public bool FlushAutoSave()
+    {
+        if (autoSaveCoordinator is null || !autoSaveCoordinator.HasPendingSave)
+            return true;
+
+        if (string.IsNullOrWhiteSpace(ProjectPath))
+        {
+            autoSaveCoordinator.MarkSatisfied();
+            return true;
+        }
+
+        return autoSaveCoordinator.FlushSynchronously(() =>
+        {
+            var snapshot = CaptureProjectSnapshot();
+            ProjectFileStore.Save(snapshot.Path, snapshot.Json);
+        });
+    }
+
+    /// <summary>
+    /// 明示保存で書き終えたことを自動保存側へ知らせ、保留分を取り消す。
+    /// </summary>
+    public void MarkAutoSaveSatisfied() => autoSaveCoordinator?.MarkSatisfied();
+
+    private DebouncedSaveCoordinator GetOrCreateAutoSaveCoordinator()
+    {
+        if (autoSaveCoordinator is not null)
+            return autoSaveCoordinator;
+
+        autoSaveContext = SynchronizationContext.Current;
+        var coordinator = new DebouncedSaveCoordinator(SaveProjectSnapshotAsync);
+        coordinator.SaveCompleted += () => AutoSaveCompleted?.Invoke();
+        coordinator.SaveFailed += ex => AutoSaveFailed?.Invoke(ex);
+        autoSaveCoordinator = coordinator;
+        return coordinator;
+    }
+
+    private async Task SaveProjectSnapshotAsync(CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(ProjectPath))
+            return;
+
+        // プロジェクトの変更はUIスレッドで行われるため、スナップショット確定は
+        // 生成時の文脈（UIスレッド）へ戻して行い、書き込みだけを背景へ回す。
+        // UIスレッドが同期フラッシュ待ちで塞がっている場合は、待ちで詰まらないよう
+        // 一定時間で打ち切ってこのスレッドで確定する（確定に失敗した場合は
+        // 保存失敗として保留が残り、次の要求・フラッシュで再試行される）。
+        var context = autoSaveContext;
+        (string Path, string Json) snapshot;
+        if (context is not null && !ReferenceEquals(SynchronizationContext.Current, context))
+        {
+            using var captured = new ManualResetEventSlim();
+            (string Path, string Json)? postedSnapshot = null;
+            Exception? captureError = null;
+            context.Post(_ =>
+            {
+                try
+                {
+                    postedSnapshot = CaptureProjectSnapshot();
+                }
+                catch (Exception ex)
+                {
+                    captureError = ex;
+                }
+                finally
+                {
+                    captured.Set();
+                }
+            }, null);
+
+            if (captured.Wait(TimeSpan.FromMilliseconds(250), cancellationToken))
+            {
+                if (captureError is not null)
+                    throw captureError;
+                snapshot = postedSnapshot!.Value;
+            }
+            else
+            {
+                snapshot = CaptureProjectSnapshot();
+            }
+        }
+        else
+        {
+            snapshot = CaptureProjectSnapshot();
+        }
+
+        await Task.Run(() => ProjectFileStore.Save(snapshot.Path, snapshot.Json), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private (string Path, string Json) CaptureProjectSnapshot()
+    {
+        var targetPath = ProjectPath
+            ?? throw new InvalidOperationException("プロジェクトの保存先が決まっていません。");
+        var fullTargetPath = Path.GetFullPath(targetPath);
+        if (!string.IsNullOrWhiteSpace(Project.NativeSourceJsonPath)
+            && string.Equals(
+                fullTargetPath,
+                Path.GetFullPath(Project.NativeSourceJsonPath),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("インポート元の音素DB形式JSONは上書きできません。");
+        }
+
+        Project.Version = 2;
+        if (string.IsNullOrWhiteSpace(Project.Name))
+            Project.Name = Path.GetFileNameWithoutExtension(fullTargetPath);
+        var json = JsonSerializer.Serialize(Project, new JsonSerializerOptions { WriteIndented = true });
+        return (fullTargetPath, json);
+    }
 
     public void RebuildPhonemeIndexMap()
     {
@@ -41,9 +215,9 @@ public sealed class ProjectSession
 
     public int FindNextUnassignedLyricPosition()
     {
-        var sourcePath = LyricSequenceAudioPath ?? string.Empty;
+        var normalizedSourcePath = AudioPaths.Normalize(LyricSequenceAudioPath);
         var matchingAssignments = Project.LyricAssignments
-            .Where(assignment => AudioPaths.Same(assignment.AudioSourcePath, sourcePath))
+            .Where(assignment => AudioPaths.SameAsNormalized(assignment.AudioSourcePath, normalizedSourcePath))
             .ToList();
         var assigned = matchingAssignments.Select(assignment => assignment.Position).ToHashSet();
         if (Project.LyricAssignments.Count == 0)
@@ -51,7 +225,7 @@ public sealed class ProjectSession
             foreach (var entry in Project.Phonemes.Where(entry =>
                          entry.LyricPosition.HasValue
                          && (string.IsNullOrWhiteSpace(entry.SourceAudioPath)
-                             || AudioPaths.Same(entry.SourceAudioPath, sourcePath)))
+                             || AudioPaths.SameAsNormalized(entry.SourceAudioPath, normalizedSourcePath)))
                     )
             {
                 assigned.Add(entry.LyricPosition!.Value);
@@ -70,10 +244,11 @@ public sealed class ProjectSession
     public void AssignLyricPosition(PhonemeEntry entry, int position)
     {
         entry.LyricPosition = position;
+        var normalizedSequencePath = AudioPaths.Normalize(LyricSequenceAudioPath);
         if (!Project.LyricAssignments.Any(assignment =>
                 assignment.PhonemeEntryId == entry.Id
                 && assignment.Position == position
-                && AudioPaths.Same(assignment.AudioSourcePath, LyricSequenceAudioPath)))
+                && AudioPaths.SameAsNormalized(assignment.AudioSourcePath, normalizedSequencePath)))
         {
             Project.LyricAssignments.Add(new LyricAssignment
             {
@@ -90,15 +265,18 @@ public sealed class ProjectSession
             return null;
 
         var normalizedTarget = AudioPaths.Normalize(path);
-        var byNormalizedPath = new Dictionary<string, AudioSourceInfo>(StringComparer.OrdinalIgnoreCase);
+        if (normalizedTarget.Length == 0)
+            return null;
+
+        // 辞書を毎回構築せず、正規化キャッシュを使った1回走査で最初の一致を返す
+        // （重複キーでは辞書版も先に登録された項目を返すため結果は一致する）。
         foreach (var item in Project.AudioSources)
         {
-            var key = AudioPaths.Normalize(item.ResolvedPath);
-            if (key.Length > 0 && !byNormalizedPath.ContainsKey(key))
-                byNormalizedPath[key] = item;
+            if (AudioPaths.SameNormalized(AudioPaths.Normalize(item.ResolvedPath), normalizedTarget))
+                return item;
         }
 
-        return byNormalizedPath.TryGetValue(normalizedTarget, out var source) ? source : null;
+        return null;
     }
 
     /// <summary>現在の音源に対する歌詞シーケンスの状態を切り替える（表示更新は呼び出し側）。</summary>
@@ -122,23 +300,23 @@ public sealed class ProjectSession
     {
         ActiveLyrics = value;
         LyricUnits = JapaneseMoraParser.Parse(ActiveLyrics, Settings.RegisterAllCharacters).ToList();
-        var sequencePath = LyricSequenceAudioPath ?? string.Empty;
+        var normalizedSequencePath = AudioPaths.Normalize(LyricSequenceAudioPath);
         var maxPosition = LyricUnits.Count;
 
         foreach (var entry in Project.Phonemes.Where(entry =>
                      entry.LyricPosition.HasValue
                      && entry.LyricPosition.Value >= maxPosition
                      && (string.IsNullOrWhiteSpace(entry.SourceAudioPath)
-                         || AudioPaths.Same(entry.SourceAudioPath, sequencePath))))
+                         || AudioPaths.SameAsNormalized(entry.SourceAudioPath, normalizedSequencePath))))
         {
             entry.LyricPosition = null;
         }
 
         var removedAssignments = Project.LyricAssignments
-            .Where(assignment => AudioPaths.Same(assignment.AudioSourcePath, sequencePath) && assignment.Position >= maxPosition)
+            .Where(assignment => AudioPaths.SameAsNormalized(assignment.AudioSourcePath, normalizedSequencePath) && assignment.Position >= maxPosition)
             .ToList();
         Project.LyricAssignments.RemoveAll(assignment =>
-            AudioPaths.Same(assignment.AudioSourcePath, sequencePath) && assignment.Position >= maxPosition);
+            AudioPaths.SameAsNormalized(assignment.AudioSourcePath, normalizedSequencePath) && assignment.Position >= maxPosition);
         foreach (var entryId in removedAssignments.Select(assignment => assignment.PhonemeEntryId).Distinct())
         {
             var entry = Project.Phonemes.FirstOrDefault(item => item.Id == entryId);
@@ -163,29 +341,55 @@ public sealed class ProjectSession
 
 public static class AudioPaths
 {
+    // ルート付きパスは現在の作業フォルダーに依存しないため、正規化結果を
+    // キャッシュできる。相対パスは作業フォルダーの変化で結果が変わり得るため
+    // キャッシュしない。プロジェクト内のパスは絶対パス化済みが大半である。
+    private const int NormalizeCacheLimit = 8192;
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> NormalizeCache =
+        new(StringComparer.Ordinal);
+
     public static string Normalize(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
             return string.Empty;
 
+        var cacheable = Path.IsPathRooted(path);
+        if (cacheable && NormalizeCache.TryGetValue(path, out var cached))
+            return cached;
+
+        string normalized;
         try
         {
-            return Path.GetFullPath(path);
+            normalized = Path.GetFullPath(path);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return path;
         }
+
+        if (cacheable)
+        {
+            if (NormalizeCache.Count > NormalizeCacheLimit)
+                NormalizeCache.Clear();
+            NormalizeCache[path] = normalized;
+        }
+
+        return normalized;
     }
 
     public static bool SameNormalized(string? normalizedLeft, string? normalizedRight) =>
         string.Equals(normalizedLeft ?? string.Empty, normalizedRight ?? string.Empty, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// 正規化済みの対象パスとの比較。対象側の正規化を繰り返さないため、
+    /// 全件走査では対象を1回だけ正規化してこのメソッドを使う。
+    /// </summary>
+    public static bool SameAsNormalized(string? path, string normalizedTarget) =>
+        SameNormalized(Normalize(path), normalizedTarget);
+
     public static bool Same(string? left, string? right) =>
-        string.Equals(
-            string.IsNullOrWhiteSpace(left) ? string.Empty : Path.GetFullPath(left),
-            string.IsNullOrWhiteSpace(right) ? string.Empty : Path.GetFullPath(right),
-            StringComparison.OrdinalIgnoreCase);
+        SameNormalized(Normalize(left), Normalize(right));
 
     public static bool IsWithinFolder(string filePath, string folderPath)
     {

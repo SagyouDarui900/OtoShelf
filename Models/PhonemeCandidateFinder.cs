@@ -13,8 +13,11 @@ public static class PhonemeCandidateFinder
 
         var target = JapaneseMoraParser.NormalizePhoneme(context.Current.Text);
         var expectedKind = GetExpectedKind(context);
+        // 母音・子音の正規化はParseを伴うため、検索1回の中で同じ文字列への
+        // 繰り返しをメモ化する。相異なる値は母音5種・子音20種程度に限られる。
+        var normalization = new NormalizationMemo();
         return entries
-            .Select(entry => Score(entry, target, context, expectedKind))
+            .Select(entry => Score(entry, target, context, expectedKind, normalization))
             .Where(candidate => candidate is not null)
             .Select(candidate => candidate!)
             .OrderByDescending(candidate => candidate.Score)
@@ -27,7 +30,8 @@ public static class PhonemeCandidateFinder
         PhonemeEntry entry,
         string target,
         MoraContext context,
-        VoiceUnitKind expectedKind)
+        VoiceUnitKind expectedKind,
+        NormalizationMemo normalization)
     {
         if (context.Current.IsBreath)
         {
@@ -36,8 +40,11 @@ public static class PhonemeCandidateFinder
                 : null;
         }
 
-        var pronunciation = JapaneseMoraParser.NormalizePhoneme(entry.Pronunciation);
-        var label = JapaneseMoraParser.NormalizePhoneme(entry.Label);
+        // 検索用に保持済みの正規化値を使う（NormalizePhonemeの再計算を避ける）。
+        // 保持値は元フィールドの現在値と照合して再計算されるため、従来の
+        // 都度正規化と結果は一致する。
+        var pronunciation = entry.NormalizedPronunciation;
+        var label = entry.NormalizedLabel;
         var exact = pronunciation == target || label == target;
         var suffix = pronunciation.EndsWith(target, StringComparison.Ordinal) || label.EndsWith(target, StringComparison.Ordinal);
         var equivalent = !exact && !suffix && (
@@ -47,7 +54,7 @@ public static class PhonemeCandidateFinder
             && context.Current.Vowel.Length == 0
             && context.Current.Consonant.Length > 0
             && entry.Vowel.Length == 0
-            && MatchesConsonant(entry.Consonant, context.Current.Consonant);
+            && normalization.MatchesConsonant(entry.Consonant, context.Current.Consonant);
 
         if (!exact && !suffix && !equivalent && !devoicedConsonantMatch)
             return null;
@@ -82,14 +89,14 @@ public static class PhonemeCandidateFinder
             reasons.Add(expectedKind + "一致");
         }
 
-        if (context.PreviousVowel.Length > 0 && MatchesVowel(entry.PreviousVowel, context.PreviousVowel))
+        if (context.PreviousVowel.Length > 0 && normalization.MatchesVowel(entry.PreviousVowel, context.PreviousVowel))
         {
             score += 30;
             reasons.Add("前母音一致");
         }
 
         var directNextConsonantMatch = context.NextConsonant.Length > 0
-            && MatchesConsonant(entry.NextConsonant, context.NextConsonant);
+            && normalization.MatchesConsonant(entry.NextConsonant, context.NextConsonant);
         if (directNextConsonantMatch)
         {
             score += 25;
@@ -129,25 +136,56 @@ public static class PhonemeCandidateFinder
         return context.PreviousVowel.Length > 0 ? VoiceUnitKind.VCV : VoiceUnitKind.CV;
     }
 
-    private static bool MatchesVowel(string? stored, string expected) =>
-        NormalizeVowel(stored) == NormalizeVowel(expected);
-
-    private static bool MatchesConsonant(string? stored, string expected) =>
-        NormalizeConsonant(stored) == NormalizeConsonant(expected);
-
-    private static string NormalizeVowel(string? value)
+    /// <summary>
+    /// 母音・子音の正規化結果を文字列ごとにメモ化する。
+    /// 正規化の計算内容は従来と同一であり、同じ入力への繰り返し計算だけを除く。
+    /// </summary>
+    private sealed class NormalizationMemo
     {
-        var normalized = JapaneseMoraParser.NormalizePhoneme(value);
-        if (normalized is "a" or "i" or "u" or "e" or "o")
-            return normalized;
-        var unit = JapaneseMoraParser.Parse(normalized).LastOrDefault();
-        return unit is not null && unit.Vowel.Length > 0 ? unit.Vowel : normalized;
-    }
+        private readonly Dictionary<string, string> vowels = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> consonants = new(StringComparer.Ordinal);
 
-    private static string NormalizeConsonant(string? value)
-    {
-        var normalized = JapaneseMoraParser.NormalizePhoneme(value);
-        var unit = JapaneseMoraParser.Parse(normalized).LastOrDefault();
-        return unit is not null && unit.Consonant.Length > 0 ? unit.Consonant.ToLowerInvariant() : normalized;
+        public bool MatchesVowel(string? stored, string expected) =>
+            NormalizeVowel(stored) == NormalizeVowel(expected);
+
+        public bool MatchesConsonant(string? stored, string expected) =>
+            NormalizeConsonant(stored) == NormalizeConsonant(expected);
+
+        private string NormalizeVowel(string? value)
+        {
+            var key = value ?? string.Empty;
+            if (vowels.TryGetValue(key, out var cached))
+                return cached;
+
+            var normalized = JapaneseMoraParser.NormalizePhoneme(value);
+            string result;
+            if (normalized is "a" or "i" or "u" or "e" or "o")
+            {
+                result = normalized;
+            }
+            else
+            {
+                var unit = JapaneseMoraParser.Parse(normalized).LastOrDefault();
+                result = unit is not null && unit.Vowel.Length > 0 ? unit.Vowel : normalized;
+            }
+
+            vowels[key] = result;
+            return result;
+        }
+
+        private string NormalizeConsonant(string? value)
+        {
+            var key = value ?? string.Empty;
+            if (consonants.TryGetValue(key, out var cached))
+                return cached;
+
+            var normalized = JapaneseMoraParser.NormalizePhoneme(value);
+            var unit = JapaneseMoraParser.Parse(normalized).LastOrDefault();
+            var result = unit is not null && unit.Consonant.Length > 0
+                ? unit.Consonant.ToLowerInvariant()
+                : normalized;
+            consonants[key] = result;
+            return result;
+        }
     }
 }

@@ -17,14 +17,14 @@ public sealed class WaveFile
     private const int MaximumDetailedPreviewBins = 524_288;
     private const int MaximumFlacInitialCapacity = 16_777_216;
 
-    private WaveFile(short channels, int sampleRate, short bitsPerSample, float[] samples)
+    private WaveFile(short channels, int sampleRate, short bitsPerSample, float[] samples, CancellationToken cancellationToken = default)
     {
         Channels = channels;
         SampleRate = sampleRate;
         BitsPerSample = bitsPerSample;
         Samples = samples;
         // サンプル走査は詳細ピーク生成の1回だけにし、概要ピークは詳細ピークから集約する。
-        var detailedPeaks = CreatePreviewPeaks(samples, MaximumDetailedPreviewBins);
+        var detailedPeaks = CreatePreviewPeaks(samples, MaximumDetailedPreviewBins, cancellationToken);
         DetailedPreviewPeaks = detailedPeaks;
         PreviewPeaks = AggregatePreviewPeaks(detailedPeaks, MaximumPreviewBins);
     }
@@ -37,10 +37,18 @@ public sealed class WaveFile
     public IReadOnlyList<WaveformPeak> DetailedPreviewPeaks { get; }
     public double DurationSeconds => (double)Samples.Length / SampleRate;
 
-    public static WaveFile Load(string path)
+    public static WaveFile Load(string path) => Load(path, CancellationToken.None);
+
+    /// <summary>
+    /// 音声を読み込む。キャンセルされた場合はデコード途中で
+    /// <see cref="OperationCanceledException"/> を投げて処理を止める。
+    /// 呼び出し側はキャンセルを正常系として扱うこと。
+    /// </summary>
+    public static WaveFile Load(string path, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.Equals(Path.GetExtension(path), ".flac", StringComparison.OrdinalIgnoreCase))
-            return LoadFlac(path);
+            return LoadFlac(path, cancellationToken);
 
         using var stream = File.OpenRead(path);
         using var reader = new BinaryReader(stream);
@@ -64,6 +72,7 @@ public sealed class WaveFile
 
         while (stream.Position + 8 <= riffEnd)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var chunkId = new string(reader.ReadChars(4));
             var chunkSize = reader.ReadUInt32();
             if (chunkSize > riffEnd - stream.Position)
@@ -115,9 +124,9 @@ public sealed class WaveFile
             throw new InvalidDataException("WAVのブロックサイズまたは音声データが不正です。");
         var frameCount = (int)(dataLength / frameSize);
         var samples = new float[frameCount];
-        ConvertDataChunk(stream, dataOffset, dataLength, channels, bitsPerSample, bytesPerSample, frameSize, samples);
+        ConvertDataChunk(stream, dataOffset, dataLength, channels, bitsPerSample, bytesPerSample, frameSize, samples, cancellationToken);
 
-        return new WaveFile(channels, sampleRate, bitsPerSample, samples);
+        return new WaveFile(channels, sampleRate, bitsPerSample, samples, cancellationToken);
     }
 
     /// <summary>
@@ -132,7 +141,8 @@ public sealed class WaveFile
         short bitsPerSample,
         int bytesPerSample,
         int frameSize,
-        float[] samples)
+        float[] samples,
+        CancellationToken cancellationToken)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
         try
@@ -143,6 +153,8 @@ public sealed class WaveFile
             var frameIndex = 0;
             while (remaining > 0)
             {
+                // 64KiB単位の読込ごとにキャンセルを確認し、デコードを実際に止める。
+                cancellationToken.ThrowIfCancellationRequested();
                 var byteCount = (int)Math.Min(remaining, (long)framesPerChunk * frameSize);
                 try
                 {
@@ -180,7 +192,7 @@ public sealed class WaveFile
         }
     }
 
-    private static WaveFile LoadFlac(string path)
+    private static WaveFile LoadFlac(string path, CancellationToken cancellationToken)
     {
         var metadata = FlacMetadata.Read(path);
         if (metadata.Channels is < 1 or > 2)
@@ -199,6 +211,8 @@ public sealed class WaveFile
             var samples = new List<float>(EstimateFlacInitialCapacity(metadata.TotalSamples, path));
             while (true)
             {
+                // デコード読込ごとにキャンセルを確認する（1回あたり最大8192フレーム）。
+                cancellationToken.ThrowIfCancellationRequested();
                 var samplesRead = sampleProvider.Read(buffer, 0, buffer.Length);
                 if (samplesRead == 0)
                     break;
@@ -217,7 +231,7 @@ public sealed class WaveFile
             if (samples.Count == 0)
                 throw new InvalidDataException("FLACに音声サンプルがありません。");
 
-            return new WaveFile(metadata.Channels, metadata.SampleRate, metadata.BitsPerSample, samples.ToArray());
+            return new WaveFile(metadata.Channels, metadata.SampleRate, metadata.BitsPerSample, samples.ToArray(), cancellationToken);
         }
         catch (COMException ex)
         {
@@ -246,12 +260,14 @@ public sealed class WaveFile
         return (value & 0x800000) == 0 ? value : value | unchecked((int)0xff000000);
     }
 
-    private static WaveformPeak[] CreatePreviewPeaks(float[] samples, int maximumBinCount)
+    private static WaveformPeak[] CreatePreviewPeaks(float[] samples, int maximumBinCount, CancellationToken cancellationToken = default)
     {
         var binCount = Math.Min(maximumBinCount, samples.Length);
         var peaks = new WaveformPeak[binCount];
         for (var bin = 0; bin < binCount; bin++)
         {
+            if ((bin & 0x3FF) == 0)
+                cancellationToken.ThrowIfCancellationRequested();
             var start = (int)((long)bin * samples.Length / binCount);
             var end = (int)((long)(bin + 1) * samples.Length / binCount);
             var minimum = float.MaxValue;

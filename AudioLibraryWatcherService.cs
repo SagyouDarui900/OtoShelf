@@ -64,6 +64,7 @@ public sealed class AudioLibraryWatcherService : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
+                AppLog.Write("AudioLibraryWatcherService.ConfigureWatchers", ex);
                 errors.Add($"フォルダーを監視できません: {folder}（{ErrorReporting.Describe(ex)}）");
             }
         }
@@ -101,22 +102,24 @@ public sealed class AudioLibraryWatcherService : IDisposable
         IReadOnlyList<string> folders,
         CancellationToken cancellationToken)
     {
-        return await Task.Run(() =>
+        // スキャンも背景処理の共通口を通し、全体の同時実行上限と優先度低下を適用する。
+        return await BackgroundWork.RunAsync(token =>
         {
             var scans = new List<AudioFolderScanResult>();
             foreach (var folder in folders)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 try
                 {
-                    scans.Add(AudioLibraryScanner.Scan(folder, cancellationToken));
+                    scans.Add(AudioLibraryScanner.Scan(folder, token));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
                 {
+                    AppLog.Write("AudioLibraryWatcherService.ScanAsync", ex);
                     scans.Add(new AudioFolderScanResult([], [$"フォルダーをスキャンできません: {folder}（{ErrorReporting.Describe(ex)}）"]));
                 }
             }
-            return scans;
+            return (IReadOnlyList<AudioFolderScanResult>)scans;
         }, cancellationToken);
     }
 
@@ -156,8 +159,9 @@ public sealed class AudioLibraryWatcherService : IDisposable
         {
             marshaler.BeginInvoke(action);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException ex)
         {
+            AppLog.Write("AudioLibraryWatcherService.PostToUi", ex);
         }
     }
 
