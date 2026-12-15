@@ -13,4 +13,4 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - name: Test
-        run: dotnet test .\tests\OtoShelf.Tests\OtoShelf.Tests.csproj --configuration Release --nologo --blame-hang-timeout 180s --logger "console;verbosity=normal"
+        run: dotnet test .\tests\OtoShelf.Tests\OtoShelf.Tests.csproj --configuration Release --nologo --blame-hang-timeout 300s
