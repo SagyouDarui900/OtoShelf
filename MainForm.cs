@@ -60,11 +60,7 @@ public sealed class MainForm : Form
 
     private readonly UndoRedoHistory<EditorState> editHistory = new(30);
 
-    private readonly AudioPlaybackController playback = new();
-
-    private readonly PhonemeClipService clipService = new();
-
-    private CancellationTokenSource? clipGenerationCancellation;
+    private readonly PlaybackCoordinator playbackCoordinator;
 
     private Point navDragStart;
 
@@ -76,13 +72,22 @@ public sealed class MainForm : Form
 
     private long audioLoadGeneration;
 
-    private readonly AudioLibraryWatcherService libraryWatcher = new();
-
     public MainForm()
     {
         cutView = new AudioCutView(session);
         lyricView = new LyricTableView(session) { Visible = false };
         listView = new AudioListView(session) { Visible = false };
+        playbackCoordinator = new PlaybackCoordinator(
+            session,
+            cutView,
+            listView,
+            this,
+            SetStatus,
+            UpdateWindowTitle,
+            UpdateNavWavBadge,
+            () => SelectedEntry,
+            PostToUi,
+            () => RunObserved(RescanAudioFoldersAsync));
         WireViews();
 
         DoubleBuffered = true;
@@ -90,12 +95,8 @@ public sealed class MainForm : Form
         UiControlHelpers.ApplyAppIcon(this);
         Width = 1400; Height = 850; KeyPreview = true; MinimumSize = new Size(1000, 650); Font = new Font("Yu Gothic UI", 9F);
         RestoreWindowState();
-        playback.PositionChanged += OnPlaybackPositionChanged;
-        playback.PlaybackEnded += OnPlaybackEnded;
         session.AutoSaveCompleted += OnAutoSaveCompleted;
         session.AutoSaveFailed += OnAutoSaveFailed;
-        libraryWatcher.RescanRequested += () => RunObserved(RescanAudioFoldersAsync);
-        libraryWatcher.WatcherError += message => SetStatus(message);
         BuildUi();
         RefreshAudioSourceSelector(null);
         UpdateWindowTitle();
@@ -106,6 +107,7 @@ public sealed class MainForm : Form
 
     private void WireViews()
     {
+        playbackCoordinator.AttachViews();
         cutView.SelectedEntryProvider = () => SelectedEntry;
         cutView.UndoSnapshotRequested += PushUndo;
         cutView.UndoRequested += Undo;
@@ -113,8 +115,6 @@ public sealed class MainForm : Form
         cutView.ProjectDirty += MarkProjectDirty;
         cutView.FilterRefreshRequested += () => ApplyFilter();
         cutView.AudioSourceListRefreshRequested += () => listView.RefreshAudioSourceList(activeAudioPath);
-        cutView.ClipGenerationRequested += RequestPhonemeClipGenerationAsync;
-        cutView.PlayRequested += PlaySelection;
         cutView.StatusRefreshRequested += UpdateStatus;
         cutView.StatusMessage += message => SetStatus(message);
         cutView.NavBadgeRefreshRequested += UpdateNavWavBadge;
@@ -144,26 +144,9 @@ public sealed class MainForm : Form
         };
 
         listView.IsActivePageProvider = () => activePageIndex == 2;
-        listView.PlaybackStateProvider = () => (playback.ListPlaybackPath, playback.CurrentPositionSeconds);
+        listView.PlaybackStateProvider = () => playbackCoordinator.State;
         listView.AudioLoadRequested += (path, afterLoad) => LoadAudioSource(path, afterLoad);
         listView.AudioLoadWithWaveRequested += (path, preloadedWave, afterLoad) => LoadAudioSource(path, preloadedWave, afterLoad);
-        listView.PlaySourceRequested += (source, startSeconds) => PlaySelectedAudioListSource(source, startSeconds);
-        listView.StopPlaybackRequested += StopPlayback;
-        listView.SeekRequested += SeekAudioListPlayback;
-        listView.PlayButtonClicked += () =>
-        {
-            if (playback.ListPlaybackPath is not null && playback.IsPlaying)
-                StopPlayback();
-            else
-                PlaySelectedAudioListSource();
-        };
-        listView.EscapePressed += () =>
-        {
-            if (playback.IsPlaying)
-                StopPlayback();
-            else
-                listView.FocusFolderTree();
-        };
         listView.UndoSnapshotRequested += PushUndo;
         listView.StatusMessage += message => SetStatus(message);
         listView.RegisterFolderRequested += () => RunObserved(RegisterAudioFolderAsync);
@@ -218,7 +201,7 @@ public sealed class MainForm : Form
             DeleteSelected: DeleteSelected,
             OpenSettings: OpenSettingsDialog,
             OpenCharacterAnalytics: OpenCharacterAnalyticsDialog,
-            CleanupClipCache: CleanupClipCacheNow,
+            CleanupClipCache: playbackCoordinator.CleanupClipCacheNow,
             ShowUsageHelp: ShowUsageHelp,
             OpenIssuesPage: OpenIssuesPage,
             ShowAbout: ShowAboutDialog));
@@ -322,7 +305,7 @@ public sealed class MainForm : Form
             project.AudioFolders.Add(root);
             isDirty = true;
         }
-        ConfigureAudioFolderWatchers();
+        playbackCoordinator.ConfigureFolderWatchers();
         listView.RefreshAudioFolderTree(root);
         listView.RefreshAudioSourceList(activeAudioPath);
         await ScanAudioFoldersAsync([root]);
@@ -337,14 +320,6 @@ public sealed class MainForm : Form
         }
 
         await ScanAudioFoldersAsync(project.AudioFolders.ToArray());
-    }
-
-    private void CancelAudioFolderScan() => libraryWatcher.CancelScan();
-
-    private void ConfigureAudioFolderWatchers()
-    {
-        foreach (var error in libraryWatcher.Configure(project.AudioFolders))
-            SetStatus(error);
     }
 
     private void RunObserved(Func<Task> operation)
@@ -390,12 +365,12 @@ public sealed class MainForm : Form
     private async Task ScanAudioFoldersAsync(IReadOnlyList<string> folders)
     {
         var scanProject = project;
-        var cancellation = libraryWatcher.BeginScan();
+        var cancellation = playbackCoordinator.BeginFolderScan();
         SetStatus("素材フォルダーをスキャンしています…");
 
         try
         {
-            var results = await libraryWatcher.ScanAsync(folders, cancellation.Token);
+            var results = await playbackCoordinator.ScanFoldersAsync(folders, cancellation.Token);
 
             if (cancellation.IsCancellationRequested || !ReferenceEquals(scanProject, project) || IsDisposed)
                 return;
@@ -467,13 +442,13 @@ public sealed class MainForm : Form
         }
         catch (OperationCanceledException)
         {
-            if (libraryWatcher.IsCurrentScan(cancellation)
+            if (playbackCoordinator.IsCurrentFolderScan(cancellation)
                 && ReferenceEquals(scanProject, project) && !IsDisposed)
                 SetStatus("素材フォルダーのスキャンをキャンセルしました。");
         }
         finally
         {
-            libraryWatcher.EndScan(cancellation);
+            playbackCoordinator.EndFolderScan(cancellation);
         }
     }
 
@@ -522,7 +497,7 @@ public sealed class MainForm : Form
 
         if (foldersToScan.Count > 0)
         {
-            ConfigureAudioFolderWatchers();
+            playbackCoordinator.ConfigureFolderWatchers();
             listView.RefreshAudioFolderTree(lastAddedFolder);
             listView.RefreshAudioSourceList(lastLoadedFile ?? activeAudioPath);
             await ScanAudioFoldersAsync(foldersToScan);
@@ -616,7 +591,7 @@ public sealed class MainForm : Form
         RegisterOrUpdateAudioSource(fullPath, loadedWave);
 
         listView.CancelAudioPitchPreview();
-        StopPlayback();
+        playbackCoordinator.Stop();
         wave = loadedWave;
         activeAudioPath = fullPath;
         selectedPhonemeId = null;
@@ -637,19 +612,19 @@ public sealed class MainForm : Form
         if (!ConfirmSaveChanges())
             return;
 
-        CancelAudioFolderScan();
-        CancelClipGeneration();
+        playbackCoordinator.CancelFolderScan();
+        playbackCoordinator.CancelClipGeneration();
         CancelPendingAudioLoad();
-        StopPlayback();
+        playbackCoordinator.Stop();
         listView.CancelAudioPitchPreview();
         project = new OnsoProject();
-        ConfigureAudioFolderWatchers();
+        playbackCoordinator.ConfigureFolderWatchers();
         projectPath = null;
         activeAudioPath = null;
         selectedPhonemeId = null;
         wave = null;
         editHistory.Clear();
-        clipService.Clear();
+        playbackCoordinator.ClearClipCache();
         listView.ResetPreviewedPath();
         candidateEntries = null;
         SetActiveLyricSequence(null);
@@ -682,7 +657,7 @@ public sealed class MainForm : Form
             workArea.ResumeLayout(performLayout: true);
         }
 
-        RefreshPlaybackPositionForPage(index);
+        playbackCoordinator.RefreshPlaybackPositionForPage(index);
 
         if (index == 0 && audioTimelineDirty)
         {
@@ -706,169 +681,12 @@ public sealed class MainForm : Form
         audioListNavButton.BackColor = activePageIndex == 2 ? UiTheme.NavActiveButton : UiTheme.NavInactiveButton;
     }
 
-    private string? GetNavDragFilePath()
-    {
-        var entry = SelectedEntry;
-        if (entry is not null)
-        {
-            if (clipService.TryGetCachedClip(entry.Id) is { } cachedClipPath)
-                return cachedClipPath;
-            if (!string.IsNullOrWhiteSpace(entry.ExportedAudioPath) && File.Exists(entry.ExportedAudioPath))
-                return entry.ExportedAudioPath;
-        }
-        if (!string.IsNullOrWhiteSpace(activeAudioPath) && File.Exists(activeAudioPath))
-            return activeAudioPath;
-        return null;
-    }
-
-    private PhonemeClipSnapshot BuildClipSnapshot(PhonemeEntry entry)
-    {
-        var sequenceIndex = GetPhonemeSequenceIndex(entry);
-        var outputRoot = appSettings.ResolveWaveOutputDirectory();
-        var projectFolder = appSettings.OrganizeClipsByProject ? GetActiveProjectFolderName() : null;
-        var sourceInfo = project.AudioSources.FirstOrDefault(s => SameAudioPath(s.ResolvedPath, entry.SourceAudioPath));
-        var duration = sourceInfo?.DurationSeconds
-            ?? (SameAudioPath(entry.SourceAudioPath, activeAudioPath) ? wave?.DurationSeconds : null);
-        var request = new PhonemeClipRequest(
-            entry.SourceAudioPath,
-            entry.StartSeconds,
-            entry.EndSeconds,
-            entry.FileName,
-            entry.Pronunciation,
-            entry.Label,
-            WaveformTimelineLayout.FormatNoteName(entry));
-        var signature = $"{entry.SourceAudioPath}|{entry.StartSeconds:R}|{entry.EndSeconds:R}|{appSettings.ClipMarginMilliseconds}|{outputRoot}|{projectFolder}|{sequenceIndex}";
-        return new PhonemeClipSnapshot(
-            entry.Id,
-            request,
-            sequenceIndex,
-            duration,
-            outputRoot,
-            projectFolder,
-            appSettings.ClipMarginMilliseconds,
-            signature,
-            entry.ExportedAudioPath);
-    }
-
-    private void RequestPhonemeClipGenerationAsync(PhonemeEntry entry)
-    {
-        if (!appSettings.AutoGeneratePhonemeWav)
-            return;
-
-        var snapshot = BuildClipSnapshot(entry);
-        clipGenerationCancellation?.Cancel();
-        clipGenerationCancellation?.Dispose();
-        clipGenerationCancellation = new CancellationTokenSource();
-        var token = clipGenerationCancellation.Token;
-
-        _ = RunClipGenerationAsync(snapshot, project, token);
-    }
-
-    private async Task RunClipGenerationAsync(
-        PhonemeClipSnapshot snapshot,
-        OnsoProject capturedProject,
-        CancellationToken token)
-    {
-        try
-        {
-            token.ThrowIfCancellationRequested();
-            var result = await clipService.GenerateAsync(snapshot, token);
-            if (token.IsCancellationRequested)
-                return;
-
-            if (result.ErrorMessage is not null)
-            {
-                PostToUi(() => SetStatus($"音素WAVの自動生成をスキップしました: {result.ErrorMessage}"));
-                return;
-            }
-
-            if (result.ClipPath is null)
-                return;
-
-            PostToUi(() => ApplyGeneratedClip(capturedProject, snapshot, result));
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            PostToUi(() => SetStatus(ErrorReporting.StatusText("音素WAVの自動生成をスキップしました", ex)));
-        }
-    }
-
-    private void ApplyGeneratedClip(OnsoProject capturedProject, PhonemeClipSnapshot snapshot, PhonemeClipResult result)
-    {
-        if (result.ClipPath is null || !ReferenceEquals(capturedProject, project))
-            return;
-
-        var entry = project.Phonemes.FirstOrDefault(candidate => candidate.Id == snapshot.EntryId);
-        if (entry is null)
-            return;
-
-        if (!string.Equals(BuildClipSnapshot(entry).Signature, snapshot.Signature, StringComparison.Ordinal))
-        {
-            RequestPhonemeClipGenerationAsync(entry);
-            return;
-        }
-
-        entry.ExportedAudioPath = result.ClipPath;
-        isDirty = true;
-        UpdateWindowTitle();
-        if (!string.IsNullOrWhiteSpace(result.PreviousClipPath)
-            && !string.Equals(Path.GetFullPath(result.PreviousClipPath), Path.GetFullPath(result.ClipPath), StringComparison.OrdinalIgnoreCase))
-        {
-            CleanupOldClipSafely(result.PreviousClipPath, snapshot.OutputRoot);
-        }
-
-        if (selectedPhonemeId == entry.Id)
-            UpdateNavWavBadge();
-    }
-
-    private void EnsureClipForDrag(PhonemeEntry entry)
-    {
-        if (!appSettings.AutoGeneratePhonemeWav)
-            return;
-
-        var snapshot = BuildClipSnapshot(entry);
-        var result = clipService.GenerateSynchronously(snapshot);
-        if (result is null)
-            return;
-
-        if (result.ErrorMessage is not null)
-        {
-            SetStatus($"音素WAVの自動生成をスキップしました: {result.ErrorMessage}");
-            return;
-        }
-
-        ApplyGeneratedClip(project, snapshot, result);
-    }
-
-    private void CancelClipGeneration()
-    {
-        clipGenerationCancellation?.Cancel();
-        clipGenerationCancellation?.Dispose();
-        clipGenerationCancellation = null;
-    }
-
-    private int GetPhonemeSequenceIndex(PhonemeEntry entry) => session.GetPhonemeSequenceIndex(entry);
-
-    private string GetActiveProjectFolderName()
-    {
-        if (!string.IsNullOrWhiteSpace(project.Name))
-            return project.Name;
-        if (!string.IsNullOrWhiteSpace(projectPath))
-            return Path.GetFileNameWithoutExtension(projectPath);
-        if (!string.IsNullOrWhiteSpace(project.NativeSourceJsonPath))
-            return Path.GetFileNameWithoutExtension(project.NativeSourceJsonPath);
-        return "default";
-    }
-
     private void UpdateNavWavBadge()
     {
         navWaveImage ??= CreateNavWaveImage(enabled: true);
         navWaveImageDisabled ??= CreateNavWaveImage(enabled: false);
 
-        var path = GetNavDragFilePath();
+        var path = playbackCoordinator.GetNavDragFilePath();
         if (string.IsNullOrWhiteSpace(path))
         {
             if (!ReferenceEquals(navIcon.Image, navWaveImageDisabled))
@@ -928,7 +746,7 @@ public sealed class MainForm : Form
             return;
 
         navDragStart = e.Location;
-        navDragPending = GetNavDragFilePath() is not null;
+        navDragPending = playbackCoordinator.GetNavDragFilePath() is not null;
     }
 
     private void OnNavIconMouseMove(object? sender, MouseEventArgs e)
@@ -943,8 +761,8 @@ public sealed class MainForm : Form
         navDragPending = false;
         var draggedEntry = SelectedEntry;
         if (draggedEntry is not null)
-            EnsureClipForDrag(draggedEntry);
-        var path = GetNavDragFilePath();
+            playbackCoordinator.EnsureClipForDrag(draggedEntry);
+        var path = playbackCoordinator.GetNavDragFilePath();
         if (path is null)
             return;
 
@@ -986,9 +804,9 @@ public sealed class MainForm : Form
         cutView.LoadPhonemeEntry(entry, scrollToPhoneme: true, afterSelectionApplied: () =>
         {
             if (activePageIndex == 1 && appSettings.AutoPlayOnTableSelect)
-                PlaySelection();
+                playbackCoordinator.PlaySelection();
         });
-        RequestPhonemeClipGenerationAsync(entry);
+        playbackCoordinator.RequestClipGeneration(entry);
         UpdateNavWavBadge();
     }
 
@@ -1020,7 +838,7 @@ public sealed class MainForm : Form
         entry.UseCount = cutView.UseCountValue;
         entry.SourceAudioPath = activeAudioPath ?? entry.SourceAudioPath;
         entry.FileName = activeAudioPath is null ? entry.FileName : Path.GetFileNameWithoutExtension(activeAudioPath);
-        RequestPhonemeClipGenerationAsync(entry);
+        playbackCoordinator.RequestClipGeneration(entry);
         MarkProjectDirty();
         candidateEntries = null;
         ApplyFilter();
@@ -1037,8 +855,8 @@ public sealed class MainForm : Form
         var oldClipPath = entry.ExportedAudioPath;
         project.Phonemes.Remove(entry);
         project.LyricAssignments.RemoveAll(assignment => assignment.PhonemeEntryId == entry.Id);
-        clipService.Remove(entry.Id);
-        CleanupOldClipSafely(oldClipPath, appSettings.ResolveWaveOutputDirectory());
+        playbackCoordinator.RemoveCachedClip(entry.Id);
+        playbackCoordinator.CleanupOldClipSafely(oldClipPath, appSettings.ResolveWaveOutputDirectory());
         if (selectedPhonemeId == entry.Id)
             selectedPhonemeId = null;
         candidateEntries = null;
@@ -1218,20 +1036,20 @@ public sealed class MainForm : Form
         var loaded = loadResult.Project;
         var audioPath = loaded.AudioFilePath ?? string.Empty;
 
-        CancelAudioFolderScan();
-        CancelClipGeneration();
+        playbackCoordinator.CancelFolderScan();
+        playbackCoordinator.CancelClipGeneration();
         CancelPendingAudioLoad();
-        StopPlayback();
+        playbackCoordinator.Stop();
         listView.CancelAudioPitchPreview();
         project = loaded;
         session.MarkAutoSaveSatisfied();
         listView.SetRelinkCandidateCounts(null);
-        ConfigureAudioFolderWatchers();
+        playbackCoordinator.ConfigureFolderWatchers();
         projectPath = loadResult.ImportedFromNativeJson ? null : Path.GetFullPath(fileName);
         if (projectPath is not null)
             RememberRecentProject(projectPath);
         editHistory.Clear();
-        clipService.Clear();
+        playbackCoordinator.ClearClipCache();
         listView.ResetPreviewedPath();
         candidateEntries = null;
         selectedPhonemeId = null;
@@ -1328,16 +1146,16 @@ public sealed class MainForm : Form
         if (!ConfirmSaveChanges())
             return;
 
-        CancelAudioFolderScan();
-        CancelClipGeneration();
+        playbackCoordinator.CancelFolderScan();
+        playbackCoordinator.CancelClipGeneration();
         CancelPendingAudioLoad();
-        StopPlayback();
+        playbackCoordinator.Stop();
         listView.CancelAudioPitchPreview();
         project = imported;
-        ConfigureAudioFolderWatchers();
+        playbackCoordinator.ConfigureFolderWatchers();
         projectPath = null;
         editHistory.Clear();
-        clipService.Clear();
+        playbackCoordinator.ClearClipCache();
         listView.ResetPreviewedPath();
         candidateEntries = null;
         selectedPhonemeId = null;
@@ -1468,7 +1286,7 @@ public sealed class MainForm : Form
             ProjectFileStore.Save(fullTargetPath, json);
             projectPath = fullTargetPath;
             RememberRecentProject(fullTargetPath);
-            CleanupProjectStaleClipsSafely();
+            playbackCoordinator.CleanupProjectStaleClipsSafely();
             session.MarkAutoSaveSatisfied();
             isDirty = false;
             UpdateWindowTitle();
@@ -1521,7 +1339,7 @@ public sealed class MainForm : Form
         appSettings = dialog.ResultSettings;
         AppSettingsStore.Save(appSettings);
         lyricView.SetAutoPlayChecked(appSettings.AutoPlayOnTableSelect);
-        clipService.Clear();
+        playbackCoordinator.ClearClipCache();
         lyricUnits = JapaneseMoraParser.Parse(activeLyrics, appSettings.RegisterAllCharacters).ToList();
         lyricIndex = session.FindNextUnassignedLyricPosition();
         cutView.UpdateLyricProgress();
@@ -1674,26 +1492,25 @@ public sealed class MainForm : Form
         }
 
         SaveWindowState();
-        CancelAudioFolderScan();
+        playbackCoordinator.CancelFolderScan();
         CancelPendingAudioLoad();
-        libraryWatcher.StopWatching();
-        StopPlayback();
+        playbackCoordinator.StopFolderWatching();
+        playbackCoordinator.Stop();
         listView.CancelAudioPitchPreview();
-        CancelClipGeneration();
+        playbackCoordinator.CancelClipGeneration();
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            CancelAudioFolderScan();
+            playbackCoordinator.CancelFolderScan();
             CancelPendingAudioLoad();
-            libraryWatcher.Dispose();
-            StopPlayback();
+            playbackCoordinator.DisposeFolderWatcher();
+            playbackCoordinator.Stop();
             listView.CancelAudioPitchPreview();
-            CancelClipGeneration();
-            clipService.Dispose();
-            playback.Dispose();
+            playbackCoordinator.CancelClipGeneration();
+            playbackCoordinator.DisposePlaybackAndClips();
             uiToolTip.Dispose();
             navWaveImage?.Dispose();
             navWaveImageDisabled?.Dispose();
@@ -1736,26 +1553,6 @@ public sealed class MainForm : Form
                 : "音源を選択してください"
             : $"選択範囲: {cutView.SelectionStart:0.000}s - {cutView.SelectionEnd:0.000}s / {wave.DurationSeconds:0.000}s");
         UpdateWindowTitle();
-    }
-
-    private void PlaySelection()
-    {
-        var sourcePath = activeAudioPath ?? project.AudioFilePath;
-        if (sourcePath is null || !File.Exists(sourcePath) || cutView.SelectionEnd <= cutView.SelectionStart)
-        {
-            SetStatus("再生する音声ファイルまたは範囲を選択してください。");
-            return;
-        }
-
-        try
-        {
-            playback.PlayRange(sourcePath, cutView.SelectionStart, cutView.SelectionEnd);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or COMException)
-        {
-            StopPlayback();
-            ErrorReporting.ShowError(this, "音声を再生できませんでした", ex, "再生エラー");
-        }
     }
 
     private sealed record AudioLoadResult(bool Success, bool FileMissing, string? ErrorMessage, bool Stale);
@@ -1813,8 +1610,7 @@ public sealed class MainForm : Form
             selectedListPaths = [fullPath];
 
         listView.CancelAudioPitchPreview();
-        if (!SameAudioPath(playback.ListPlaybackPath, fullPath))
-            StopPlayback();
+        playbackCoordinator.StopIfDifferent(fullPath);
         listView.ResetPreviewedPath();
         activeAudioPath = fullPath;
         SetActiveLyricSequence(fullPath);
@@ -1939,177 +1735,6 @@ public sealed class MainForm : Form
         return string.IsNullOrWhiteSpace(sanitized) ? "phoneme" : sanitized;
     }
 
-    private void PlaySelectedAudioListSource(AudioSourceInfo? explicitSource = null, double startSeconds = 0.0)
-    {
-        var source = explicitSource
-            ?? listView.SelectedItemSource
-            ?? listView.SelectedLibrarySource;
-        var sourcePath = source is null
-            ? null
-            : string.IsNullOrWhiteSpace(source.ResolvedPath) ? source.OriginalPath : source.ResolvedPath;
-        if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
-        {
-            SetStatus("再生できる音源を選択してください。");
-            return;
-        }
-
-        try
-        {
-            var clampedStart = playback.PlayListSource(sourcePath, startSeconds);
-            listView.SetPlayButtonPlaying(true);
-            if (SameAudioPath(sourcePath, activeAudioPath) || SameAudioPath(sourcePath, listView.SelectedLibrarySource?.ResolvedPath))
-                listView.SetPitchPlaybackPosition(clampedStart);
-            SetStatus($"再生中: {Path.GetFileName(sourcePath)}");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or COMException)
-        {
-            StopPlayback();
-            ErrorReporting.ShowError(this, "音声を再生できませんでした", ex, "再生エラー");
-        }
-    }
-
-    private void SeekAudioListPlayback(double targetSeconds)
-    {
-        var source = listView.SelectedLibrarySource
-            ?? listView.SelectedItemSource;
-        var sourcePath = source is null
-            ? activeAudioPath
-            : string.IsNullOrWhiteSpace(source.ResolvedPath) ? source.OriginalPath : source.ResolvedPath;
-        if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
-            return;
-
-        if (playback.TrySeekListSource(sourcePath, targetSeconds, out var clamped))
-        {
-            listView.SetPitchPlaybackPosition(clamped);
-            return;
-        }
-
-        PlaySelectedAudioListSource(source, targetSeconds);
-    }
-
-    private void CleanupOldClipSafely(string? clipPath, string outputRoot)
-    {
-        if (string.IsNullOrWhiteSpace(clipPath))
-            return;
-
-        try
-        {
-            var protectedPaths = project.Phonemes
-                .Select(entry => entry.ExportedAudioPath)
-                .Concat(project.AudioSources.SelectMany(s => new[] { s.ResolvedPath, s.OriginalPath }));
-            PhonemeClipGenerator.DeleteClipIfManaged(clipPath, outputRoot, protectedPaths);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            SetStatus(ErrorReporting.StatusText("古い切り出しWAVの削除をスキップしました", ex));
-        }
-    }
-
-    private void CleanupProjectStaleClipsSafely()
-    {
-        if (!appSettings.OrganizeClipsByProject)
-            return;
-
-        try
-        {
-            PhonemeClipGenerator.CleanupStaleProjectClips(
-                appSettings.ResolveWaveOutputDirectory(),
-                GetActiveProjectFolderName(),
-                project.Phonemes,
-                project.AudioSources.SelectMany(s => new[] { s.ResolvedPath, s.OriginalPath }));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            SetStatus(ErrorReporting.StatusText("切り出しWAVキャッシュの整理をスキップしました", ex));
-        }
-    }
-
-    private void CleanupClipCacheNow()
-    {
-        if (!appSettings.OrganizeClipsByProject)
-        {
-            SetStatus("他プロジェクトとの混在を防ぐため、「プロジェクトごとにフォルダーを分ける」が有効な場合のみ自動一括整理を実行します。");
-            return;
-        }
-
-        try
-        {
-            var removed = PhonemeClipGenerator.CleanupStaleProjectClips(
-                appSettings.ResolveWaveOutputDirectory(),
-                GetActiveProjectFolderName(),
-                project.Phonemes,
-                project.AudioSources.SelectMany(s => new[] { s.ResolvedPath, s.OriginalPath }));
-            clipService.Clear();
-            SetStatus($"不要な切り出しWAVキャッシュを {removed} 件削除しました。");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            ErrorReporting.ShowError(this, "切り出しWAVキャッシュの整理に失敗しました", ex, "整理エラー", MessageBoxIcon.Warning);
-        }
-    }
-
-    private void StopPlayback()
-    {
-        playback.Stop();
-        listView.SetPlayButtonPlaying(false);
-        cutView.SetWaveformPlaybackPosition(null);
-        listView.SetPitchPlaybackPosition(null);
-    }
-
-    private void OnPlaybackPositionChanged(double currentSeconds)
-    {
-        if (activePageIndex == 0
-            && (playback.ListPlaybackPath is null || SameAudioPath(playback.ListPlaybackPath, activeAudioPath)))
-            cutView.SetWaveformPlaybackPosition(currentSeconds);
-        if (activePageIndex == 2
-            && playback.ListPlaybackPath is not null
-            && (SameAudioPath(playback.ListPlaybackPath, activeAudioPath)
-                || SameAudioPath(playback.ListPlaybackPath, listView.SelectedLibrarySource?.ResolvedPath)))
-        {
-            listView.SetPitchPlaybackPosition(currentSeconds);
-        }
-    }
-
-    private void RefreshPlaybackPositionForPage(int pageIndex)
-    {
-        if (playback.CurrentPositionSeconds is not { } currentSeconds)
-            return;
-
-        if (pageIndex == 0
-            && (playback.ListPlaybackPath is null || SameAudioPath(playback.ListPlaybackPath, activeAudioPath)))
-        {
-            cutView.SetWaveformPlaybackPosition(currentSeconds);
-        }
-        else if (pageIndex == 2
-            && playback.ListPlaybackPath is not null
-            && (SameAudioPath(playback.ListPlaybackPath, activeAudioPath)
-                || SameAudioPath(playback.ListPlaybackPath, listView.SelectedLibrarySource?.ResolvedPath)))
-        {
-            listView.SetPitchPlaybackPosition(currentSeconds);
-        }
-    }
-
-    private void OnPlaybackEnded()
-    {
-        if (playback.ListPlaybackPath is not null)
-        {
-            if (listView.ContinuousChecked)
-            {
-                listView.AdvanceAudioListPlayback(wrapAround: listView.LoopChecked);
-                return;
-            }
-
-            if (listView.LoopChecked)
-            {
-                playback.RestartListPlayback();
-                listView.SetPitchPlaybackPosition(0);
-                return;
-            }
-        }
-
-        StopPlayback();
-    }
-
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
         var textInputFocused = IsTextInputFocused();
@@ -2136,15 +1761,15 @@ public sealed class MainForm : Form
         else if (e.KeyCode == Keys.Space && !textInputFocused)
         {
             e.Handled = true;
-            if (playback.IsPlaying)
-                StopPlayback();
+            if (playbackCoordinator.IsPlaying)
+                playbackCoordinator.Stop();
             else if (activePageIndex == 2)
-                PlaySelectedAudioListSource();
+                playbackCoordinator.PlayListSource();
             else
-                PlaySelection();
+                playbackCoordinator.PlaySelection();
         }
         else if (e.KeyCode == Keys.Escape)
-            StopPlayback();
+            playbackCoordinator.Stop();
     }
 
     private void OnKeyUp(object? sender, KeyEventArgs e)
