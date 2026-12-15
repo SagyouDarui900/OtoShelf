@@ -27,7 +27,6 @@ public sealed class SettingsDialog : Form
         Text = "設定";
         UiControlHelpers.ApplyAppIcon(this);
         Width = 540;
-        Height = 620;
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -36,19 +35,27 @@ public sealed class SettingsDialog : Form
         ForeColor = UiTheme.TextPrimary;
         Font = UiTheme.CreateFont();
 
-        var layout = new TableLayoutPanel
+        // グループ領域はスクロールパネルへ入れ、ボタン行はその外（下端）に固定する。
+        // 高さは内容に合わせて決め、上限を超える分はグループ領域だけがスクロールする。
+        var scrollPanel = new Panel
         {
             Dock = DockStyle.Fill,
+            AutoScroll = true,
+            BackColor = UiTheme.AppBackground
+        };
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
-            RowCount = 5,
-            Padding = new Padding(12),
+            RowCount = 3,
+            Padding = new Padding(12, 12, 12, 4),
             BackColor = UiTheme.AppBackground
         };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         layout.Controls.Add(CreateGroup("全般 / 音素登録", autoSaveBox, allCharsBox), 0, 0);
         layout.Controls.Add(CreateGroup("表 / 検索", gridFirstOpenBox, singleConsonantBox, writeAllDataBox, autoPlayTableBox), 0, 1);
@@ -152,18 +159,21 @@ public sealed class SettingsDialog : Form
         outputLayout.Controls.Add(uiFontSizeBox, 1, 7);
         outputGroup.Controls.Add(outputLayout);
         layout.Controls.Add(outputGroup, 0, 2);
+        scrollPanel.Controls.Add(layout);
 
         var buttons = new FlowLayoutPanel
         {
             Dock = DockStyle.Bottom,
             FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true,
-            Padding = new Padding(0, 8, 0, 0)
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(12, 8, 12, 12),
+            BackColor = UiTheme.AppBackground
         };
         var cancelButton = CreateStyledButton("キャンセル");
         cancelButton.DialogResult = DialogResult.Cancel;
-        var okButton = CreateStyledButton("OK", primary: true);
-        okButton.Click += (_, _) =>
+        var saveButton = CreateStyledButton("保存", primary: true);
+        saveButton.Click += (_, _) =>
         {
             ApplyFromControls();
             DialogResult = DialogResult.OK;
@@ -172,14 +182,33 @@ public sealed class SettingsDialog : Form
         var resetButton = CreateStyledButton("初期化");
         resetButton.Click += (_, _) => LoadFromSettings(new AppSettings());
         buttons.Controls.Add(cancelButton);
-        buttons.Controls.Add(okButton);
+        buttons.Controls.Add(saveButton);
         buttons.Controls.Add(resetButton);
-        layout.Controls.Add(buttons, 0, 4);
 
-        Controls.Add(layout);
-        AcceptButton = okButton;
+        Controls.Add(scrollPanel);
+        Controls.Add(buttons);
+        AcceptButton = saveButton;
         CancelButton = cancelButton;
         LoadFromSettings(ResultSettings);
+        AdjustHeightToContent(layout, buttons);
+    }
+
+    /// <summary>
+    /// 内容の高さに合わせてダイアログのクライアント高さを決める。
+    /// 内容とボタン行の合計が上限を超える場合は上限で止め、超過分はグループ領域のスクロールで見る。
+    /// </summary>
+    internal static int ComputeClientHeight(int contentHeight, int buttonRowHeight, int maxClientHeight) =>
+        Math.Min(contentHeight + buttonRowHeight, maxClientHeight);
+
+    private void AdjustHeightToContent(Control content, Control buttonRow)
+    {
+        var contentHeight = content.GetPreferredSize(new Size(ClientSize.Width, 0)).Height;
+        var buttonRowHeight = buttonRow.GetPreferredSize(new Size(ClientSize.Width, 0)).Height;
+        var chromeHeight = Height - ClientSize.Height;
+        var workingArea = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 800);
+        // 作業領域に収まるよう上下に余白を残し、ボタン行だけは下回らない上限にする。
+        var maxClientHeight = Math.Max(buttonRowHeight, workingArea.Height - chromeHeight - 40);
+        ClientSize = new Size(ClientSize.Width, ComputeClientHeight(contentHeight, buttonRowHeight, maxClientHeight));
     }
 
     public AppSettings ResultSettings { get; private set; }
