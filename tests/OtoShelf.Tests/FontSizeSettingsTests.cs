@@ -121,7 +121,7 @@ public sealed class FontSizeSettingsTests
     [InlineData(15, 46)] // 既定フォント高さでは従来の46
     [InlineData(19, 50)]
     [InlineData(23, 54)]
-    [InlineData(5, 30)] // 下限30で止まる
+    [InlineData(5, 36)] // 5+31。下限30はフォント高さが負の場合のみ効く
     public void GridRowHeightFollowsFontHeight(int fontHeight, int expected) =>
         Assert.Equal(expected, LyricTableView.ComputeGridRowHeight(fontHeight));
 

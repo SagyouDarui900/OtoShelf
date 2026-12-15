@@ -212,7 +212,7 @@ public sealed class SplitterLayoutTests
         RunSta(() =>
         {
             var session = new ProjectSession { Settings = new AppSettings() };
-            using var host = new Form { ClientSize = new Size(1285, 700) };
+            using var host = new Form { AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(1285, 700) };
             using var view = new AudioListView(session);
             host.Controls.Add(view);
             host.CreateControl();
@@ -288,7 +288,7 @@ public sealed class SplitterLayoutTests
         RunSta(() =>
         {
             var session = new ProjectSession { Settings = new AppSettings() };
-            using var host = new Form { ClientSize = new Size(1285, 700) };
+            using var host = new Form { AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(1285, 700) };
             using var view = new AudioListView(session);
             host.Controls.Add(view);
             host.CreateControl();
@@ -340,7 +340,7 @@ public sealed class SplitterLayoutTests
                     CollapseAudioPreviewPane = true
                 }
             };
-            using var host = new Form { ClientSize = new Size(1285, 700) };
+            using var host = new Form { AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(1285, 700) };
             using var view = new AudioListView(session);
             host.Controls.Add(view);
             host.CreateControl();
