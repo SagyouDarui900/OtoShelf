@@ -1396,7 +1396,10 @@ public sealed class MainForm : Form
         if (Math.Abs(delta) < 0.01f)
             return;
 
-        Font = UiTheme.CreateFont();
+        // フォームの Font を新しい基本サイズへ再代入してから delta を適用すると、
+        // ルートへ delta がもう一度加算され、継承コントロールが二重に拡大・縮小される
+        // （9→14 で19pt、14→9 で6pt）。再代入はせず、delta 適用へ一本化する。
+        // 旧フォントの破棄は ApplyUiFontSizeDelta 側で行われる。
         UiControlHelpers.ApplyUiFontSizeDelta(this, delta);
     }
 
