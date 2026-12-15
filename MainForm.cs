@@ -33,30 +33,11 @@ public sealed class MainForm : Form
     private List<PhonemeEntry>? candidateEntries { get => session.CandidateEntries; set => session.CandidateEntries = value; }
     private bool isInternalFileDrag { get => session.IsInternalFileDrag; set => session.IsInternalFileDrag = value; }
 
-    private readonly PictureBox navIcon = new() { Dock = DockStyle.Top, Height = 82, SizeMode = PictureBoxSizeMode.CenterImage, BackColor = UiTheme.SurfaceElevated, Cursor = Cursors.Hand };
-
-    private Bitmap? navWaveImage;
-    private Bitmap? navWaveImageDisabled;
-
     private MainMenuBuilder? mainMenu;
-
-    private readonly Label navFileLabel = new() { Text = "未選択", Dock = DockStyle.Top, Height = 24, TextAlign = ContentAlignment.MiddleCenter, ForeColor = UiTheme.TextMuted, BackColor = UiTheme.SurfacePanel, Font = UiTheme.CreateFont(-1f), AutoEllipsis = true, Cursor = Cursors.Hand };
-
-    private readonly ToolTip uiToolTip = new();
-
-    private readonly Button cutNavButton = new() { Text = "Audio Cut", Dock = DockStyle.Top, Height = 38, FlatStyle = FlatStyle.Flat, ForeColor = UiTheme.TextPrimary };
-
-    private readonly Button lyricNavButton = new() { Text = "Lyric Table", Dock = DockStyle.Top, Height = 38, FlatStyle = FlatStyle.Flat, ForeColor = UiTheme.TextPrimary };
-
-    private readonly Button audioListNavButton = new() { Text = "Audio List", Dock = DockStyle.Top, Height = 38, FlatStyle = FlatStyle.Flat, ForeColor = UiTheme.TextPrimary };
 
     private readonly Panel workArea = new() { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
 
-    private Panel? navigationPanel;
-
     private Panel? statusPanel;
-
-    private int activePageIndex;
 
     private readonly Label status = new() { AutoSize = true, Text = "プロジェクトを開くか、音源を追加してください（Ctrl+F）" };
 
@@ -64,9 +45,7 @@ public sealed class MainForm : Form
 
     private readonly PlaybackCoordinator playbackCoordinator;
 
-    private Point navDragStart;
-
-    private bool navDragPending;
+    private readonly MainNavigationController navigation;
 
     private bool pendingShiftRegister;
 
@@ -80,7 +59,6 @@ public sealed class MainForm : Form
     public MainForm()
     {
         UiTheme.SetBaseFontSize(appSettings.UiFontSize);
-        navFileLabel.Font = UiTheme.CreateFont(-1f);
         cutView = new AudioCutView(session);
         lyricView = new LyricTableView(session) { Visible = false };
         listView = new AudioListView(session) { Visible = false };
@@ -95,6 +73,39 @@ public sealed class MainForm : Form
             () => SelectedEntry,
             action => UiControlHelpers.PostToUi(this, action),
             () => RunObserved(RescanAudioFoldersAsync));
+        navigation = new MainNavigationController(
+            workArea,
+            cutView,
+            lyricView,
+            listView,
+            new MainNavigationCallbacks(
+                CommitLyricEdit: () => cutView.CommitPendingLyricEdit(),
+                RefreshPlaybackPositionForPage: playbackCoordinator.RefreshPlaybackPositionForPage,
+                RefreshCutPage: () =>
+                {
+                    cutView.RefreshAudioCutTimeline(selectedPhonemeId ?? SelectedEntry?.Id);
+                    cutView.InvalidateWaveform();
+                },
+                RefreshLyricPageIfNeeded: () =>
+                {
+                    if (appSettings.GenerateTableOnTabSwitch && lyricView.PhonemeTableDirty)
+                        lyricView.RefreshPhonemeTable(selectedPhonemeId ?? SelectedEntry?.Id);
+                },
+                RefreshListPageIfNeeded: () =>
+                {
+                    if (!string.Equals(listView.LastPreviewedAudioPath, activeAudioPath ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+                        listView.ShowActiveAudioPitchPreview();
+                },
+                NavDragFilePath: playbackCoordinator.GetNavDragFilePath,
+                SelectedEntry: () => SelectedEntry,
+                EnsureClipForDrag: playbackCoordinator.EnsureClipForDrag,
+                PhonemeExists: entry => project.Phonemes.Contains(entry),
+                PushUndo: PushUndo,
+                SetUseCount: cutView.SetUseCount,
+                MarkProjectDirty: MarkProjectDirty,
+                ApplyFilter: () => ApplyFilter(),
+                SetStatus: SetStatus,
+                SetInternalDrag: value => isInternalFileDrag = value));
         WireViews();
 
         DoubleBuffered = true;
@@ -153,7 +164,7 @@ public sealed class MainForm : Form
             cutView.InvalidateWaveform();
         };
 
-        listView.IsActivePageProvider = () => activePageIndex == 2;
+        listView.IsActivePageProvider = () => navigation.ActivePageIndex == 2;
         listView.PlaybackStateProvider = () => playbackCoordinator.State;
         listView.AudioLoadRequested += (path, afterLoad) => LoadAudioSource(path, afterLoad);
         listView.AudioLoadWithWaveRequested += (path, preloadedWave, afterLoad) => LoadAudioSource(path, preloadedWave, afterLoad);
@@ -169,7 +180,7 @@ public sealed class MainForm : Form
             var sourcePath = string.IsNullOrWhiteSpace(source.ResolvedPath) ? source.OriginalPath : source.ResolvedPath;
             if (!string.IsNullOrWhiteSpace(sourcePath))
                 LoadAudioSource(sourcePath);
-            ShowPage(0);
+            navigation.ShowPage(0);
         };
         listView.LibraryPathsDropped += paths => RunObserved(() => HandleDroppedLibraryPathsAsync(paths));
         listView.CommitLyricEditRequested += () => cutView.CommitPendingLyricEdit();
@@ -183,7 +194,7 @@ public sealed class MainForm : Form
         if (!string.IsNullOrWhiteSpace(sourcePath))
             LoadAudioSource(sourcePath);
 
-        ShowPage(1);
+        navigation.ShowPage(1);
         candidateEntries = null;
         lyricView.ClearFilterInputs();
         selectedPhonemeId = matchedPhoneme.Id;
@@ -220,8 +231,7 @@ public sealed class MainForm : Form
         var menu = mainMenu.Menu;
 
         var content = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
-        var navigation = new Panel { Dock = DockStyle.Left, Width = MainNavigationLayout.ComputeNavDimensions(UiTheme.BaseFontSize).NavWidth, BackColor = UiTheme.NavBackground, Padding = new Padding(8) };
-        navigationPanel = navigation;
+        var navigationPanel = navigation.BuildNavigationPanel();
         var work = workArea;
         work.Controls.Add(listView);
         work.Controls.Add(lyricView);
@@ -232,35 +242,8 @@ public sealed class MainForm : Form
         lyricView.TabIndex = 1;
         listView.TabIndex = 2;
 
-        navIcon.MouseDown += OnNavIconMouseDown;
-        navIcon.MouseMove += OnNavIconMouseMove;
-        navIcon.MouseUp += (_, _) => navDragPending = false;
-        navFileLabel.MouseDown += OnNavIconMouseDown;
-        navFileLabel.MouseMove += OnNavIconMouseMove;
-        navFileLabel.MouseUp += (_, _) => navDragPending = false;
-        lyricNavButton.Click += (_, _) => ShowPage(1);
-        cutNavButton.Click += (_, _) => ShowPage(0);
-        audioListNavButton.Click += (_, _) => ShowPage(2);
-        UiControlHelpers.StyleNavButton(cutNavButton);
-        UiControlHelpers.StyleNavButton(lyricNavButton);
-        UiControlHelpers.StyleNavButton(audioListNavButton);
-        navigation.TabIndex = 0;
-        cutNavButton.TabIndex = 0;
-        lyricNavButton.TabIndex = 1;
-        audioListNavButton.TabIndex = 2;
-        cutNavButton.AccessibleName = "Audio Cut画面";
-        lyricNavButton.AccessibleName = "Lyric Table画面";
-        audioListNavButton.AccessibleName = "Audio List画面";
-        navIcon.AccessibleName = "切り出し音声のドラッグ用アイコン";
-        navIcon.AccessibleDescription = "切り出し済みまたは開いている音声ファイルをDAWへドラッグできます。";
-        navFileLabel.AccessibleName = "選択中の音声ファイル名";
-        navigation.Controls.Add(audioListNavButton);
-        navigation.Controls.Add(lyricNavButton);
-        navigation.Controls.Add(cutNavButton);
-        navigation.Controls.Add(navFileLabel);
-        navigation.Controls.Add(navIcon);
         content.Controls.Add(work);
-        content.Controls.Add(navigation);
+        content.Controls.Add(navigationPanel);
         content.TabIndex = 0;
 
         var statusPanel = new Panel
@@ -280,14 +263,14 @@ public sealed class MainForm : Form
         statusPanel.Controls.Add(status);
         statusPanel.TabIndex = 1;
 
-        ApplyNavDimensions();
+        navigation.ApplyDimensions(statusPanel);
 
         Controls.Add(content);
         Controls.Add(statusPanel);
         Controls.Add(menu);
         MainMenuStrip = menu;
 
-        ShowPage(0);
+        navigation.ShowPage(0);
         UpdateNavWavBadge();
     }
 
@@ -685,162 +668,7 @@ public sealed class MainForm : Form
         SetStatus("新しいキャラクターのプロジェクトを作成しました。音源を追加してください。");
     }
 
-    private void ShowPage(int index)
-    {
-        if (index < 0 || index > 2 || index == activePageIndex)
-            return;
-
-        cutView.CommitPendingLyricEdit();
-        activePageIndex = index;
-        UpdateNavigationButtons();
-
-        workArea.SuspendLayout();
-        try
-        {
-            cutView.Visible = index == 0;
-            lyricView.Visible = index == 1;
-            listView.Visible = index == 2;
-        }
-        finally
-        {
-            workArea.ResumeLayout(performLayout: true);
-        }
-
-        playbackCoordinator.RefreshPlaybackPositionForPage(index);
-
-        if (index == 0)
-        {
-            // 表示のたびにタイムラインを再構築し、再描画する。非表示中の変更と、
-            // 非表示中にレイアウトが空のまま確定した場合の両方へ対応する。
-            cutView.RefreshAudioCutTimeline(selectedPhonemeId ?? SelectedEntry?.Id);
-            cutView.InvalidateWaveform();
-        }
-        else if (index == 1 && appSettings.GenerateTableOnTabSwitch && lyricView.PhonemeTableDirty)
-        {
-            lyricView.RefreshPhonemeTable(selectedPhonemeId ?? SelectedEntry?.Id);
-        }
-        else if (index == 2 && !string.Equals(listView.LastPreviewedAudioPath, activeAudioPath ?? string.Empty, StringComparison.OrdinalIgnoreCase))
-        {
-            listView.ShowActiveAudioPitchPreview();
-        }
-    }
-
-    private void UpdateNavigationButtons()
-    {
-        UiControlHelpers.SetNavButtonActive(cutNavButton, activePageIndex == 0);
-        UiControlHelpers.SetNavButtonActive(lyricNavButton, activePageIndex == 1);
-        UiControlHelpers.SetNavButtonActive(audioListNavButton, activePageIndex == 2);
-    }
-
-    private void UpdateNavWavBadge()
-    {
-        navWaveImage ??= NavWaveImageFactory.Create(enabled: true);
-        navWaveImageDisabled ??= NavWaveImageFactory.Create(enabled: false);
-
-        var path = playbackCoordinator.GetNavDragFilePath();
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            if (!ReferenceEquals(navIcon.Image, navWaveImageDisabled))
-                navIcon.Image = navWaveImageDisabled;
-            if (!string.Equals(navFileLabel.Text, "未選択", StringComparison.Ordinal))
-                navFileLabel.Text = "未選択";
-            uiToolTip.SetToolTip(navIcon, "切り出し済みまたは開いている音声をDAWへドラッグできます");
-            uiToolTip.SetToolTip(navFileLabel, string.Empty);
-            return;
-        }
-
-        var fileName = Path.GetFileName(path);
-        if (!ReferenceEquals(navIcon.Image, navWaveImage))
-            navIcon.Image = navWaveImage;
-        if (!string.Equals(navFileLabel.Text, fileName, StringComparison.Ordinal))
-            navFileLabel.Text = fileName;
-        var tip = $"DAWへドラッグ＆ドロップ: {fileName}";
-        uiToolTip.SetToolTip(navIcon, tip);
-        uiToolTip.SetToolTip(navFileLabel, tip);
-    }
-
-    private void ApplyNavDimensions()
-    {
-        var dimensions = MainNavigationLayout.ComputeNavDimensions(UiTheme.BaseFontSize);
-        if (navigationPanel is not null)
-            navigationPanel.Width = dimensions.NavWidth;
-        cutNavButton.Height = dimensions.NavButtonHeight;
-        lyricNavButton.Height = dimensions.NavButtonHeight;
-        audioListNavButton.Height = dimensions.NavButtonHeight;
-        navFileLabel.Height = dimensions.NavFileLabelHeight;
-        if (statusPanel is not null)
-            statusPanel.Height = dimensions.StatusBarHeight;
-
-        // アイコン領域は、再生成されるビットマップが収まる高さにする。
-        var layout = MainNavigationLayout.ComputeNavWaveImageLayout(UiTheme.BaseFontSize, NavWaveImageFactory.MeasureTextHeight());
-        navIcon.Height = Math.Max(
-            dimensions.NavIconHeight,
-            layout.Height + UiTheme.ScaleDimension(6, UiTheme.BaseFontSize));
-    }
-
-    /// <summary>フォント変更時にナビ画像を作り直す。旧ビットマップは差し替え後に破棄する。</summary>
-    private void RegenerateNavWaveImages()
-    {
-        var oldEnabled = navWaveImage;
-        var oldDisabled = navWaveImageDisabled;
-        navWaveImage = NavWaveImageFactory.Create(enabled: true);
-        navWaveImageDisabled = NavWaveImageFactory.Create(enabled: false);
-        UpdateNavWavBadge();
-        oldEnabled?.Dispose();
-        oldDisabled?.Dispose();
-    }
-
-    private void OnNavIconMouseDown(object? sender, MouseEventArgs e)
-    {
-        if (e.Button != MouseButtons.Left)
-            return;
-
-        navDragStart = e.Location;
-        navDragPending = playbackCoordinator.GetNavDragFilePath() is not null;
-    }
-
-    private void OnNavIconMouseMove(object? sender, MouseEventArgs e)
-    {
-        if (!navDragPending || (e.Button & MouseButtons.Left) != MouseButtons.Left)
-            return;
-
-        if (Math.Abs(e.X - navDragStart.X) < SystemInformation.DragSize.Width
-            && Math.Abs(e.Y - navDragStart.Y) < SystemInformation.DragSize.Height)
-            return;
-
-        navDragPending = false;
-        var draggedEntry = SelectedEntry;
-        if (draggedEntry is not null)
-            playbackCoordinator.EnsureClipForDrag(draggedEntry);
-        var path = playbackCoordinator.GetNavDragFilePath();
-        if (path is null)
-            return;
-
-        var data = new DataObject(DataFormats.FileDrop, new[] { path });
-        isInternalFileDrag = true;
-        DragDropEffects effect;
-        try
-        {
-            effect = DoDragDrop(data, DragDropEffects.Copy);
-        }
-        finally
-        {
-            isInternalFileDrag = false;
-        }
-        if (effect != DragDropEffects.None)
-        {
-            if (draggedEntry is not null && project.Phonemes.Contains(draggedEntry))
-            {
-                PushUndo();
-                if (draggedEntry.UseCount < int.MaxValue)
-                    draggedEntry.UseCount++;
-                cutView.SetUseCount(draggedEntry.UseCount);
-                MarkProjectDirty();
-                ApplyFilter();
-            }
-            SetStatus($"DAWへ音声ファイルを渡しました: {Path.GetFileName(path)}");
-        }
-    }
+    private void UpdateNavWavBadge() => navigation.UpdateBadge();
 
     private PhonemeEntry? SelectedEntry =>
         lyricView.SelectedGridEntry
@@ -860,7 +688,7 @@ public sealed class MainForm : Form
         selectedPhonemeId = entry.Id;
         cutView.LoadPhonemeEntry(entry, scrollToPhoneme: true, afterSelectionApplied: () =>
         {
-            if (activePageIndex == 1 && (forcePreview || appSettings.AutoPlayOnTableSelect))
+            if (navigation.ActivePageIndex == 1 && (forcePreview || appSettings.AutoPlayOnTableSelect))
                 playbackCoordinator.PlaySelection();
         });
         playbackCoordinator.RequestClipGeneration(entry);
@@ -1001,13 +829,13 @@ public sealed class MainForm : Form
         session.RebuildPhonemeIndexMap();
         var selectedEntryId = selectedPhonemeId ?? SelectedEntry?.Id;
 
-        if (activePageIndex == 0 || exactPhonemeId is not null)
+        if (navigation.ActivePageIndex == 0 || exactPhonemeId is not null)
         {
             cutView.RefreshAudioCutTimeline(selectedEntryId);
         }
-        // Audio Cut 非表示中の変更は、ShowPage(0) の常時再構築で表示へ反映する。
+        // Audio Cut 非表示中の変更は、表示切り替え時の常時再構築で表示へ反映する。
 
-        if (activePageIndex == 1 || forcePopulateTable || exactPhonemeId is not null)
+        if (navigation.ActivePageIndex == 1 || forcePopulateTable || exactPhonemeId is not null)
         {
             lyricView.RefreshPhonemeTable(selectedEntryId, exactPhonemeId, forcePopulateTable);
         }
@@ -1374,7 +1202,7 @@ public sealed class MainForm : Form
         lyricUnits = session.ParseLyrics(activeLyrics).ToList();
         lyricIndex = session.FindNextUnassignedLyricPosition();
         cutView.UpdateLyricProgress();
-        ApplyFilter(forcePopulateTable: activePageIndex == 1);
+        ApplyFilter(forcePopulateTable: navigation.ActivePageIndex == 1);
         SetStatus("設定を保存しました。");
     }
 
@@ -1390,8 +1218,8 @@ public sealed class MainForm : Form
         // （9→14 で19pt、14→9 で6pt）。再代入はせず、delta 適用へ一本化する。
         // 旧フォントの破棄は ApplyUiFontSizeDelta 側で行われる。
         UiControlHelpers.ApplyUiFontSizeDelta(this, delta);
-        ApplyNavDimensions();
-        RegenerateNavWaveImages();
+        navigation.ApplyDimensions(statusPanel);
+        navigation.RegenerateImages();
     }
 
     private void OpenCharacterAnalyticsDialog()
@@ -1551,10 +1379,7 @@ public sealed class MainForm : Form
             listView.CancelAudioPitchPreview();
             playbackCoordinator.CancelClipGeneration();
             playbackCoordinator.DisposePlaybackAndClips();
-            uiToolTip.Dispose();
-            navWaveImage?.Dispose();
-            navWaveImageDisabled?.Dispose();
-            navFileLabel.Font.Dispose();
+            navigation.Dispose();
             Font.Dispose();
         }
 
@@ -1796,7 +1621,7 @@ public sealed class MainForm : Form
             e.Handled = true;
             if (playbackCoordinator.IsPlaying)
                 playbackCoordinator.Stop();
-            else if (activePageIndex == 2)
+            else if (navigation.ActivePageIndex == 2)
                 playbackCoordinator.PlayListSource();
             else
                 playbackCoordinator.PlaySelection();
@@ -1811,7 +1636,7 @@ public sealed class MainForm : Form
             return;
 
         pendingShiftRegister = false;
-        if (IsTextInputFocused() || activePageIndex != 0 || wave is null)
+        if (IsTextInputFocused() || navigation.ActivePageIndex != 0 || wave is null)
             return;
         if (cutView.SelectionEnd > cutView.SelectionStart && Control.MouseButtons == MouseButtons.None)
             cutView.AddPhoneme();
