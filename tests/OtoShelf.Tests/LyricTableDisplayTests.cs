@@ -108,7 +108,7 @@ public sealed class LyricTableDisplayTests
             grid.Focus();
             Application.DoEvents();
             Assert.True(grid.BeginEdit(true));
-            var editingControl = Assert.IsType<TextBox>(grid.EditingControl);
+            var editingControl = Assert.IsAssignableFrom<TextBox>(grid.EditingControl);
             Assert.Equal(longMemo, editingControl.Text);
             grid.EndEdit();
             host.Hide();

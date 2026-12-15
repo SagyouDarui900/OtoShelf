@@ -40,7 +40,9 @@ public sealed class SettingsDialogLayoutTests
         RunSta(() =>
         {
             using var dialog = new SettingsDialog(new AppSettings());
-            dialog.CreateControl();
+            // 非表示のままでは PerformClick が発動しないため、表示してからクリックする。
+            dialog.Show();
+            dialog.PerformLayout();
 
             var buttons = Descendants(dialog).OfType<Button>().ToArray();
             var saveButton = buttons.Single(button => button.Text == "保存");
@@ -48,6 +50,7 @@ public sealed class SettingsDialogLayoutTests
             Assert.Same(saveButton, dialog.AcceptButton);
 
             // 保存ボタンのクリックで従来どおり DialogResult.OK になる。
+            // クリックでダイアログは閉じるため、以降の Hide は不要である。
             saveButton.PerformClick();
             Assert.Equal(DialogResult.OK, dialog.DialogResult);
         });
@@ -146,7 +149,9 @@ public sealed class SettingsDialogLayoutTests
             };
 
             using var dialog = new SettingsDialog(current);
-            dialog.CreateControl();
+            // 非表示のままでは PerformClick が発動しないため、表示してからクリックする。
+            dialog.Show();
+            dialog.PerformLayout();
 
             var resetButton = Descendants(dialog).OfType<Button>().Single(button => button.Text == "初期化");
             resetButton.PerformClick();

@@ -867,7 +867,9 @@ public sealed class LyricTableView : UserControl
 
     /// <summary>
     /// グリッドフォーカス時の Space / Enter による試聴を処理する。処理した場合は true を返す。
-    /// セル編集中は処理しない。お気に入りチェックボックス上の Space は切替操作として残し、
+    /// テキスト編集セルの編集中は処理しない。お気に入りチェックボックス上の Space は
+    /// 切替操作として残し、Enter は試聴する（EditOnEnter のためチェックボックスセルが
+    /// 現在セルの間は編集モードになるが、試聴の除外対象にはしない）。
     /// 修飾キー付きの入力も処理しない。キーはグリッドがフォーカスを持つ場合だけ届くため、
     /// ボタン等の既定動作とは競合しない。
     /// </summary>
@@ -877,7 +879,7 @@ public sealed class LyricTableView : UserControl
             return false;
         if (!grid.Focused && !grid.ContainsFocus)
             return false;
-        if (grid.IsCurrentCellInEditMode)
+        if (grid.IsCurrentCellInEditMode && grid.CurrentCell is not DataGridViewCheckBoxCell)
             return false;
         if (keyData == Keys.Space && grid.CurrentCell is DataGridViewCheckBoxCell)
             return false;

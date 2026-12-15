@@ -115,7 +115,10 @@ public sealed class LyricTablePreviewTests
             setup.View.HandleGridCellDoubleClick(0, fileNameIndex);
             Assert.Empty(setup.Previews);
 
-            setup.Grid.EndEdit();
+            // EditOnEnter のため、EndEdit で編集を確定しても現在セルが編集可能セルの間は
+            // 編集モードへ戻る。読み取り専用セルへ移して編集モードを抜ける。
+            Assert.True(setup.Grid.EndEdit());
+            setup.Grid.CurrentCell = setup.Grid.Rows[0].Cells[fileNameIndex];
             Assert.False(setup.Grid.IsCurrentCellInEditMode);
             setup.Grid.Focus();
             Application.DoEvents();
