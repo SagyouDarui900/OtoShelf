@@ -40,7 +40,7 @@ public sealed class MainForm : Form
 
     private MainMenuBuilder? mainMenu;
 
-    private readonly Label navFileLabel = new() { Text = "未選択", Dock = DockStyle.Top, Height = 24, TextAlign = ContentAlignment.MiddleCenter, ForeColor = UiTheme.TextMuted, BackColor = UiTheme.SurfacePanel, Font = new Font("Yu Gothic UI", 8F), AutoEllipsis = true, Cursor = Cursors.Hand };
+    private readonly Label navFileLabel = new() { Text = "未選択", Dock = DockStyle.Top, Height = 24, TextAlign = ContentAlignment.MiddleCenter, ForeColor = UiTheme.TextMuted, BackColor = UiTheme.SurfacePanel, Font = UiTheme.CreateFont(-1f), AutoEllipsis = true, Cursor = Cursors.Hand };
 
     private readonly ToolTip uiToolTip = new();
 
@@ -74,6 +74,8 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
+        UiTheme.SetBaseFontSize(appSettings.UiFontSize);
+        navFileLabel.Font = UiTheme.CreateFont(-1f);
         cutView = new AudioCutView(session);
         lyricView = new LyricTableView(session) { Visible = false };
         listView = new AudioListView(session) { Visible = false };
@@ -93,7 +95,8 @@ public sealed class MainForm : Form
         DoubleBuffered = true;
         Text = "OtoShelf";
         UiControlHelpers.ApplyAppIcon(this);
-        Width = 1400; Height = 850; KeyPreview = true; MinimumSize = new Size(1000, 650); Font = new Font("Yu Gothic UI", 9F);
+        Width = 1400; Height = 850; KeyPreview = true; MinimumSize = new Size(1000, 650);
+        Font = UiTheme.CreateFont();
         RestoreWindowState();
         session.AutoSaveCompleted += OnAutoSaveCompleted;
         session.AutoSaveFailed += OnAutoSaveFailed;
@@ -124,6 +127,7 @@ public sealed class MainForm : Form
         cutView.LyricCommitted += SaveCurrentLyrics;
         cutView.EntryEditRequested += EditSelected;
         cutView.EntryDeleteRequested += DeleteSelected;
+        cutView.AmplitudeScaleChanged += scale => listView.SetPitchPreviewAmplitudeScale(scale);
 
         lyricView.SelectedEntryProvider = () => SelectedEntry;
         lyricView.CaptureStateProvider = CaptureEditorState;
@@ -713,7 +717,7 @@ public sealed class MainForm : Form
             x += barWidth + gap;
         }
 
-        using var font = new Font("Yu Gothic UI", 10F, FontStyle.Bold);
+        using var font = UiTheme.CreateFont(1f, FontStyle.Bold);
         TextRenderer.DrawText(
             graphics,
             ".wav",
@@ -1322,6 +1326,7 @@ public sealed class MainForm : Form
 
         appSettings = dialog.ResultSettings;
         AppSettingsStore.Save(appSettings);
+        ApplyUiFontSize();
         lyricView.SetAutoPlayChecked(appSettings.AutoPlayOnTableSelect);
         playbackCoordinator.ClearClipCache();
         lyricUnits = JapaneseMoraParser.Parse(activeLyrics, appSettings.RegisterAllCharacters).ToList();
@@ -1329,6 +1334,17 @@ public sealed class MainForm : Form
         cutView.UpdateLyricProgress();
         ApplyFilter(forcePopulateTable: activePageIndex == 1);
         SetStatus("設定を保存しました。");
+    }
+
+    private void ApplyUiFontSize()
+    {
+        var previousSize = UiTheme.SetBaseFontSize(appSettings.UiFontSize);
+        var delta = UiTheme.BaseFontSize - previousSize;
+        if (Math.Abs(delta) < 0.01f)
+            return;
+
+        Font = UiTheme.CreateFont();
+        UiControlHelpers.ApplyUiFontSizeDelta(this, delta);
     }
 
     private void OpenCharacterAnalyticsDialog()

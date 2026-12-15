@@ -88,7 +88,8 @@ public sealed class WaveformPanel : Control
     private IReadOnlyList<PhonemeEntry> phonemes = [];
     private WaveformTimelineModel layoutModel = WaveformTimelineModel.Empty;
     private double duration;
-    private double rowDurationSeconds = 5.0;
+    private double rowDurationSeconds = AppSettings.DefaultWaveformRowDurationSeconds;
+    private double amplitudeScale = 1.0;
     private double overlapSeconds = 0.5;
     private double selectionStart;
     private double selectionEnd;
@@ -113,7 +114,7 @@ public sealed class WaveformPanel : Control
         ForeColor = Color.FromArgb(46, 152, 224);
         MinimumSize = new Size(300, 180);
         AccessibleName = "波形タイムライン";
-        AccessibleDescription = "波形上で範囲を選択し、音素バーの境界を調整する領域です。再生は Space キーで行えます。";
+        AccessibleDescription = "波形上で範囲を選択し、音素バーの境界を調整する領域です。再生は Space キーで行えます。Ctrl+ホイールと Ctrl+プラス・マイナスで横ズーム、Ctrl+0 で1段幅を5秒へ戻し、Shift+ホイールで振幅ズームを行えます。";
         scrollBar.AccessibleName = "波形スクロール";
 
         scrollBar.Scroll += (_, e) =>
@@ -161,6 +162,7 @@ public sealed class WaveformPanel : Control
     public event EventHandler<PhonemeSelectedEventArgs>? PhonemePlayRequested;
     public event EventHandler<PhonemeBoundaryEditedEventArgs>? PhonemeBoundaryEdited;
     public event EventHandler? RowDurationChanged;
+    public event EventHandler? AmplitudeScaleChanged;
 
     public double SelectionStart
     {
@@ -187,7 +189,7 @@ public sealed class WaveformPanel : Control
         get => rowDurationSeconds;
         set
         {
-            var clamped = Math.Clamp(value, 1.0, 60.0);
+            var clamped = Math.Clamp(value, AppSettings.MinWaveformRowDurationSeconds, AppSettings.MaxWaveformRowDurationSeconds);
             if (Math.Abs(clamped - rowDurationSeconds) < 1e-6)
                 return;
 
@@ -195,6 +197,121 @@ public sealed class WaveformPanel : Control
             RebuildLayout();
             RowDurationChanged?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    /// <summary>波形の振幅倍率（0.5〜8倍、既定1.0）。変更時は再描画のみ行い、レイアウトは変えない。</summary>
+    public double AmplitudeScale
+    {
+        get => amplitudeScale;
+        set
+        {
+            var clamped = Math.Clamp(value, AppSettings.MinWaveformAmplitudeScale, AppSettings.MaxWaveformAmplitudeScale);
+            if (Math.Abs(clamped - amplitudeScale) < 1e-6)
+                return;
+
+            amplitudeScale = clamped;
+            Invalidate();
+            AmplitudeScaleChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>横ズームを1段階拡大する（1段幅を1.25で割る）。アンカーは選択範囲中心、再生位置、表示中央の順に決める。</summary>
+    public void ZoomIn() => ZoomBySteps(1);
+
+    /// <summary>横ズームを1段階縮小する（1段幅へ1.25を掛ける）。アンカーは選択範囲中心、再生位置、表示中央の順に決める。</summary>
+    public void ZoomOut() => ZoomBySteps(-1);
+
+    /// <summary>横ズームを指定段階数だけ変える。正の段階数は拡大、負の段階数は縮小。</summary>
+    public void ZoomBySteps(int steps)
+    {
+        if (steps == 0)
+            return;
+
+        FlushPendingLayout();
+        var (anchorTime, anchorScreenY) = GetKeyboardAnchor();
+        ApplyRowDurationZoom(
+            WaveformTimelineLayout.ComputeZoomedRowDuration(rowDurationSeconds, steps),
+            anchorTime,
+            anchorScreenY);
+    }
+
+    /// <summary>横ズームを既定の1段幅（5秒）へ戻す。アンカーは選択範囲中心、再生位置、表示中央の順に決める。</summary>
+    public void ResetZoom()
+    {
+        FlushPendingLayout();
+        var (anchorTime, anchorScreenY) = GetKeyboardAnchor();
+        ApplyRowDurationZoom(AppSettings.DefaultWaveformRowDurationSeconds, anchorTime, anchorScreenY);
+    }
+
+    /// <summary>振幅倍率を1段階拡大する（1.25倍）。</summary>
+    public void ZoomAmplitudeIn() => ZoomAmplitudeBySteps(1);
+
+    /// <summary>振幅倍率を1段階縮小する（1.25で割る）。</summary>
+    public void ZoomAmplitudeOut() => ZoomAmplitudeBySteps(-1);
+
+    /// <summary>振幅倍率を指定段階数だけ変える。正の段階数は拡大、負の段階数は縮小。</summary>
+    public void ZoomAmplitudeBySteps(int steps)
+    {
+        if (steps == 0)
+            return;
+
+        AmplitudeScale = WaveformTimelineLayout.ComputeZoomedAmplitudeScale(amplitudeScale, steps);
+    }
+
+    private void ApplyRowDurationZoom(double newRowDurationSeconds, double anchorTime, int anchorScreenY)
+    {
+        var clamped = Math.Clamp(newRowDurationSeconds, AppSettings.MinWaveformRowDurationSeconds, AppSettings.MaxWaveformRowDurationSeconds);
+        if (Math.Abs(clamped - rowDurationSeconds) < 1e-6)
+            return;
+
+        var oldModel = layoutModel;
+        var oldScrollOffset = scrollBar.Visible ? scrollBar.Value : 0;
+        var anchorContentY = oldScrollOffset + anchorScreenY;
+
+        rowDurationSeconds = clamped;
+        RebuildLayout();
+
+        if (scrollBar.Visible && oldModel.Rows.Count > 0)
+        {
+            var targetOffset = WaveformTimelineLayout.ComputeAnchoredScrollOffset(
+                oldModel, layoutModel, anchorTime, anchorContentY, anchorScreenY, ClientSize.Height);
+            scrollBar.Value = Math.Clamp(targetOffset, 0, MaximumScrollOffset);
+        }
+
+        RowDurationChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private (double TimeSeconds, int ScreenY) GetKeyboardAnchor()
+    {
+        var scrollOffset = scrollBar.Visible ? scrollBar.Value : 0;
+        double anchorTime;
+        if (selectionEnd > selectionStart)
+        {
+            anchorTime = (selectionStart + selectionEnd) / 2.0;
+        }
+        else if (playbackPositionSeconds is { } playbackPosition)
+        {
+            anchorTime = playbackPosition;
+        }
+        else
+        {
+            if (layoutModel.Rows.Count == 0 || duration <= 0)
+                return (0, Math.Max(0, ClientSize.Height / 2));
+
+            var centerContentY = scrollOffset + ClientSize.Height / 2;
+            var centerRow = layoutModel.Rows.FirstOrDefault(row => centerContentY >= row.RowBounds.Top && centerContentY < row.RowBounds.Bottom)
+                ?? (centerContentY < 0 ? layoutModel.Rows[0] : layoutModel.Rows[^1]);
+            var centerX = centerRow.WaveformBounds.Left + centerRow.WaveformBounds.Width / 2;
+            anchorTime = WaveformTimelineLayout.XToTime(centerRow, centerX, duration);
+        }
+
+        var anchorRow = WaveformTimelineLayout.FindRowForTime(layoutModel, anchorTime);
+        if (anchorRow is null)
+            return (anchorTime, Math.Max(0, ClientSize.Height / 2));
+
+        var rowCenterScreenY = anchorRow.RowBounds.Top + anchorRow.RowBounds.Height / 2 - scrollOffset;
+        var clampedScreenY = Math.Clamp(rowCenterScreenY, 0, Math.Max(0, ClientSize.Height - 1));
+        return (anchorTime, clampedScreenY);
     }
 
     public double OverlapSeconds
@@ -237,6 +354,30 @@ public sealed class WaveformPanel : Control
         base.OnFontChanged(e);
         if (!IsDisposed)
             RebuildLayout();
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if ((keyData & Keys.Modifiers & Keys.Control) == Keys.Control)
+        {
+            switch (keyData & Keys.KeyCode)
+            {
+                case Keys.Oemplus:
+                case Keys.Add:
+                    ZoomIn();
+                    return true;
+                case Keys.OemMinus:
+                case Keys.Subtract:
+                    ZoomOut();
+                    return true;
+                case Keys.D0:
+                case Keys.NumPad0:
+                    ResetZoom();
+                    return true;
+            }
+        }
+
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
 
@@ -465,7 +606,8 @@ public sealed class WaveformPanel : Control
             peakEnd,
             Color.FromArgb(115, ForeColor),
             ForeColor,
-            Color.FromArgb(65, Color.White));
+            Color.FromArgb(65, Color.White),
+            amplitudeScale);
     }
 
     private void DrawRowPhonemeGuides(Graphics graphics, TimelineRowLayout row, Rectangle waveformRect)
@@ -916,10 +1058,25 @@ public sealed class WaveformPanel : Control
     private void OnMouseWheel(object? sender, MouseEventArgs e)
     {
         FlushPendingLayout();
+        var steps = e.Delta / 120;
+        if (steps == 0)
+            steps = Math.Sign(e.Delta);
+        if (steps == 0)
+            return;
+
         if ((ModifierKeys & Keys.Control) == Keys.Control)
         {
-            var deltaSeconds = e.Delta > 0 ? -1.0 : 1.0;
-            RowDurationSeconds = Math.Clamp(Math.Round(rowDurationSeconds + deltaSeconds), 2.0, 20.0);
+            var anchorTime = WaveformTimelineLayout.PointToTime(layoutModel, ToContentPoint(e.Location));
+            ApplyRowDurationZoom(
+                WaveformTimelineLayout.ComputeZoomedRowDuration(rowDurationSeconds, steps),
+                anchorTime,
+                e.Y);
+            return;
+        }
+
+        if ((ModifierKeys & Keys.Shift) == Keys.Shift)
+        {
+            ZoomAmplitudeBySteps(steps);
             return;
         }
 

@@ -29,6 +29,8 @@ public sealed class AudioCutView : UserControl
     public event Action<string>? LyricCommitted;
     public event Action? EntryEditRequested;
     public event Action? EntryDeleteRequested;
+    /// <summary>振幅倍率が変わったときに発生する。ピッチプレビューへの反映は MainForm 側で配線する。</summary>
+    public event Action<double>? AmplitudeScaleChanged;
 
     public Func<PhonemeEntry?>? SelectedEntryProvider { get; set; }
 
@@ -36,6 +38,21 @@ public sealed class AudioCutView : UserControl
 
     public double SelectionStart => waveform.SelectionStart;
     public double SelectionEnd => waveform.SelectionEnd;
+    /// <summary>波形の振幅倍率。ピッチプレビューとの同期用に公開する。</summary>
+    public double AmplitudeScale => waveform.AmplitudeScale;
+    /// <summary>波形の振幅倍率を設定する（設定への保存と表示更新は変更イベント経由で行う）。</summary>
+    public void SetAmplitudeScale(double value) => waveform.AmplitudeScale = value;
+
+    /// <summary>
+    /// スプリッターの表示位置を、希望位置と利用可能高さから計算する。
+    /// 表示位置は希望位置を最小サイズの範囲へ寄せた値であり、希望位置自体は変えない。
+    /// そのため、ウィンドウを小さくして寄せられた表示位置は、大きくしたときに希望位置へ復帰する。
+    /// </summary>
+    public static int ComputeSplitterDistance(int desiredDistance, int availableHeight, int panel1MinSize, int panel2MinSize)
+    {
+        var maxDistance = Math.Max(panel1MinSize, availableHeight - panel2MinSize);
+        return Math.Clamp(desiredDistance, panel1MinSize, maxDistance);
+    }
     public string LabelText => labelBox.Text;
     public string PrevText => prevBox.Text;
     public string NextText => nextBox.Text;
@@ -53,6 +70,9 @@ public sealed class AudioCutView : UserControl
         kindBox.Items.AddRange(Enum.GetNames<VoiceUnitKind>());
         kindBox.SelectedItem = VoiceUnitKind.CV.ToString();
         BuildUi();
+        waveform.RowDurationSeconds = session.Settings.WaveformRowDurationSeconds;
+        waveform.AmplitudeScale = session.Settings.WaveformAmplitudeScale;
+        UpdateZoomLabels();
     }
 
     private void BuildUi()
@@ -74,23 +94,25 @@ public sealed class AudioCutView : UserControl
         audioSourceSelector.SelectedIndexChanged += (_, _) => SelectAudioSource();
         audioFileLabel.Width = 148;
         audioFileLabel.ForeColor = UiTheme.TextMuted;
-        UiControlHelpers.StyleInput(rowDurationSelector);
-        rowDurationSelector.Items.AddRange(["2秒", "3秒", "4秒", "5秒", "6秒", "7秒", "8秒", "10秒", "12秒", "15秒", "20秒"]);
-        rowDurationSelector.SelectedItem = "5秒";
-        rowDurationSelector.SelectedIndexChanged += (_, _) =>
-        {
-            if (suppressRowDurationSync)
-                return;
-            var raw = rowDurationSelector.SelectedItem?.ToString()?.Replace("秒", string.Empty, StringComparison.Ordinal);
-            waveform.RowDurationSeconds = double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
-                ? parsed
-                : 5.0;
-        };
+        UiControlHelpers.StyleButton(rowZoomOutButton);
+        UiControlHelpers.StyleButton(rowZoomInButton);
+        UiControlHelpers.StyleButton(amplitudeZoomOutButton);
+        UiControlHelpers.StyleButton(amplitudeZoomInButton);
+        rowZoomOutButton.Click += (_, _) => waveform.ZoomOut();
+        rowZoomInButton.Click += (_, _) => waveform.ZoomIn();
+        amplitudeZoomOutButton.Click += (_, _) => waveform.ZoomAmplitudeOut();
+        amplitudeZoomInButton.Click += (_, _) => waveform.ZoomAmplitudeIn();
         header.Controls.Add(audioSourceSelector);
         header.Controls.Add(audioFileLabel);
         header.Controls.Add(lyricProgress);
-        header.Controls.Add(new Label { Text = "1段幅", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(10, 6, 2, 0) });
-        header.Controls.Add(rowDurationSelector);
+        header.Controls.Add(new Label { Text = "横ズーム", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(10, 6, 2, 0) });
+        header.Controls.Add(rowZoomOutButton);
+        header.Controls.Add(rowDurationLabel);
+        header.Controls.Add(rowZoomInButton);
+        header.Controls.Add(new Label { Text = "振幅", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(10, 6, 2, 0) });
+        header.Controls.Add(amplitudeZoomOutButton);
+        header.Controls.Add(amplitudeLabel);
+        header.Controls.Add(amplitudeZoomInButton);
 
         var lyricPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.SurfacePanel, Padding = new Padding(6, 3, 6, 3) };
         var lyricHeader = new Panel { Dock = DockStyle.Top, Height = 26, BackColor = UiTheme.SurfacePanel };
@@ -166,22 +188,46 @@ public sealed class AudioCutView : UserControl
             SplitterWidth = 4,
             FixedPanel = FixedPanel.Panel1
         };
+        // ユーザーがドラッグした希望位置を保持する。初期値は保存値、無ければ118。
+        // リサイズ時は表示位置ではなく希望位置を基準に再計算するため、
+        // ウィンドウを小さくして最小サイズで寄せられた位置は、大きくしたときに希望位置へ復帰する。
+        var desiredSplitterDistance = session.Settings.AudioCutSplitterDistance ?? 118;
         var splitterInitialized = false;
+        var suppressSplitterMoved = false;
         cutSplitContainer.SizeChanged += (_, _) =>
         {
-            if (splitterInitialized)
-                return;
-
             const int desiredPanel1Min = 96;
             const int desiredPanel2Min = 160;
             var available = cutSplitContainer.Height - cutSplitContainer.SplitterWidth;
             if (available < desiredPanel1Min + desiredPanel2Min)
                 return;
 
-            splitterInitialized = true;
-            cutSplitContainer.Panel1MinSize = desiredPanel1Min;
-            cutSplitContainer.Panel2MinSize = desiredPanel2Min;
-            cutSplitContainer.SplitterDistance = Math.Clamp(118, desiredPanel1Min, available - desiredPanel2Min);
+            // プログラムによる位置設定では希望位置を上書きしない。
+            suppressSplitterMoved = true;
+            try
+            {
+                if (cutSplitContainer.Panel1MinSize != desiredPanel1Min)
+                    cutSplitContainer.Panel1MinSize = desiredPanel1Min;
+                if (cutSplitContainer.Panel2MinSize != desiredPanel2Min)
+                    cutSplitContainer.Panel2MinSize = desiredPanel2Min;
+
+                var displayDistance = ComputeSplitterDistance(desiredSplitterDistance, available, desiredPanel1Min, desiredPanel2Min);
+                if (cutSplitContainer.SplitterDistance != displayDistance)
+                    cutSplitContainer.SplitterDistance = displayDistance;
+                splitterInitialized = true;
+            }
+            finally
+            {
+                suppressSplitterMoved = false;
+            }
+        };
+        cutSplitContainer.SplitterMoved += (_, _) =>
+        {
+            if (!splitterInitialized || suppressSplitterMoved)
+                return;
+
+            desiredSplitterDistance = cutSplitContainer.SplitterDistance;
+            session.Settings.AudioCutSplitterDistance = desiredSplitterDistance;
         };
         cutSplitContainer.Panel1.Controls.Add(cutTopArea);
         waveform.Dock = DockStyle.Fill;
@@ -218,7 +264,17 @@ public sealed class AudioCutView : UserControl
             PlayRequested?.Invoke();
         };
         waveform.PhonemeBoundaryEdited += (_, args) => OnWaveformBoundaryEdited(args);
-        waveform.RowDurationChanged += (_, _) => SyncRowDurationSelector();
+        waveform.RowDurationChanged += (_, _) =>
+        {
+            session.Settings.WaveformRowDurationSeconds = waveform.RowDurationSeconds;
+            UpdateZoomLabels();
+        };
+        waveform.AmplitudeScaleChanged += (_, _) =>
+        {
+            session.Settings.WaveformAmplitudeScale = waveform.AmplitudeScale;
+            UpdateZoomLabels();
+            AmplitudeScaleChanged?.Invoke(waveform.AmplitudeScale);
+        };
         ApplyTabOrderAndAccessibleNames(header, lyricPanel, lyricHeader, lyricQuickButtons, cutTopArea, cutToolbar, cutSplitContainer, cutLayout);
 
     }
@@ -251,12 +307,22 @@ public sealed class AudioCutView : UserControl
         waveform.TabIndex = 0;
 
         audioSourceSelector.TabIndex = 0;
-        rowDurationSelector.TabIndex = 1;
+        rowZoomOutButton.TabIndex = 1;
+        rowZoomInButton.TabIndex = 2;
+        amplitudeZoomOutButton.TabIndex = 3;
+        amplitudeZoomInButton.TabIndex = 4;
         audioFileLabel.TabStop = false;
         lyricProgress.TabStop = false;
+        rowDurationLabel.TabStop = false;
+        amplitudeLabel.TabStop = false;
 
         audioSourceSelector.AccessibleName = "音源選択";
-        rowDurationSelector.AccessibleName = "1段の時間幅";
+        rowZoomOutButton.AccessibleName = "横ズーム縮小（1段幅を広げる）";
+        rowZoomInButton.AccessibleName = "横ズーム拡大（1段幅を狭める）";
+        amplitudeZoomOutButton.AccessibleName = "振幅ズーム縮小";
+        amplitudeZoomInButton.AccessibleName = "振幅ズーム拡大";
+        rowDurationLabel.AccessibleName = "1段の時間幅";
+        amplitudeLabel.AccessibleName = "振幅倍率";
         lyricInputBox.AccessibleName = "歌詞入力";
         labelBox.AccessibleName = "発音";
         kindBox.AccessibleName = "種別";
@@ -368,9 +434,19 @@ public sealed class AudioCutView : UserControl
 
     private readonly NumericUpDown useCountBox = new() { Width = 52, Minimum = 0, Maximum = int.MaxValue };
 
-    private readonly TextBox lyricInputBox = new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, BackColor = UiTheme.InputBackground, ForeColor = UiTheme.TextPrimary, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Yu Gothic UI", 10F) };
+    private readonly TextBox lyricInputBox = new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, BackColor = UiTheme.InputBackground, ForeColor = UiTheme.TextPrimary, BorderStyle = BorderStyle.FixedSingle, Font = UiTheme.CreateFont(1f) };
 
-    private readonly ComboBox rowDurationSelector = new() { Width = 68, DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly Button rowZoomOutButton = new() { Text = "−", Width = 28, AutoSize = false };
+
+    private readonly Button rowZoomInButton = new() { Text = "＋", Width = 28, AutoSize = false };
+
+    private readonly Label rowDurationLabel = new() { AutoSize = true, ForeColor = UiTheme.TextPrimary, Padding = new Padding(2, 6, 2, 0), Text = "1行＝5.0秒" };
+
+    private readonly Button amplitudeZoomOutButton = new() { Text = "−", Width = 28, AutoSize = false };
+
+    private readonly Button amplitudeZoomInButton = new() { Text = "＋", Width = 28, AutoSize = false };
+
+    private readonly Label amplitudeLabel = new() { AutoSize = true, ForeColor = UiTheme.TextPrimary, Padding = new Padding(2, 6, 2, 0), Text = "振幅×1.0" };
 
     private readonly ComboBox audioSourceSelector = new() { Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
 
@@ -383,8 +459,6 @@ public sealed class AudioCutView : UserControl
     private bool suppressLyricInputChange;
 
     private bool hasPendingLyricEdit;
-
-    private bool suppressRowDurationSync;
 
     private bool cueBoxModifiedByUser;
 
@@ -494,21 +568,14 @@ public sealed class AudioCutView : UserControl
         ProjectDirty?.Invoke();
     }
 
-    private void SyncRowDurationSelector()
+    private void UpdateZoomLabels()
     {
-        var label = $"{Math.Round(waveform.RowDurationSeconds):0}秒";
-        if (!rowDurationSelector.Items.Contains(label))
-            return;
-
-        suppressRowDurationSync = true;
-        try
-        {
-            rowDurationSelector.SelectedItem = label;
-        }
-        finally
-        {
-            suppressRowDurationSync = false;
-        }
+        rowDurationLabel.Text = $"1行＝{waveform.RowDurationSeconds.ToString("0.0#", CultureInfo.InvariantCulture)}秒";
+        amplitudeLabel.Text = $"振幅×{waveform.AmplitudeScale.ToString("0.0#", CultureInfo.InvariantCulture)}";
+        rowZoomInButton.Enabled = waveform.RowDurationSeconds > AppSettings.MinWaveformRowDurationSeconds + 1e-9;
+        rowZoomOutButton.Enabled = waveform.RowDurationSeconds < AppSettings.MaxWaveformRowDurationSeconds - 1e-9;
+        amplitudeZoomInButton.Enabled = waveform.AmplitudeScale < AppSettings.MaxWaveformAmplitudeScale - 1e-9;
+        amplitudeZoomOutButton.Enabled = waveform.AmplitudeScale > AppSettings.MinWaveformAmplitudeScale + 1e-9;
     }
 
     public void UpdateLyricProgress()

@@ -1,3 +1,5 @@
+using OtoShelf.Models;
+
 namespace OtoShelf.Audio;
 
 public sealed class AudioPitchPreviewPanel : Control
@@ -23,6 +25,7 @@ public sealed class AudioPitchPreviewPanel : Control
     private IReadOnlyList<PitchPoint> pitchContour = [];
     private double? playbackPositionSeconds;
     private bool isSeeking;
+    private double amplitudeScale = 1.0;
 
     private int[] waveTops = [];
     private int[] waveBottoms = [];
@@ -41,6 +44,25 @@ public sealed class AudioPitchPreviewPanel : Control
         BackColor = UiTheme.WaveformViewportBackground;
         ForeColor = UiTheme.TextPrimary;
         MinimumSize = new Size(360, 180);
+    }
+
+    /// <summary>
+    /// 振幅波形の倍率（0.5〜8倍、既定1.0）。WaveformPanel と同じ倍率を受け取るための公開プロパティで、
+    /// 変更時は描画キャッシュを再計算する。ピッチカーブの座標には影響しない。
+    /// </summary>
+    public double AmplitudeScale
+    {
+        get => amplitudeScale;
+        set
+        {
+            var clamped = Math.Clamp(value, AppSettings.MinWaveformAmplitudeScale, AppSettings.MaxWaveformAmplitudeScale);
+            if (Math.Abs(clamped - amplitudeScale) < 1e-6)
+                return;
+
+            amplitudeScale = clamped;
+            RebuildRenderCache();
+            Invalidate();
+        }
     }
 
     public void SetPreview(WaveFile? sourceWave, IReadOnlyList<PitchPoint>? contour)
@@ -133,7 +155,7 @@ public sealed class AudioPitchPreviewPanel : Control
         waveTops = new int[cachedPlot.Width];
         waveBottoms = new int[cachedPlot.Width];
         var centerY = cachedPlot.Top + (int)(cachedPlot.Height * 0.73);
-        var amplitudeScale = cachedPlot.Height * 0.18;
+        var scaledAmplitude = cachedPlot.Height * 0.18 * amplitudeScale;
         for (var x = 0; x < cachedPlot.Width; x++)
         {
             var start = Math.Clamp((int)((long)x * peaks.Count / cachedPlot.Width), 0, peaks.Count);
@@ -154,8 +176,8 @@ public sealed class AudioPitchPreviewPanel : Control
                 minimum = Math.Min(minimum, peaks[index].Minimum);
                 maximum = Math.Max(maximum, peaks[index].Maximum);
             }
-            waveTops[x] = centerY - (int)(maximum * amplitudeScale);
-            waveBottoms[x] = centerY - (int)(minimum * amplitudeScale);
+            waveTops[x] = Math.Clamp(centerY - (int)(maximum * scaledAmplitude), cachedPlot.Top, cachedPlot.Bottom);
+            waveBottoms[x] = Math.Clamp(centerY - (int)(minimum * scaledAmplitude), cachedPlot.Top, cachedPlot.Bottom);
         }
 
         pitchSegments = [];

@@ -42,14 +42,41 @@ internal static class WaveformRenderer
         int endIndex,
         Color fillColor,
         Color outlineColor,
-        Color centerLineColor)
+        Color centerLineColor) =>
+        Draw(graphics, bounds, peaks, startIndex, endIndex, fillColor, outlineColor, centerLineColor, amplitudeScale: 1.0);
+
+    public static void Draw(
+        Graphics graphics,
+        Rectangle bounds,
+        IReadOnlyList<WaveformPeak> peaks,
+        int startIndex,
+        int endIndex,
+        Color fillColor,
+        Color outlineColor,
+        Color centerLineColor,
+        double amplitudeScale)
     {
         // 共有バッファとキャッシュを複数スレッドから同時に使わないよう直列化する。
         // 通常の描画はUIスレッドのみだが、テスト等で並行描画されても壊れないようにする。
         lock (DrawLock)
         {
-            DrawCore(graphics, bounds, peaks, startIndex, endIndex, fillColor, outlineColor, centerLineColor);
+            DrawCore(graphics, bounds, peaks, startIndex, endIndex, fillColor, outlineColor, centerLineColor, amplitudeScale);
         }
+    }
+
+    /// <summary>
+    /// ピーク値（-1〜1）から点のY座標を計算する。基準の振幅は
+    /// bounds.Height / 2 - 2 で、<paramref name="amplitudeScale"/> を掛ける。
+    /// 倍率1.0では従来の計算と一致する。結果は bounds の上下で切り取る。
+    /// 有限でない倍率や0以下の倍率は1.0として扱う。
+    /// </summary>
+    public static float ComputePointY(Rectangle bounds, float peakValue, double amplitudeScale)
+    {
+        var centerY = bounds.Top + bounds.Height / 2f;
+        var baseAmplitudeScale = Math.Max(0, bounds.Height / 2f - 2);
+        var scale = double.IsFinite(amplitudeScale) && amplitudeScale > 0 ? (float)amplitudeScale : 1f;
+        var y = centerY - peakValue * baseAmplitudeScale * scale;
+        return Math.Clamp(y, bounds.Top, bounds.Bottom);
     }
 
     private static void DrawCore(
@@ -60,7 +87,8 @@ internal static class WaveformRenderer
         int endIndex,
         Color fillColor,
         Color outlineColor,
-        Color centerLineColor)
+        Color centerLineColor,
+        double amplitudeScale)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0 || peaks.Count == 0)
             return;
@@ -69,7 +97,6 @@ internal static class WaveformRenderer
         endIndex = Math.Clamp(endIndex, startIndex + 1, peaks.Count);
         var sampleCount = endIndex - startIndex;
         var centerY = bounds.Top + bounds.Height / 2f;
-        var amplitudeScale = Math.Max(0, bounds.Height / 2f - 2);
         if (bufferWidth != bounds.Width || upperBuffer is null || lowerBuffer is null || polygonBuffer is null)
         {
             upperBuffer = new PointF[bounds.Width];
@@ -98,8 +125,8 @@ internal static class WaveformRenderer
             }
 
             var xPosition = bounds.Left + x;
-            upperPoints[x] = new PointF(xPosition, centerY - maximum * amplitudeScale);
-            lowerPoints[x] = new PointF(xPosition, centerY - minimum * amplitudeScale);
+            upperPoints[x] = new PointF(xPosition, ComputePointY(bounds, maximum, amplitudeScale));
+            lowerPoints[x] = new PointF(xPosition, ComputePointY(bounds, minimum, amplitudeScale));
             polygonPoints[x] = upperPoints[x];
             polygonPoints[polygonPoints.Length - 1 - x] = lowerPoints[x];
         }

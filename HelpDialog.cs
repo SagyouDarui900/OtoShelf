@@ -13,7 +13,7 @@ internal sealed class HelpDialog : Form
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(640, 560);
         MinimumSize = new Size(480, 360);
-        Font = new Font("Yu Gothic UI", 9F);
+        Font = UiTheme.CreateFont();
         BackColor = UiTheme.AppBackground;
         ForeColor = UiTheme.TextPrimary;
         UiControlHelpers.ApplyAppIcon(this);
@@ -25,7 +25,7 @@ internal sealed class HelpDialog : Form
             ReadOnly = true,
             ScrollBars = ScrollBars.Vertical,
             Text = HelpText,
-            Font = new Font("Yu Gothic UI", 9.5F),
+            Font = UiTheme.CreateFont(0.5f),
             BackColor = UiTheme.InputBackground,
             ForeColor = UiTheme.TextPrimary,
             BorderStyle = BorderStyle.FixedSingle
@@ -56,7 +56,9 @@ internal sealed class HelpDialog : Form
         "・Shift（入力欄外）/ Ctrl+Enter: 選択範囲を音素登録\n" +
         "・音素バークリック: 選択 / ダブルクリック・右クリック: 試聴\n" +
         "・音素バー端ドラッグ: 開始・終了境界を再編集\n" +
-        "・Ctrl+ホイール: 1段幅（秒数）変更\n" +
+        "・Ctrl+ホイール / Ctrl+＋・Ctrl+− / 画面上部の「−」「＋」: 横ズーム（1段幅0.5〜30秒、1.25倍刻み。マウス位置や選択範囲中心の画面位置を保ちます）\n" +
+        "・Ctrl+0: 1段幅を5秒へ戻す\n" +
+        "・Shift+ホイール / 画面上部の振幅「−」「＋」: 振幅ズーム（0.5〜8倍、1.25倍刻み。ピッチプレビューにも適用されます）\n" +
         "・歌詞クイック変換: 「+ 息 / → わ / → お / → を / Del」ボタンで現在のモーラを変換\n" +
         "・Escape: 再生停止\n\n" +
         "■ Lyric Table\n" +

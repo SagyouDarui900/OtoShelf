@@ -169,7 +169,7 @@ public static class WaveformTimelineLayout
         if (!double.IsFinite(durationSeconds) || durationSeconds <= 0)
             return 0;
 
-        var rowDuration = Math.Clamp(metrics.RowDurationSeconds, 1.0, 60.0);
+        var rowDuration = Math.Clamp(metrics.RowDurationSeconds, 0.5, 60.0);
         var overlap = Math.Clamp(metrics.OverlapSeconds, 0.0, rowDuration * 0.4);
         return BuildRowGroups(durationSeconds, phonemes, metrics, rowDuration, overlap)
             .Sum(group => group.RowHeight);
@@ -185,7 +185,7 @@ public static class WaveformTimelineLayout
         if (!double.IsFinite(durationSeconds) || durationSeconds <= 0 || viewportWidth <= 0)
             return WaveformTimelineModel.Empty;
 
-        var rowDuration = Math.Clamp(metrics.RowDurationSeconds, 1.0, 60.0);
+        var rowDuration = Math.Clamp(metrics.RowDurationSeconds, 0.5, 60.0);
         var overlap = Math.Clamp(metrics.OverlapSeconds, 0.0, rowDuration * 0.4);
         var viewSpan = rowDuration + overlap * 2;
 
@@ -205,7 +205,7 @@ public static class WaveformTimelineLayout
         if (!double.IsFinite(durationSeconds) || durationSeconds <= 0 || clientWidth <= 0)
             return (WaveformTimelineModel.Empty, false);
 
-        var rowDuration = Math.Clamp(metrics.RowDurationSeconds, 1.0, 60.0);
+        var rowDuration = Math.Clamp(metrics.RowDurationSeconds, 0.5, 60.0);
         var overlap = Math.Clamp(metrics.OverlapSeconds, 0.0, rowDuration * 0.4);
         var viewSpan = rowDuration + overlap * 2;
         var groups = BuildRowGroups(durationSeconds, phonemes, metrics, rowDuration, overlap);
@@ -338,6 +338,88 @@ public static class WaveformTimelineLayout
 
         var row = FindNearestRow(model, contentPoint.Y);
         return row is null ? 0 : XToTime(row, contentPoint.X, model.DurationSeconds);
+    }
+
+    /// <summary>横ズームと振幅ズームで使う1段階あたりの倍率。</summary>
+    public const double ZoomStepFactor = 1.25;
+
+    /// <summary>
+    /// 1段幅へ倍率式ズームを適用する。<paramref name="steps"/> が正の場合は拡大
+    /// （1段幅を <see cref="ZoomStepFactor"/> の steps 乗で割る）、負の場合は縮小。
+    /// 結果は設定の範囲（0.5〜30秒）へ寄せる。整数への丸めはしない。
+    /// </summary>
+    public static double ComputeZoomedRowDuration(double currentSeconds, int steps)
+    {
+        if (!double.IsFinite(currentSeconds) || currentSeconds <= 0)
+            return AppSettings.DefaultWaveformRowDurationSeconds;
+
+        var zoomed = currentSeconds / Math.Pow(ZoomStepFactor, steps);
+        return Math.Clamp(zoomed, AppSettings.MinWaveformRowDurationSeconds, AppSettings.MaxWaveformRowDurationSeconds);
+    }
+
+    /// <summary>
+    /// 振幅倍率へ倍率式ズームを適用する。<paramref name="steps"/> が正の場合は拡大
+    /// （倍率へ <see cref="ZoomStepFactor"/> の steps 乗を掛ける）、負の場合は縮小。
+    /// 結果は設定の範囲（0.5〜8倍）へ寄せる。
+    /// </summary>
+    public static double ComputeZoomedAmplitudeScale(double currentScale, int steps)
+    {
+        if (!double.IsFinite(currentScale) || currentScale <= 0)
+            return 1.0;
+
+        var zoomed = currentScale * Math.Pow(ZoomStepFactor, steps);
+        return Math.Clamp(zoomed, AppSettings.MinWaveformAmplitudeScale, AppSettings.MaxWaveformAmplitudeScale);
+    }
+
+    /// <summary>
+    /// 時刻を含む行を返す。判定は重なり帯ではなく行のコア範囲
+    /// （CoreStartSeconds 以上 CoreEndSeconds 未満）で行い、範囲外の時刻は
+    /// 先頭行または末尾行へ寄せる。行が無い場合は null。
+    /// </summary>
+    public static TimelineRowLayout? FindRowForTime(WaveformTimelineModel model, double seconds)
+    {
+        if (model.Rows.Count == 0)
+            return null;
+
+        foreach (var row in model.Rows)
+        {
+            if (seconds >= row.CoreStartSeconds && seconds < row.CoreEndSeconds)
+                return row;
+        }
+
+        return seconds < model.Rows[0].CoreStartSeconds ? model.Rows[0] : model.Rows[^1];
+    }
+
+    /// <summary>
+    /// ズーム前後でアンカー時刻の画面Y位置を保つスクロールオフセットを計算する。
+    /// 旧レイアウトで <paramref name="anchorContentY"/> を含む行と、新レイアウトで
+    /// <paramref name="anchorTime"/> を含む行を求め、行内での相対位置（行高さに対する割合）を
+    /// 保ったまま新しいコンテンツYへ移し、<paramref name="anchorScreenY"/> を引く。
+    /// 行高さが前後で同じ場合は行の上端オフセット差による計算と一致する。
+    /// 結果は 0 以上、新レイアウトの最大スクロール量以下へ寄せる。
+    /// </summary>
+    public static int ComputeAnchoredScrollOffset(
+        WaveformTimelineModel oldModel,
+        WaveformTimelineModel newModel,
+        double anchorTime,
+        int anchorContentY,
+        int anchorScreenY,
+        int viewportHeight)
+    {
+        if (oldModel.Rows.Count == 0 || newModel.Rows.Count == 0)
+            return 0;
+
+        var oldRow = FindNearestRow(oldModel, anchorContentY);
+        var newRow = FindRowForTime(newModel, anchorTime);
+        if (oldRow is null || newRow is null)
+            return 0;
+
+        var fraction = oldRow.RowBounds.Height > 0
+            ? Math.Clamp((double)(anchorContentY - oldRow.RowBounds.Top) / oldRow.RowBounds.Height, 0.0, 1.0)
+            : 0.0;
+        var newContentY = newRow.RowBounds.Top + fraction * newRow.RowBounds.Height;
+        var maxOffset = Math.Max(0, newModel.TotalHeight - Math.Max(0, viewportHeight));
+        return Math.Clamp((int)Math.Round(newContentY - anchorScreenY), 0, maxOffset);
     }
 
     public static TimelineHitTestResult HitTest(
