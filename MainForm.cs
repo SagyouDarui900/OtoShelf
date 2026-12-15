@@ -77,57 +77,6 @@ public sealed class MainForm : Form
     // プロジェクト読み込みの再入防止ゲート。読み込み中は2回目の開始を止める。
     private readonly SingleFlightGate projectLoadGate = new();
 
-    /// <summary>同時実行を1つに制限するゲート。取得できなかった呼び出しは実行しない。</summary>
-    internal sealed class SingleFlightGate
-    {
-        private int running;
-
-        public bool TryEnter() => Interlocked.CompareExchange(ref running, 1, 0) == 0;
-
-        public void Exit() => Volatile.Write(ref running, 0);
-
-        public bool IsRunning => Volatile.Read(ref running) == 1;
-    }
-
-    /// <summary>
-    /// ゲートを取得できた場合だけ処理を実行し、完了後にゲートを解放する。
-    /// 実行できなかった場合は false を返し、処理は走らない。
-    /// </summary>
-    internal static async Task<bool> TryRunProjectLoadExclusiveAsync(
-        SingleFlightGate gate,
-        Func<Task> operation)
-    {
-        ArgumentNullException.ThrowIfNull(gate);
-        ArgumentNullException.ThrowIfNull(operation);
-        if (!gate.TryEnter())
-            return false;
-
-        try
-        {
-            await operation();
-            return true;
-        }
-        finally
-        {
-            gate.Exit();
-        }
-    }
-
-    /// <summary>
-    /// プロジェクトファイルを背景で読み込む。読み込み完了時に破棄済みであれば
-    /// 結果を適用せず null を返す。読み込み例外はそのまま呼び出し側へ伝わる。
-    /// </summary>
-    internal static async Task<ProjectLoadResult?> LoadProjectInBackgroundAsync(
-        string fileName,
-        Func<string, ProjectLoadResult> load,
-        Func<bool> isDisposed)
-    {
-        ArgumentNullException.ThrowIfNull(load);
-        ArgumentNullException.ThrowIfNull(isDisposed);
-        var result = await Task.Run(() => load(fileName));
-        return isDisposed() ? null : result;
-    }
-
     public MainForm()
     {
         UiTheme.SetBaseFontSize(appSettings.UiFontSize);
@@ -271,7 +220,7 @@ public sealed class MainForm : Form
         var menu = mainMenu.Menu;
 
         var content = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
-        var navigation = new Panel { Dock = DockStyle.Left, Width = ComputeNavDimensions(UiTheme.BaseFontSize).NavWidth, BackColor = UiTheme.NavBackground, Padding = new Padding(8) };
+        var navigation = new Panel { Dock = DockStyle.Left, Width = MainNavigationLayout.ComputeNavDimensions(UiTheme.BaseFontSize).NavWidth, BackColor = UiTheme.NavBackground, Padding = new Padding(8) };
         navigationPanel = navigation;
         var work = workArea;
         work.Controls.Add(listView);
@@ -317,7 +266,7 @@ public sealed class MainForm : Form
         var statusPanel = new Panel
         {
             Dock = DockStyle.Bottom,
-            Height = ComputeNavDimensions(UiTheme.BaseFontSize).StatusBarHeight,
+            Height = MainNavigationLayout.ComputeNavDimensions(UiTheme.BaseFontSize).StatusBarHeight,
             BackColor = UiTheme.SurfaceElevated,
             Padding = new Padding(8, 0, 8, 0)
         };
@@ -369,7 +318,7 @@ public sealed class MainForm : Form
             return;
 
         var root = Path.GetFullPath(dialog.SelectedPath);
-        if (!project.AudioFolders.Any(folder => SameAudioPath(folder, root)))
+        if (!project.AudioFolders.Any(folder => AudioPaths.Same(folder, root)))
         {
             project.AudioFolders.Add(root);
             isDirty = true;
@@ -532,7 +481,7 @@ public sealed class MainForm : Form
             if (!string.IsNullOrWhiteSpace(selectedFolder)
                 && !string.Equals(selectedFolder, AudioListView.BookmarksFolderTag, StringComparison.Ordinal))
             {
-                selectedFolder = project.AudioFolders.FirstOrDefault(folder => IsPathWithinFolder(selectedFolder, folder));
+                selectedFolder = project.AudioFolders.FirstOrDefault(folder => AudioPaths.IsWithinFolder(selectedFolder, folder));
             }
             RefreshAudioSourceSelectorWithFolder(activeAudioPath, selectedFolder);
             var warningCount = results.Sum(result => result.Warnings.Count);
@@ -568,7 +517,7 @@ public sealed class MainForm : Form
             var fullPath = Path.GetFullPath(rawPath);
             if (Directory.Exists(fullPath))
             {
-                if (!project.AudioFolders.Any(folder => SameAudioPath(folder, fullPath)))
+                if (!project.AudioFolders.Any(folder => AudioPaths.Same(folder, fullPath)))
                 {
                     project.AudioFolders.Add(fullPath);
                     isDirty = true;
@@ -617,7 +566,7 @@ public sealed class MainForm : Form
 
     private bool RegisterOrUpdateAudioSource(string fullPath, WaveFile loadedWave)
     {
-        var existingSource = project.AudioSources.FirstOrDefault(source => SameAudioPath(source.ResolvedPath, fullPath));
+        var existingSource = project.AudioSources.FirstOrDefault(source => AudioPaths.Same(source.ResolvedPath, fullPath));
         if (existingSource is null)
         {
             var isFirstSource = project.AudioSources.Count == 0;
@@ -785,8 +734,8 @@ public sealed class MainForm : Form
 
     private void UpdateNavWavBadge()
     {
-        navWaveImage ??= CreateNavWaveImage(enabled: true);
-        navWaveImageDisabled ??= CreateNavWaveImage(enabled: false);
+        navWaveImage ??= NavWaveImageFactory.Create(enabled: true);
+        navWaveImageDisabled ??= NavWaveImageFactory.Create(enabled: false);
 
         var path = playbackCoordinator.GetNavDragFilePath();
         if (string.IsNullOrWhiteSpace(path))
@@ -810,28 +759,9 @@ public sealed class MainForm : Form
         uiToolTip.SetToolTip(navFileLabel, tip);
     }
 
-    internal readonly record struct NavDimensions(
-        int NavWidth,
-        int NavButtonHeight,
-        int NavFileLabelHeight,
-        int StatusBarHeight,
-        int NavIconHeight);
-
-    /// <summary>
-    /// ナビゲーションとステータスバーの寸法をUIフォントサイズへ連動させる。
-    /// 基準値はフォント9pt時の従来値（幅115、ボタン高さ38、ファイル名ラベル24、
-    /// ステータスバー26、アイコン82）で、倍率（フォントサイズ / 9）を掛ける。
-    /// </summary>
-    internal static NavDimensions ComputeNavDimensions(double fontSize) => new(
-        UiTheme.ScaleDimension(115, fontSize),
-        UiTheme.ScaleDimension(38, fontSize),
-        UiTheme.ScaleDimension(24, fontSize),
-        UiTheme.ScaleDimension(26, fontSize),
-        UiTheme.ScaleDimension(82, fontSize));
-
     private void ApplyNavDimensions()
     {
-        var dimensions = ComputeNavDimensions(UiTheme.BaseFontSize);
+        var dimensions = MainNavigationLayout.ComputeNavDimensions(UiTheme.BaseFontSize);
         if (navigationPanel is not null)
             navigationPanel.Width = dimensions.NavWidth;
         cutNavButton.Height = dimensions.NavButtonHeight;
@@ -842,47 +772,10 @@ public sealed class MainForm : Form
             statusPanel.Height = dimensions.StatusBarHeight;
 
         // アイコン領域は、再生成されるビットマップが収まる高さにする。
-        var layout = ComputeNavWaveImageLayout(UiTheme.BaseFontSize, MeasureNavWaveTextHeight());
+        var layout = MainNavigationLayout.ComputeNavWaveImageLayout(UiTheme.BaseFontSize, NavWaveImageFactory.MeasureTextHeight());
         navIcon.Height = Math.Max(
             dimensions.NavIconHeight,
             layout.Height + UiTheme.ScaleDimension(6, UiTheme.BaseFontSize));
-    }
-
-    internal readonly record struct NavWaveImageLayout(
-        int Width,
-        int Height,
-        int BarCenterY,
-        int BarWidth,
-        int BarGap,
-        int TextTop,
-        int TextHeight);
-
-    /// <summary>
-    /// ナビ画像の寸法をUIフォントサイズへ連動させる。基準値はフォント9pt時の従来値
-    /// （幅96、バー中心30、バー幅4、間隔3、文字上端52、文字高さ20、下余白4）で、
-    /// 倍率（フォントサイズ / 9）を掛ける。文字高さは実測値より小さくしないため、
-    /// 基本サイズを大きくしても文字が領域を超えない。
-    /// </summary>
-    internal static NavWaveImageLayout ComputeNavWaveImageLayout(double fontSize, int measuredTextHeight)
-    {
-        var textHeight = Math.Max(
-            UiTheme.ScaleDimension(20, fontSize),
-            Math.Max(0, measuredTextHeight));
-        var textTop = UiTheme.ScaleDimension(52, fontSize);
-        return new NavWaveImageLayout(
-            UiTheme.ScaleDimension(96, fontSize),
-            textTop + textHeight + UiTheme.ScaleDimension(4, fontSize),
-            UiTheme.ScaleDimension(30, fontSize),
-            UiTheme.ScaleDimension(4, fontSize),
-            UiTheme.ScaleDimension(3, fontSize),
-            textTop,
-            textHeight);
-    }
-
-    private static int MeasureNavWaveTextHeight()
-    {
-        using var font = UiTheme.CreateFont(1f, FontStyle.Bold);
-        return TextRenderer.MeasureText(".wav", font).Height;
     }
 
     /// <summary>フォント変更時にナビ画像を作り直す。旧ビットマップは差し替え後に破棄する。</summary>
@@ -890,44 +783,11 @@ public sealed class MainForm : Form
     {
         var oldEnabled = navWaveImage;
         var oldDisabled = navWaveImageDisabled;
-        navWaveImage = CreateNavWaveImage(enabled: true);
-        navWaveImageDisabled = CreateNavWaveImage(enabled: false);
+        navWaveImage = NavWaveImageFactory.Create(enabled: true);
+        navWaveImageDisabled = NavWaveImageFactory.Create(enabled: false);
         UpdateNavWavBadge();
         oldEnabled?.Dispose();
         oldDisabled?.Dispose();
-    }
-
-    private static Bitmap CreateNavWaveImage(bool enabled)
-    {
-        using var font = UiTheme.CreateFont(1f, FontStyle.Bold);
-        var layout = ComputeNavWaveImageLayout(
-            UiTheme.BaseFontSize,
-            TextRenderer.MeasureText(".wav", font).Height);
-        var bitmap = new Bitmap(layout.Width, layout.Height);
-        using var graphics = Graphics.FromImage(bitmap);
-        graphics.Clear(UiTheme.SurfaceElevated);
-        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-
-        var barColor = enabled ? UiTheme.TextPrimary : UiTheme.TextMuted;
-        using var barBrush = new SolidBrush(barColor);
-        int[] baseHeights = [10, 22, 34, 18, 40, 28, 44, 24, 36, 16, 30, 12];
-        var totalWidth = baseHeights.Length * layout.BarWidth + (baseHeights.Length - 1) * layout.BarGap;
-        var x = (bitmap.Width - totalWidth) / 2;
-        foreach (var baseHeight in baseHeights)
-        {
-            var height = UiTheme.ScaleDimension(baseHeight, UiTheme.BaseFontSize);
-            graphics.FillRectangle(barBrush, x, layout.BarCenterY - height / 2, layout.BarWidth, height);
-            x += layout.BarWidth + layout.BarGap;
-        }
-
-        TextRenderer.DrawText(
-            graphics,
-            ".wav",
-            font,
-            new Rectangle(0, layout.TextTop, bitmap.Width, layout.TextHeight),
-            barColor,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        return bitmap;
     }
 
     private void OnNavIconMouseDown(object? sender, MouseEventArgs e)
@@ -1084,8 +944,8 @@ public sealed class MainForm : Form
     }
 
     private EditorState CaptureEditorState() => new(
-        Clone(project.Phonemes),
-        CloneAssignments(project.LyricAssignments),
+        EditorStateCloning.ClonePhonemes(project.Phonemes),
+        EditorStateCloning.CloneLyricAssignments(project.LyricAssignments),
         project.Lyrics,
         activeLyrics,
         lyricSequenceAudioPath,
@@ -1114,7 +974,7 @@ public sealed class MainForm : Form
             sourceState.Source.Lyrics = sourceState.Lyrics;
         }
 
-        if (SameAudioPath(state.LyricSequenceAudioPath, lyricSequenceAudioPath))
+        if (AudioPaths.Same(state.LyricSequenceAudioPath, lyricSequenceAudioPath))
         {
             activeLyrics = state.ActiveLyrics;
             lyricUnits = session.ParseLyrics(activeLyrics).ToList();
@@ -1135,44 +995,6 @@ public sealed class MainForm : Form
         listView.RefreshAudioSourceList(activeAudioPath);
         listView.SelectAudioListPaths(state.SelectedAudioSourcePaths);
     }
-
-    private static List<PhonemeEntry> Clone(IEnumerable<PhonemeEntry> source) => source.Select(e => new PhonemeEntry
-    {
-        Id = e.Id,
-        Label = e.Label,
-        FileName = e.FileName,
-        SourceAudioPath = e.SourceAudioPath,
-        ExportedAudioPath = e.ExportedAudioPath,
-        Pronunciation = e.Pronunciation,
-        Consonant = e.Consonant,
-        Vowel = e.Vowel,
-        UseCount = e.UseCount,
-        IsFavorite = e.IsFavorite,
-        Memo = e.Memo,
-        Kind = e.Kind,
-        PreviousVowel = e.PreviousVowel,
-        NextConsonant = e.NextConsonant,
-        IsBreath = e.IsBreath,
-        StartSeconds = e.StartSeconds,
-        CueSeconds = e.CueSeconds,
-        EndSeconds = e.EndSeconds,
-        PitchHz = e.PitchHz,
-        PitchMidi = e.PitchMidi,
-        PitchSortValue = e.PitchSortValue,
-        PitchLabel = e.PitchLabel,
-        NativeMidicent = e.NativeMidicent,
-        NativePreviousWord = e.NativePreviousWord,
-        NativeNextWord = e.NativeNextWord,
-        LyricPosition = e.LyricPosition
-    }).ToList();
-
-    private static List<LyricAssignment> CloneAssignments(IEnumerable<LyricAssignment> source) =>
-        source.Select(assignment => new LyricAssignment
-        {
-            PhonemeEntryId = assignment.PhonemeEntryId,
-            Position = assignment.Position,
-            AudioSourcePath = assignment.AudioSourcePath
-        }).ToList();
 
     private void ApplyFilter(Guid? exactPhonemeId = null, bool forcePopulateTable = false)
     {
@@ -1213,7 +1035,7 @@ public sealed class MainForm : Form
     private async Task OpenProjectFromPathAsync(string fileName)
     {
         // 読み込み中は2回目の開始を止める。ゲートは適用と音声読み込みまで含めて保持する。
-        await TryRunProjectLoadExclusiveAsync(
+        await ProjectLoadGate.TryRunProjectLoadExclusiveAsync(
             projectLoadGate,
             () => OpenProjectFromPathCoreAsync(fileName));
     }
@@ -1225,7 +1047,7 @@ public sealed class MainForm : Form
         {
             // 読み込みは背景で行い、UIスレッドを塞がない。
             // 完了時にフォームが破棄済みなら結果を適用しない。
-            var loadedResult = await LoadProjectInBackgroundAsync(
+            var loadedResult = await ProjectLoadGate.LoadProjectInBackgroundAsync(
                 fileName,
                 ProjectFileStore.Load,
                 () => IsDisposed);
@@ -1418,10 +1240,6 @@ public sealed class MainForm : Form
         cutView.UpdateLyricProgress();
     }
 
-    private static bool SameAudioPath(string? left, string? right) => AudioPaths.Same(left, right);
-
-    private static bool IsPathWithinFolder(string filePath, string folderPath) => AudioPaths.IsWithinFolder(filePath, folderPath);
-
     private void MarkProjectDirty()
     {
         isDirty = true;
@@ -1468,7 +1286,7 @@ public sealed class MainForm : Form
                 DefaultExt = "json",
                 FileName = string.IsNullOrWhiteSpace(project.Name)
                     ? "キャラクター.json"
-                    : SanitizeFileName(project.Name) + ".json"
+                    : FileNameSanitizer.Sanitize(project.Name) + ".json"
             };
             if (dialog.ShowDialog(this) != DialogResult.OK)
                 return false;
@@ -1525,7 +1343,7 @@ public sealed class MainForm : Form
             AddExtension = true,
             FileName = string.IsNullOrWhiteSpace(project.Name)
                 ? "project_native.json"
-                : SanitizeFileName(project.Name) + "_native.json"
+                : FileNameSanitizer.Sanitize(project.Name) + "_native.json"
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
@@ -1620,7 +1438,7 @@ public sealed class MainForm : Form
             if (visible)
             {
                 StartPosition = FormStartPosition.Manual;
-                Bounds = ClampToWorkingArea(bounds);
+                Bounds = WindowBounds.ClampToWorkingArea(bounds, Screen.FromRectangle(bounds).WorkingArea);
                 if (appSettings.WindowMaximized)
                     WindowState = FormWindowState.Maximized;
                 return;
@@ -1630,17 +1448,6 @@ public sealed class MainForm : Form
         // 既定サイズが作業領域を超える場合は収まる大きさにする。
         Width = Math.Min(Width, workingArea.Width);
         Height = Math.Min(Height, workingArea.Height);
-    }
-
-    private static Rectangle ClampToWorkingArea(Rectangle bounds)
-    {
-        var screen = Screen.FromRectangle(bounds);
-        var area = screen.WorkingArea;
-        var width = Math.Min(bounds.Width, area.Width);
-        var height = Math.Min(bounds.Height, area.Height);
-        var left = Math.Clamp(bounds.Left, area.Left, Math.Max(area.Left, area.Right - width));
-        var top = Math.Clamp(bounds.Top, area.Top, Math.Max(area.Top, area.Bottom - height));
-        return new Rectangle(left, top, width, height);
     }
 
     private void SaveWindowState()
@@ -1839,7 +1646,7 @@ public sealed class MainForm : Form
             || IsDisposed;
 
         var selectedListPaths = listView.GetSelectedSourcePaths().ToArray();
-        if (!selectedListPaths.Any(selectedPath => SameAudioPath(selectedPath, fullPath)))
+        if (!selectedListPaths.Any(selectedPath => AudioPaths.Same(selectedPath, fullPath)))
             selectedListPaths = [fullPath];
 
         listView.CancelAudioPitchPreview();
@@ -1897,7 +1704,7 @@ public sealed class MainForm : Form
     private void ApplyLoadedAudio(string fullPath, WaveFile loadedWave)
     {
         wave = loadedWave;
-        var source = project.AudioSources.FirstOrDefault(item => SameAudioPath(item.ResolvedPath, fullPath));
+        var source = project.AudioSources.FirstOrDefault(item => AudioPaths.Same(item.ResolvedPath, fullPath));
         if (source is not null)
         {
             var metadataChanged = source.DurationSeconds != wave.DurationSeconds
@@ -1934,7 +1741,7 @@ public sealed class MainForm : Form
             return;
         }
 
-        var baseName = SanitizeFileName(entry?.Pronunciation ?? Path.GetFileNameWithoutExtension(sourcePath));
+        var baseName = FileNameSanitizer.Sanitize(entry?.Pronunciation ?? Path.GetFileNameWithoutExtension(sourcePath));
         using var dialog = new SaveFileDialog
         {
             Filter = "WAVファイル (*.wav)|*.wav",
@@ -1959,13 +1766,6 @@ public sealed class MainForm : Form
         {
             ErrorReporting.ShowError(this, "WAVを書き出せませんでした", ex, "書き出しエラー");
         }
-    }
-
-    private static string SanitizeFileName(string value)
-    {
-        var invalid = Path.GetInvalidFileNameChars().ToHashSet();
-        var sanitized = string.Concat(value.Select(character => invalid.Contains(character) ? '_' : character)).Trim();
-        return string.IsNullOrWhiteSpace(sanitized) ? "phoneme" : sanitized;
     }
 
     private void OnKeyDown(object? sender, KeyEventArgs e)

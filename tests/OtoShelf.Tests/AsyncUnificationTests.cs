@@ -18,7 +18,7 @@ public sealed class AsyncUnificationTests
     [Fact]
     public async Task ProjectLoadGatePreventsSecondConcurrentStart()
     {
-        var gate = new MainForm.SingleFlightGate();
+        var gate = new SingleFlightGate();
         var loadCount = 0;
         using var release = new ManualResetEventSlim(false);
 
@@ -28,8 +28,8 @@ public sealed class AsyncUnificationTests
             await Task.Run(() => release.Wait(TimeSpan.FromSeconds(10)));
         }
 
-        var first = MainForm.TryRunProjectLoadExclusiveAsync(gate, Operation);
-        var second = MainForm.TryRunProjectLoadExclusiveAsync(gate, Operation);
+        var first = ProjectLoadGate.TryRunProjectLoadExclusiveAsync(gate, Operation);
+        var second = ProjectLoadGate.TryRunProjectLoadExclusiveAsync(gate, Operation);
 
         // 2回目の開始は実行されず、読み込み回数は1回のままである。
         Assert.False(await second);
@@ -42,22 +42,22 @@ public sealed class AsyncUnificationTests
         Assert.False(gate.IsRunning);
 
         // 完了後は再度実行できる（読み込み回数は2回になる）。
-        Assert.True(await MainForm.TryRunProjectLoadExclusiveAsync(gate, Operation));
+        Assert.True(await ProjectLoadGate.TryRunProjectLoadExclusiveAsync(gate, Operation));
         Assert.Equal(2, loadCount);
     }
 
     [Fact]
     public async Task ProjectLoadGateReleasesAfterException()
     {
-        var gate = new MainForm.SingleFlightGate();
+        var gate = new SingleFlightGate();
 
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => MainForm.TryRunProjectLoadExclusiveAsync(
+            () => ProjectLoadGate.TryRunProjectLoadExclusiveAsync(
                 gate,
                 () => throw new InvalidOperationException("読み込み失敗")));
 
         Assert.False(gate.IsRunning);
-        Assert.True(await MainForm.TryRunProjectLoadExclusiveAsync(gate, () => Task.CompletedTask));
+        Assert.True(await ProjectLoadGate.TryRunProjectLoadExclusiveAsync(gate, () => Task.CompletedTask));
     }
 
     [Fact]
@@ -67,7 +67,7 @@ public sealed class AsyncUnificationTests
         var callerThreadId = Environment.CurrentManagedThreadId;
         var loadThreadId = -1;
 
-        var result = await MainForm.LoadProjectInBackgroundAsync(
+        var result = await ProjectLoadGate.LoadProjectInBackgroundAsync(
             "dummy.json",
             _ =>
             {
@@ -85,7 +85,7 @@ public sealed class AsyncUnificationTests
     {
         var expected = new ProjectLoadResult(new OnsoProject(), ImportedFromNativeJson: false);
 
-        var result = await MainForm.LoadProjectInBackgroundAsync(
+        var result = await ProjectLoadGate.LoadProjectInBackgroundAsync(
             "dummy.json",
             _ => expected,
             () => true);
@@ -97,7 +97,7 @@ public sealed class AsyncUnificationTests
     public async Task LoadProjectInBackgroundPropagatesLoadException()
     {
         await Assert.ThrowsAsync<IOException>(
-            () => MainForm.LoadProjectInBackgroundAsync(
+            () => ProjectLoadGate.LoadProjectInBackgroundAsync(
                 "dummy.json",
                 _ => throw new IOException("読み込み失敗"),
                 () => false));
@@ -112,7 +112,7 @@ public sealed class AsyncUnificationTests
             // 空のJSONオブジェクトは音素0件・音源0件のプロジェクトとして読み込める。
             await File.WriteAllTextAsync(path, "{}");
 
-            var result = await MainForm.LoadProjectInBackgroundAsync(
+            var result = await ProjectLoadGate.LoadProjectInBackgroundAsync(
                 path,
                 ProjectFileStore.Load,
                 () => false);

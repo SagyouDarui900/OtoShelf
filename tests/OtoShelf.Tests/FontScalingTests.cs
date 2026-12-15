@@ -148,7 +148,7 @@ public sealed class FontScalingTests
     public void NavDimensionsMatchHandCalculation(
         double fontSize, int navWidth, int navButtonHeight, int navFileLabelHeight, int statusBarHeight, int navIconHeight)
     {
-        var dimensions = MainForm.ComputeNavDimensions(fontSize);
+        var dimensions = MainNavigationLayout.ComputeNavDimensions(fontSize);
         Assert.Equal(navWidth, dimensions.NavWidth);
         Assert.Equal(navButtonHeight, dimensions.NavButtonHeight);
         Assert.Equal(navFileLabelHeight, dimensions.NavFileLabelHeight);
@@ -169,7 +169,7 @@ public sealed class FontScalingTests
         double fontSize, int measuredTextHeight,
         int width, int height, int barCenterY, int barWidth, int barGap, int textTop, int textHeight)
     {
-        var layout = MainForm.ComputeNavWaveImageLayout(fontSize, measuredTextHeight);
+        var layout = MainNavigationLayout.ComputeNavWaveImageLayout(fontSize, measuredTextHeight);
         Assert.Equal(width, layout.Width);
         Assert.Equal(height, layout.Height);
         Assert.Equal(barCenterY, layout.BarCenterY);
@@ -236,7 +236,7 @@ public sealed class FontScalingTests
                 Assert.Equal(96, navIcon.Image!.Width);
                 using (var font = UiTheme.CreateFont(1f, FontStyle.Bold))
                 {
-                    var expectedLayout = MainForm.ComputeNavWaveImageLayout(
+                    var expectedLayout = MainNavigationLayout.ComputeNavWaveImageLayout(
                         9, TextRenderer.MeasureText(".wav", font).Height);
                     Assert.Equal(expectedLayout.Height, navIcon.Image.Height);
                     // アイコン高さは従来82と、画像高さ+6の大きい方になる。
@@ -254,7 +254,7 @@ public sealed class FontScalingTests
                 Assert.Equal(149, navIcon.Image!.Width);
                 using (var font = UiTheme.CreateFont(1f, FontStyle.Bold))
                 {
-                    var expectedLayout = MainForm.ComputeNavWaveImageLayout(
+                    var expectedLayout = MainNavigationLayout.ComputeNavWaveImageLayout(
                         14, TextRenderer.MeasureText(".wav", font).Height);
                     Assert.Equal(expectedLayout.Height, navIcon.Image.Height);
                     Assert.True(navIcon.Height >= navIcon.Image.Height);
