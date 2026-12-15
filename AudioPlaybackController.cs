@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Threading;
+using NAudio;
 using NAudio.Wave;
 using OtoShelf.Audio;
 
@@ -14,15 +16,27 @@ public sealed class AudioPlaybackController : IDisposable
     // PlaybackStopped はNAudio側スレッドで発生し得るため、生成時の同期コンテキストへ戻して通知する。
     // 取得できない場合はタイマー側の判定で通知する。
     private readonly SynchronizationContext? uiContext = SynchronizationContext.Current;
+    private readonly Func<string, WaveStream> openReader;
+    private readonly Func<IWavePlayer> createPlayer;
+    // エラー停止の原因は PlaybackStopped 発生スレッドで受け取り、UIスレッド側の終端通知で使う。
+    private readonly object pendingErrorLock = new();
     private WaveStream? reader;
-    private WaveOutEvent? player;
-    private double stopAt = double.NaN;
+    private IWavePlayer? player;
+    private Exception? pendingError;
+    private int pendingErrorGeneration;
     private int playbackGeneration;
     private bool endSignaled;
     private bool disposed;
 
     public AudioPlaybackController()
+        : this(AudioFileReaderFactory.Open, () => new WaveOutEvent())
     {
+    }
+
+    internal AudioPlaybackController(Func<string, WaveStream> openReader, Func<IWavePlayer> createPlayer)
+    {
+        this.openReader = openReader ?? throw new ArgumentNullException(nameof(openReader));
+        this.createPlayer = createPlayer ?? throw new ArgumentNullException(nameof(createPlayer));
         playbackTimer.Tick += (_, _) => CheckPlayback();
     }
 
@@ -31,6 +45,22 @@ public sealed class AudioPlaybackController : IDisposable
 
     /// <summary>再生が終端（停止位置またはファイル終端）に達したときに発生する。</summary>
     public event Action? PlaybackEnded;
+
+    /// <summary>デバイスエラー等で再生が異常停止したときに発生する。引数は停止の原因である。</summary>
+    public event Action<Exception>? PlaybackFailed;
+
+    /// <summary>
+    /// 再生開始・停止・シークで発生し得る、再生エラーとして表示すべき例外かどうか。
+    /// ObjectDisposedException は InvalidOperationException の派生として含まれる。
+    /// </summary>
+    internal static bool IsPlaybackException(Exception exception) =>
+        exception is IOException
+            or UnauthorizedAccessException
+            or NotSupportedException
+            or ArgumentException
+            or InvalidOperationException
+            or COMException
+            or MmException;
 
     public bool IsPlaying => player is not null;
 
@@ -42,25 +72,40 @@ public sealed class AudioPlaybackController : IDisposable
     public void PlayRange(string sourcePath, double startSeconds, double endSeconds)
     {
         Stop();
-        reader = AudioFileReaderFactory.Open(sourcePath);
-        reader.CurrentTime = TimeSpan.FromSeconds(startSeconds);
-        stopAt = endSeconds;
-        StartPlayer(ComputeEndPosition(endSeconds));
+        reader = openReader(sourcePath);
+        try
+        {
+            reader.CurrentTime = TimeSpan.FromSeconds(startSeconds);
+            StartPlayer(ComputeEndPosition(endSeconds));
+        }
+        catch
+        {
+            // Open 後の失敗で reader/player を残すと、無音のまま再生中状態が残る。
+            Stop();
+            throw;
+        }
     }
 
     /// <summary>Audio List の音源を再生し、実際に開始した位置（秒）を返す。</summary>
     public double PlayListSource(string sourcePath, double startSeconds)
     {
         Stop();
-        reader = AudioFileReaderFactory.Open(sourcePath);
-        var duration = Math.Max(0.01, reader.TotalTime.TotalSeconds);
-        var clampedStart = Math.Clamp(startSeconds, 0.0, Math.Max(0.0, duration - 0.02));
-        if (clampedStart > 0)
-            reader.CurrentTime = TimeSpan.FromSeconds(clampedStart);
-        stopAt = duration;
-        ListPlaybackPath = sourcePath;
-        StartPlayer(reader.Length);
-        return clampedStart;
+        reader = openReader(sourcePath);
+        try
+        {
+            var duration = Math.Max(0.01, reader.TotalTime.TotalSeconds);
+            var clampedStart = Math.Clamp(startSeconds, 0.0, Math.Max(0.0, duration - 0.02));
+            if (clampedStart > 0)
+                reader.CurrentTime = TimeSpan.FromSeconds(clampedStart);
+            ListPlaybackPath = sourcePath;
+            StartPlayer(reader.Length);
+            return clampedStart;
+        }
+        catch
+        {
+            Stop();
+            throw;
+        }
     }
 
     /// <summary>
@@ -71,8 +116,13 @@ public sealed class AudioPlaybackController : IDisposable
     {
         var generation = ++playbackGeneration;
         endSignaled = false;
-        player = new WaveOutEvent();
-        player.PlaybackStopped += (_, _) => OnPlayerStopped(generation);
+        lock (pendingErrorLock)
+        {
+            pendingError = null;
+            pendingErrorGeneration = generation;
+        }
+        player = createPlayer();
+        player.PlaybackStopped += (_, args) => OnPlayerStopped(generation, args.Exception);
         player.Init(new EndLimitedWaveProvider(reader!, endPosition));
         player.Play();
         playbackTimer.Start();
@@ -88,8 +138,18 @@ public sealed class AudioPlaybackController : IDisposable
         return Math.Clamp(endPosition, startPosition, reader.Length);
     }
 
-    private void OnPlayerStopped(int generation)
+    private void OnPlayerStopped(int generation, Exception? error)
     {
+        // エラー停止の原因を保持する。通知の投稿が遅れた場合はタイマー経路がこの原因を使う。
+        if (error is not null)
+        {
+            lock (pendingErrorLock)
+            {
+                pendingError = error;
+                pendingErrorGeneration = generation;
+            }
+        }
+
         if (uiContext is null)
             return;
 
@@ -103,7 +163,28 @@ public sealed class AudioPlaybackController : IDisposable
             return;
 
         endSignaled = true;
-        PlaybackEnded?.Invoke();
+        Exception? error;
+        lock (pendingErrorLock)
+        {
+            error = pendingErrorGeneration == generation ? pendingError : null;
+            pendingError = null;
+        }
+
+        // デバイスエラー停止は通常終端と区別する。エラー時はループ・連続再生へ進ませない。
+        if (error is not null)
+            PlaybackFailed?.Invoke(error);
+        else
+            PlaybackEnded?.Invoke();
+    }
+
+    /// <summary>再生中の例外をエラー停止として通知する（タイマーの位置読み取り失敗等）。</summary>
+    private void SignalPlaybackError(int generation, Exception error)
+    {
+        if (generation != playbackGeneration || endSignaled || reader is null)
+            return;
+
+        endSignaled = true;
+        PlaybackFailed?.Invoke(error);
     }
 
     /// <summary>
@@ -142,16 +223,43 @@ public sealed class AudioPlaybackController : IDisposable
     {
         playbackGeneration++;
         playbackTimer.Stop();
-        stopAt = double.NaN;
         ListPlaybackPath = null;
-        player?.Stop();
-        player?.Dispose();
+        lock (pendingErrorLock)
+            pendingError = null;
+
+        var oldPlayer = player;
         player = null;
-        reader?.Dispose();
+        var oldReader = reader;
         reader = null;
+
+        // 停止・解放の失敗で、呼び出し側が処理中の例外を上書きしない。
+        try
+        {
+            oldPlayer?.Stop();
+        }
+        catch (Exception ex) when (IsPlaybackException(ex))
+        {
+            AppLog.Write("playback-stop", ex);
+        }
+        try
+        {
+            oldPlayer?.Dispose();
+        }
+        catch (Exception ex) when (IsPlaybackException(ex))
+        {
+            AppLog.Write("playback-stop", ex);
+        }
+        try
+        {
+            oldReader?.Dispose();
+        }
+        catch (Exception ex) when (IsPlaybackException(ex))
+        {
+            AppLog.Write("playback-stop", ex);
+        }
     }
 
-    private void CheckPlayback()
+    internal void CheckPlayback()
     {
         if (reader is null)
             return;
@@ -159,9 +267,8 @@ public sealed class AudioPlaybackController : IDisposable
         var currentSeconds = reader.CurrentTime.TotalSeconds;
         // 終了位置での打ち切りはプロバイダ側が行うため、ここでは再生が実際に止まったことを終了とみなす。
         // 読み取り位置（バッファ先読み分を含む）だけで判定すると、末尾の音声を切り落とす場合がある。
-        var reachedEnd = player?.PlaybackState == PlaybackState.Stopped
-            && (currentSeconds > 0 || currentSeconds >= stopAt);
-        if (reachedEnd)
+        // 位置で条件付けると、位置0のまま停止した場合に再生中状態が残るため、停止状態だけで判定する。
+        if (player?.PlaybackState == PlaybackState.Stopped)
             SignalEnd(playbackGeneration);
         else
             PositionChanged?.Invoke(currentSeconds);

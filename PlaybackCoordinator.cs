@@ -54,6 +54,7 @@ internal sealed class PlaybackCoordinator : IDisposable
 
         playback.PositionChanged += OnPlaybackPositionChanged;
         playback.PlaybackEnded += OnPlaybackEnded;
+        playback.PlaybackFailed += OnPlaybackFailed;
         libraryWatcher.RescanRequested += () => requestRescan();
         libraryWatcher.WatcherError += message => setStatus(message);
     }
@@ -234,25 +235,59 @@ internal sealed class PlaybackCoordinator : IDisposable
         }
     }
 
-    private void OnPlaybackEnded()
+    private void OnPlaybackEnded() => HandlePlaybackEnd(error: null);
+
+    private void OnPlaybackFailed(Exception exception) => HandlePlaybackEnd(exception);
+
+    private void HandlePlaybackEnd(Exception? error)
     {
-        if (playback.ListPlaybackPath is not null)
+        switch (DecidePlaybackEndAction(
+            failed: error is not null,
+            hasListPlaybackPath: playback.ListPlaybackPath is not null,
+            continuousChecked: listView.ContinuousChecked,
+            loopChecked: listView.LoopChecked))
         {
-            if (listView.ContinuousChecked)
-            {
+            case PlaybackEndAction.AdvanceContinuous:
                 listView.AdvanceAudioListPlayback(wrapAround: listView.LoopChecked);
                 return;
-            }
-
-            if (listView.LoopChecked)
-            {
+            case PlaybackEndAction.RestartLoop:
                 playback.RestartListPlayback();
                 listView.SetPitchPlaybackPosition(0);
                 return;
-            }
+            case PlaybackEndAction.StopWithError:
+                Stop();
+                ErrorReporting.ShowError(ownerWindow, "音声の再生中にエラーが発生しました", error!, "再生エラー");
+                return;
+            default:
+                Stop();
+                return;
         }
+    }
 
-        Stop();
+    internal enum PlaybackEndAction
+    {
+        Stop,
+        RestartLoop,
+        AdvanceContinuous,
+        StopWithError
+    }
+
+    /// <summary>
+    /// 再生終了時の動作を決める。エラー停止ではループ再生・連続再生へ進まず、エラー表示で止める。
+    /// 範囲再生（Audio List 再生でない）では連続・ループの対象にならない。
+    /// </summary>
+    internal static PlaybackEndAction DecidePlaybackEndAction(
+        bool failed, bool hasListPlaybackPath, bool continuousChecked, bool loopChecked)
+    {
+        if (failed)
+            return PlaybackEndAction.StopWithError;
+        if (!hasListPlaybackPath)
+            return PlaybackEndAction.Stop;
+        if (continuousChecked)
+            return PlaybackEndAction.AdvanceContinuous;
+        if (loopChecked)
+            return PlaybackEndAction.RestartLoop;
+        return PlaybackEndAction.Stop;
     }
 
     // ---- クリップ生成 ----
