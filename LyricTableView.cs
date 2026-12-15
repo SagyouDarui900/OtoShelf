@@ -14,6 +14,8 @@ public sealed class LyricTableView : UserControl
 
     public event Action<bool>? ApplyFilterRequested;
     public event Action<PhonemeEntry>? EntrySelected;
+    /// <summary>ダブルクリックや Space / Enter による試聴の依頼。行選択試聴の設定にかかわらず再生する。</summary>
+    public event Action<PhonemeEntry>? EntryPreviewRequested;
     public event Action<PhonemeEntry>? GridEntryEdited;
     public event Action<EditorState>? PushUndoStateRequested;
     public event Action? UndoSnapshotRequested;
@@ -173,6 +175,9 @@ public sealed class LyricTableView : UserControl
             if (!suppressSelectionLoad && SelectedGridEntry is { } entry)
                 EntrySelected?.Invoke(entry);
         };
+        grid.CellDoubleClick += (_, e) => HandleGridCellDoubleClick(e.RowIndex, e.ColumnIndex);
+        grid.KeyDown += OnGridKeyDown;
+        grid.PreviewKeyHandler = HandlePreviewKey;
         UiControlHelpers.EnableDoubleBuffering(grid);
         Controls.Add(grid);
         Controls.Add(filter);
@@ -295,7 +300,7 @@ public sealed class LyricTableView : UserControl
 
     public void SetAutoPlayChecked(bool value) => autoPlayTableBox.Checked = value;
 
-    private readonly DataGridView grid = new() { Dock = DockStyle.Fill, AutoGenerateColumns = false, ReadOnly = true, AllowUserToAddRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None, RowHeadersVisible = false, AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None };
+    private readonly PreviewDataGridView grid = new() { Dock = DockStyle.Fill, AutoGenerateColumns = false, ReadOnly = true, AllowUserToAddRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None, RowHeadersVisible = false, AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None };
 
     private readonly TextBox searchBox = new() { Width = 260 };
 
@@ -348,6 +353,22 @@ public sealed class LyricTableView : UserControl
     private sealed record PhoneticAttributeChoice(PhoneticAttributeFilter Filter, string Label)
     {
         public override string ToString() => Label;
+    }
+
+    /// <summary>
+    /// Space / Enter を DataGridView の既定キー処理（行移動など）より先に試聴へ
+    /// 振り分けるためのグリッド。試聴として処理したキーは消費し、既定処理へ渡さない。
+    /// </summary>
+    private sealed class PreviewDataGridView : DataGridView
+    {
+        public Func<Keys, bool>? PreviewKeyHandler { get; set; }
+
+        protected override bool ProcessDataGridViewKey(KeyEventArgs e)
+        {
+            if (PreviewKeyHandler?.Invoke(e.KeyData) == true)
+                return true;
+            return base.ProcessDataGridViewKey(e);
+        }
     }
 
     /// <summary>行高さをフォント高さから算出する。既定フォント（高さ15）では従来の46になる。</summary>
@@ -662,6 +683,60 @@ public sealed class LyricTableView : UserControl
     {
         if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && grid.Columns[e.ColumnIndex] is DataGridViewCheckBoxColumn)
             pendingGridEditBeforeState ??= CaptureStateProvider?.Invoke();
+    }
+
+    private void OnGridKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (HandlePreviewKey(e.KeyData))
+        {
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+        }
+    }
+
+    /// <summary>
+    /// グリッドフォーカス時の Space / Enter による試聴を処理する。処理した場合は true を返す。
+    /// セル編集中は処理しない。お気に入りチェックボックス上の Space は切替操作として残し、
+    /// 修飾キー付きの入力も処理しない。キーはグリッドがフォーカスを持つ場合だけ届くため、
+    /// ボタン等の既定動作とは競合しない。
+    /// </summary>
+    internal bool HandlePreviewKey(Keys keyData)
+    {
+        if (keyData != Keys.Space && keyData != Keys.Enter)
+            return false;
+        if (!grid.Focused && !grid.ContainsFocus)
+            return false;
+        if (grid.IsCurrentCellInEditMode)
+            return false;
+        if (keyData == Keys.Space && grid.CurrentCell is DataGridViewCheckBoxCell)
+            return false;
+        if (SelectedGridEntry is not { } entry)
+            return false;
+
+        EntryPreviewRequested?.Invoke(entry);
+        return true;
+    }
+
+    /// <summary>
+    /// セルのダブルクリックによる試聴を処理する。
+    /// 編集可能セル（メモ・使用回数）とチェックボックス列のダブルクリックは
+    /// 編集・切替操作として扱い、試聴しない。セル編集中も試聴しない。
+    /// </summary>
+    internal void HandleGridCellDoubleClick(int rowIndex, int columnIndex)
+    {
+        if (rowIndex < 0 || columnIndex < 0 || rowIndex >= grid.Rows.Count || columnIndex >= grid.Columns.Count)
+            return;
+        if (grid.IsCurrentCellInEditMode)
+            return;
+
+        var column = grid.Columns[columnIndex];
+        if (column is DataGridViewCheckBoxColumn)
+            return;
+        if (column is DataGridViewTextBoxColumn && !column.ReadOnly)
+            return;
+
+        if (grid.Rows[rowIndex].DataBoundItem is PhonemeEntry entry)
+            EntryPreviewRequested?.Invoke(entry);
     }
 
     private void OnGridCellValueChanged(object? sender, DataGridViewCellEventArgs e)

@@ -33,6 +33,7 @@ OtoShelf の変更履歴です。形式は [Keep a Changelog](https://keepachang
 
 - MainForm を画面ごとのビュー（Audio Cut、Lyric Table、Audio List）とサービス（再生、フォルダー監視、切り出しWAV生成、プロジェクトセッション）へ分割し、責務を分離した。
 - 切り出しWAVの既定出力先を `%LOCALAPPDATA%\OtoShelf\waves` とした（設定で変更可能）。
+- Lyric Table の行選択試聴の既定を有効にした。行のダブルクリックと、表にフォーカスがある状態でのSpace / Enterでも試聴できるようにした（行選択試聴の設定が無効でも鳴る。セル編集中は発動しない）。
 
 ### Fixed
 

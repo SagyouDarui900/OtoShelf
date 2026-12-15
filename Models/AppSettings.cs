@@ -19,7 +19,8 @@ public sealed class AppSettings
     /// <summary>切り出しWAVの出力形式（16/24はPCM、32はIEEE float）。</summary>
     public int ClipOutputBits { get; set; } = DefaultClipOutputBits;
     public bool AutoGeneratePhonemeWav { get; set; } = true;
-    public bool AutoPlayOnTableSelect { get; set; }
+    /// <summary>Lyric Table の行選択で試聴するかどうか。既定は有効。</summary>
+    public bool AutoPlayOnTableSelect { get; set; } = true;
     public bool CollapseAudioPitchGraph { get; set; }
     public bool CollapseAudioPreviewPane { get; set; }
     public bool AutoPlayAudioListOnSelect { get; set; }

@@ -89,4 +89,37 @@ public sealed class AppSettingsTests
             directory.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public void AutoPlayOnTableSelectDefaultsToTrueAndRoundTrips()
+    {
+        // 新規設定の既定値は有効。
+        Assert.True(new AppSettings().AutoPlayOnTableSelect);
+
+        var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var path = Path.Combine(directory.FullName, "settings.json");
+
+            // 保存済みの値は往復で維持される（true / false 両方）。
+            AppSettingsStore.Save(new AppSettings { AutoPlayOnTableSelect = false }, path);
+            Assert.False(AppSettingsStore.Load(path).AutoPlayOnTableSelect);
+            AppSettingsStore.Save(new AppSettings { AutoPlayOnTableSelect = true }, path);
+            Assert.True(AppSettingsStore.Load(path).AutoPlayOnTableSelect);
+
+            // フィールドの無い旧JSONは既定値 true で読める。明示された false は維持される。
+            File.WriteAllText(path, """{"AutoSaveProject":true}""");
+            Assert.True(AppSettingsStore.Load(path).AutoPlayOnTableSelect);
+            File.WriteAllText(path, """{"AutoPlayOnTableSelect":false}""");
+            Assert.False(AppSettingsStore.Load(path).AutoPlayOnTableSelect);
+
+            // Clone は値を引き継ぐ。
+            Assert.False(new AppSettings { AutoPlayOnTableSelect = false }.Clone().AutoPlayOnTableSelect);
+            Assert.True(new AppSettings { AutoPlayOnTableSelect = true }.Clone().AutoPlayOnTableSelect);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 }

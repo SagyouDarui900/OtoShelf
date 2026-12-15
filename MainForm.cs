@@ -133,6 +133,7 @@ public sealed class MainForm : Form
         lyricView.CaptureStateProvider = CaptureEditorState;
         lyricView.ApplyFilterRequested += force => ApplyFilter(forcePopulateTable: force);
         lyricView.EntrySelected += LoadSelected;
+        lyricView.EntryPreviewRequested += entry => LoadSelected(entry, forcePreview: true);
         lyricView.PushUndoStateRequested += state => editHistory.Push(state);
         lyricView.UndoSnapshotRequested += PushUndo;
         lyricView.ProjectDirty += MarkProjectDirty;
@@ -786,12 +787,19 @@ public sealed class MainForm : Form
             ? project.Phonemes.FirstOrDefault(entry => entry.Id == id)
             : null);
 
-    private void LoadSelected(PhonemeEntry entry)
+    private void LoadSelected(PhonemeEntry entry) => LoadSelected(entry, forcePreview: false);
+
+    /// <summary>
+    /// 選択音素を読み込む。forcePreview の場合は行選択試聴の設定にかかわらず試聴する。
+    /// 高速に選択を切り替えた場合は、最後の選択だけが再生される
+    /// （LoadPhonemeEntry 側で現在の選択と一致する場合だけ適用されるため）。
+    /// </summary>
+    private void LoadSelected(PhonemeEntry entry, bool forcePreview)
     {
         selectedPhonemeId = entry.Id;
         cutView.LoadPhonemeEntry(entry, scrollToPhoneme: true, afterSelectionApplied: () =>
         {
-            if (activePageIndex == 1 && appSettings.AutoPlayOnTableSelect)
+            if (activePageIndex == 1 && (forcePreview || appSettings.AutoPlayOnTableSelect))
                 playbackCoordinator.PlaySelection();
         });
         playbackCoordinator.RequestClipGeneration(entry);
