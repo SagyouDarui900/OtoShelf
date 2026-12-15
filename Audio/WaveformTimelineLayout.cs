@@ -12,7 +12,38 @@ public sealed record WaveformTimelineMetrics(
     int BarWaveformGap = 4,
     int WaveformHeight = 76,
     int RowBottomPadding = 8,
-    int HandleHalfWidth = 5);
+    int HandleHalfWidth = 5)
+{
+    /// <summary>
+    /// 既定フォント（Yu Gothic UI 9pt 相当）のフォント高さ。
+    /// この高さ以下では従来の既定値（ヘッダー 16、レーン 22）と一致する。
+    /// </summary>
+    public const int ReferenceFontHeight = 15;
+
+    /// <summary>
+    /// フォント高さから文字を含む高さ（行ヘッダーと音素バーのレーン）を導出する。
+    /// ヘッダーはフォント高さ + 1（描画時の上オフセット 1px を含む）、
+    /// レーンはフォント高さ + 7（バー内テキストの上下余白を含む）とし、
+    /// 既定値より小さくはしない。波形高さは図形領域のためフォントに連動させない。
+    /// </summary>
+    public WaveformTimelineMetrics WithFontHeight(int fontHeight)
+    {
+        var effectiveFontHeight = fontHeight > 0 ? fontHeight : ReferenceFontHeight;
+        return this with
+        {
+            RowHeaderHeight = Math.Max(16, effectiveFontHeight + 1),
+            LaneHeight = Math.Max(22, effectiveFontHeight + 7)
+        };
+    }
+
+    /// <summary>既定メトリクスへフォント高さ由来の高さを適用して返す。</summary>
+    public static WaveformTimelineMetrics ForFontHeight(
+        int fontHeight,
+        double rowDurationSeconds = 5.0,
+        double overlapSeconds = 0.5) =>
+        new WaveformTimelineMetrics(RowDurationSeconds: rowDurationSeconds, OverlapSeconds: overlapSeconds)
+            .WithFontHeight(fontHeight);
+}
 
 public sealed record TimelinePhonemeBarLayout(
     PhonemeEntry Entry,

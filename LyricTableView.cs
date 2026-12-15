@@ -163,6 +163,56 @@ public sealed class LyricTableView : UserControl
         UiControlHelpers.EnableDoubleBuffering(grid);
         Controls.Add(grid);
         Controls.Add(filter);
+        ApplyTabOrderAndAccessibleNames(filter, filterRow1, filterRow2);
+    }
+
+    /// <summary>
+    /// タブ順序を操作順（絞り込み条件 → 検索操作 → 音素一覧）に整え、
+    /// 入力欄と一覧へ読み上げ用の名前を付ける。
+    /// </summary>
+    private void ApplyTabOrderAndAccessibleNames(
+        TableLayoutPanel filter,
+        FlowLayoutPanel filterRow1,
+        FlowLayoutPanel filterRow2)
+    {
+        filter.TabIndex = 0;
+        grid.TabIndex = 1;
+        filterRow1.TabIndex = 0;
+        filterRow2.TabIndex = 1;
+
+        fileNameSearch.TabIndex = 0;
+        vowelSearch.TabIndex = 1;
+        consonantSearch.TabIndex = 2;
+        prevVowelSearch.TabIndex = 3;
+        nextConsonantSearch.TabIndex = 4;
+        phoneticAttributeBox.TabIndex = 5;
+        exactBox.TabIndex = 6;
+        autoPlayTableBox.TabIndex = 7;
+
+        fileNameSearch.AccessibleName = "ファイル名で絞り込み";
+        vowelSearch.AccessibleName = "母音で絞り込み";
+        consonantSearch.AccessibleName = "子音で絞り込み";
+        prevVowelSearch.AccessibleName = "前の母音で絞り込み";
+        nextConsonantSearch.AccessibleName = "次の子音で絞り込み";
+        phoneticAttributeBox.AccessibleName = "音声学属性で絞り込み";
+        exactBox.AccessibleName = "完全一致で絞り込み";
+        autoPlayTableBox.AccessibleName = "行選択で試聴";
+        searchBox.AccessibleName = "フリー検索";
+        grid.AccessibleName = "音素一覧";
+
+        var row2TabIndex = 0;
+        foreach (Control control in filterRow2.Controls)
+        {
+            if (control is Label)
+            {
+                control.TabStop = false;
+                continue;
+            }
+
+            control.TabIndex = row2TabIndex++;
+            if (control is Button button)
+                button.AccessibleName = button.Text;
+        }
     }
 
     public void SelectRow(Guid entryId)

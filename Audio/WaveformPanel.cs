@@ -75,6 +75,8 @@ public sealed class WaveformPanel : Control
 
     private readonly System.Windows.Forms.Timer resizeLayoutTimer = new() { Interval = 50 };
 
+    private bool layoutPending;
+
     private string? cachedBadgeText;
     private Size cachedBadgeSize;
     private Font? cachedBadgeFont;
@@ -110,6 +112,9 @@ public sealed class WaveformPanel : Control
         BackColor = UiTheme.WaveformViewportBackground;
         ForeColor = Color.FromArgb(46, 152, 224);
         MinimumSize = new Size(300, 180);
+        AccessibleName = "波形タイムライン";
+        AccessibleDescription = "波形上で範囲を選択し、音素バーの境界を調整する領域です。再生は Space キーで行えます。";
+        scrollBar.AccessibleName = "波形スクロール";
 
         scrollBar.Scroll += (_, e) =>
         {
@@ -129,13 +134,14 @@ public sealed class WaveformPanel : Control
             if (interactionMode == InteractionMode.None)
                 Cursor = Cursors.Default;
         };
-        resizeLayoutTimer.Tick += (_, _) =>
-        {
-            resizeLayoutTimer.Stop();
-            RebuildLayout();
-        };
+        resizeLayoutTimer.Tick += (_, _) => FlushPendingLayout();
+        // DPI 変更時はフォント変更とリサイズが発生するため、
+        // OnFontChanged とリサイズ保留の確定で新しい高さへ追随する。
         Resize += (_, _) =>
         {
+            // リサイズ直後は 50ms の合流タイマーで再構築を遅らせる。
+            // 描画や入力が先に来た場合は FlushPendingLayout が保留分を確定させる。
+            layoutPending = true;
             resizeLayoutTimer.Stop();
             resizeLayoutTimer.Start();
         };
@@ -209,6 +215,31 @@ public sealed class WaveformPanel : Control
 
     public WaveformTimelineModel CurrentLayout => layoutModel;
 
+    /// <summary>リサイズ後のレイアウト再構築が合流タイマー待ちかどうか。</summary>
+    public bool HasPendingLayout => layoutPending;
+
+    /// <summary>
+    /// 保留中のリサイズレイアウトを即時に確定させる。
+    /// 描画前に呼ぶことで、旧サイズのレイアウトで描かれることを防ぐ。
+    /// </summary>
+    public void FlushPendingLayout()
+    {
+        if (!layoutPending)
+            return;
+
+        layoutPending = false;
+        resizeLayoutTimer.Stop();
+        RebuildLayout();
+    }
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        if (!IsDisposed)
+            RebuildLayout();
+    }
+
+
     public void SetWave(WaveFile wave)
     {
         peaks = wave.DetailedPreviewPeaks;
@@ -257,6 +288,7 @@ public sealed class WaveformPanel : Control
 
     public void SetPlaybackPosition(double? seconds)
     {
+        FlushPendingLayout();
         if (playbackPositionSeconds == seconds)
             return;
 
@@ -294,6 +326,7 @@ public sealed class WaveformPanel : Control
 
     public void ScrollToTime(double seconds)
     {
+        FlushPendingLayout();
         if (layoutModel.Rows.Count == 0 || !scrollBar.Visible)
             return;
 
@@ -306,6 +339,9 @@ public sealed class WaveformPanel : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
+        // 保留中のリサイズがある場合は旧レイアウトで描かず、先に確定させる。
+        // RebuildLayout が全体を無効化するため、部分描画でも新レイアウトで全面が描き直される。
+        FlushPendingLayout();
         base.OnPaint(e);
         e.Graphics.Clear(BackColor);
 
@@ -340,7 +376,19 @@ public sealed class WaveformPanel : Control
         var leftOverlapRect = OffsetY(row.LeftOverlapBounds, -scrollOffset);
         var rightOverlapRect = OffsetY(row.RightOverlapBounds, -scrollOffset);
 
-        graphics.DrawString(row.HeaderText, Font, GetBrush(UiTheme.TextMuted), row.WaveformBounds.Left, row.RowBounds.Top - scrollOffset + 1);
+        var headerHeight = Math.Max(1, row.BarAreaBounds.Top - row.RowBounds.Top);
+        var headerRect = new Rectangle(
+            row.WaveformBounds.Left,
+            row.RowBounds.Top - scrollOffset,
+            row.WaveformBounds.Width,
+            headerHeight);
+        TextRenderer.DrawText(
+            graphics,
+            row.HeaderText,
+            Font,
+            headerRect,
+            UiTheme.TextMuted,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
         graphics.FillRectangle(GetBrush(UiTheme.WaveformCoreBackground), waveformRect);
 
@@ -540,6 +588,7 @@ public sealed class WaveformPanel : Control
 
     private void RebuildLayout()
     {
+        layoutPending = false;
         resizeLayoutTimer.Stop();
         if (duration <= 0 || peaks is null || peaks.Count == 0 || ClientSize.Width <= 0 || ClientSize.Height <= 0)
         {
@@ -549,7 +598,7 @@ public sealed class WaveformPanel : Control
             return;
         }
 
-        var metrics = new WaveformTimelineMetrics(RowDurationSeconds: rowDurationSeconds, OverlapSeconds: overlapSeconds);
+        var metrics = WaveformTimelineMetrics.ForFontHeight(Font.Height, rowDurationSeconds, overlapSeconds);
         var activePhonemes = GetRenderPhonemes();
 
         var (built, needsScrollBar) = WaveformTimelineLayout.BuildForViewport(
@@ -602,6 +651,7 @@ public sealed class WaveformPanel : Control
 
     private void OnMouseDown(object? sender, MouseEventArgs e)
     {
+        FlushPendingLayout();
         if (duration <= 0 || layoutModel.Rows.Count == 0)
             return;
 
@@ -681,6 +731,7 @@ public sealed class WaveformPanel : Control
 
     private void OnMouseDoubleClick(object? sender, MouseEventArgs e)
     {
+        FlushPendingLayout();
         if (e.Button != MouseButtons.Left || duration <= 0 || layoutModel.Rows.Count == 0)
             return;
 
@@ -694,6 +745,7 @@ public sealed class WaveformPanel : Control
 
     private void OnMouseMove(object? sender, MouseEventArgs e)
     {
+        FlushPendingLayout();
         if (duration <= 0 || layoutModel.Rows.Count == 0)
             return;
 
@@ -863,6 +915,7 @@ public sealed class WaveformPanel : Control
 
     private void OnMouseWheel(object? sender, MouseEventArgs e)
     {
+        FlushPendingLayout();
         if ((ModifierKeys & Keys.Control) == Keys.Control)
         {
             var deltaSeconds = e.Delta > 0 ? -1.0 : 1.0;

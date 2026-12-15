@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Text;
 using OnsoDb.Audio;
 using OnsoDb.Models;
@@ -132,8 +132,31 @@ public sealed class WaveformTimelineTests
                 panel.DrawToBitmap(bitmap, new Rectangle(Point.Empty, panel.Size));
 
                 panel.Size = new Size(480, 180);
+
+                // リサイズ直後は合流タイマー待ちでも、描画前に保留レイアウトが確定する。
+                // タイマー経過に依存せず、描画後のレイアウトが新しいサイズで構築されていることを確認する。
                 using var resizedBitmap = new Bitmap(panel.Width, panel.Height);
                 panel.DrawToBitmap(resizedBitmap, new Rectangle(Point.Empty, panel.Size));
+
+                Assert.False(panel.HasPendingLayout);
+                var expectedMetrics = WaveformTimelineMetrics.ForFontHeight(panel.Font.Height, 5.0, 0.5);
+                // 全体高さは幅に依存しないため、スクロールバー幅の実測なしに手計算と一致する。
+                Assert.Equal(
+                    WaveformTimelineLayout.EstimateTotalHeight(wave.DurationSeconds, phonemes, expectedMetrics),
+                    panel.CurrentLayout.TotalHeight);
+                // 高さ 180 では全体高さが収まらないためスクロールバー分だけ表示幅が狭くなる。
+                Assert.True(panel.CurrentLayout.TotalHeight > panel.Height);
+                Assert.InRange(panel.CurrentLayout.ViewportWidth, 400, 479);
+                Assert.Equal(2, panel.CurrentLayout.Rows.Count);
+                foreach (var row in panel.CurrentLayout.Rows)
+                {
+                    Assert.Equal(panel.CurrentLayout.ViewportWidth - expectedMetrics.HorizontalPadding * 2, row.WaveformBounds.Width);
+                    foreach (var bar in row.Bars)
+                    {
+                        Assert.InRange(bar.BarRect.Left, row.WaveformBounds.Left, row.WaveformBounds.Right);
+                        Assert.InRange(bar.BarRect.Right, row.WaveformBounds.Left, row.WaveformBounds.Right);
+                    }
+                }
             }
             catch (Exception ex)
             {
