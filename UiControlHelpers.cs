@@ -104,7 +104,8 @@ internal static class UiControlHelpers
     {
         var button = new Button { Text = text, AutoSize = true, Margin = new Padding(3, 0, 0, 0) };
         StyleButton(button);
-        button.Padding = new Padding(5, 0, 5, 0);
+        // 記号中心の小ボタンであるため横余白だけ狭める。最小高さは StyleButton と共通である。
+        button.Padding = new Padding(6, 4, 6, 4);
         button.Click += (_, _) => action();
         parent.Controls.Add(button);
     }
@@ -128,9 +129,11 @@ internal static class UiControlHelpers
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Button, ButtonFocusState> ButtonStates = new();
 
     /// <summary>
-    /// ボタンへフォーカス時の枠色変更を付ける。フォーカス中は枠を
-    /// <see cref="UiTheme.FocusBorderColor"/> の2pxにし、フォーカスを失うと
-    /// 通常時の枠色と1pxへ戻す。再度呼んでもハンドラーは二重にならない。
+    /// ボタンへフォーカス時の枠色変更を付ける。枠の太さは常に2pxとし、
+    /// フォーカス中は枠色だけを <see cref="UiTheme.FocusBorderColor"/> へ変える。
+    /// 太さを切り替えると AutoSize の推奨サイズが変わり、フォーカス移動のたびに
+    /// ボタンと後続コントロールがずれるため、太さは固定する。
+    /// 再度呼んでもハンドラーは二重にならない。
     /// </summary>
     internal static void AttachButtonFocusBorder(Button button, Color normalBorderColor)
     {
@@ -141,18 +144,15 @@ internal static class UiControlHelpers
         button.GotFocus += OnButtonGotFocus;
         button.LostFocus -= OnButtonLostFocus;
         button.LostFocus += OnButtonLostFocus;
+        button.FlatAppearance.BorderSize = 2;
         if (!button.Focused)
-        {
-            button.FlatAppearance.BorderSize = 1;
             button.FlatAppearance.BorderColor = normalBorderColor;
-        }
     }
 
     internal static void OnButtonGotFocus(object? sender, EventArgs e)
     {
         if (sender is not Button button)
             return;
-        button.FlatAppearance.BorderSize = 2;
         button.FlatAppearance.BorderColor = UiTheme.FocusBorderColor;
     }
 
@@ -160,7 +160,6 @@ internal static class UiControlHelpers
     {
         if (sender is not Button button)
             return;
-        button.FlatAppearance.BorderSize = 1;
         button.FlatAppearance.BorderColor = ButtonStates.TryGetValue(button, out var state)
             ? state.NormalBorderColor
             : UiTheme.ButtonBorder;
@@ -218,10 +217,31 @@ internal static class UiControlHelpers
         button.FlatStyle = FlatStyle.Flat;
         button.ForeColor = UiTheme.TextPrimary;
         button.BackColor = primary ? UiTheme.PrimaryButtonBackground : UiTheme.ButtonBackground;
-        button.Padding = new Padding(4, 1, 4, 1);
+        button.Padding = new Padding(10, 4, 10, 4);
         button.FlatAppearance.MouseOverBackColor = primary ? UiTheme.PrimaryButtonHover : UiTheme.ButtonHover;
         button.Cursor = Cursors.Hand;
+        ApplyButtonMinimumSize(button);
+        button.FontChanged -= OnButtonFontChanged;
+        button.FontChanged += OnButtonFontChanged;
         AttachButtonFocusBorder(button, primary ? UiTheme.PrimaryButtonBorder : UiTheme.ButtonBorder);
+    }
+
+    private static void OnButtonFontChanged(object? sender, EventArgs e)
+    {
+        if (sender is Button button)
+            ApplyButtonMinimumSize(button);
+    }
+
+    /// <summary>
+    /// ボタンの最小寸法をUIフォントサイズへ連動させる（基準は幅36px・高さ28px）。
+    /// ラベルが短いボタンでも押しやすい大きさを保つ。
+    /// </summary>
+    internal static void ApplyButtonMinimumSize(Button button)
+    {
+        var fontSize = button.Font?.Size ?? UiTheme.BaseFontSize;
+        button.MinimumSize = new Size(
+            UiTheme.ScaleDimension(36, fontSize),
+            UiTheme.ScaleDimension(28, fontSize));
     }
 
     public static void StyleInput(Control control)

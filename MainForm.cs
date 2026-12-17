@@ -51,6 +51,7 @@ public sealed class MainForm : Form
 
     private bool pendingShiftRegister;
 
+    // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
     private CancellationTokenSource? audioLoadCancellation;
 
     private long audioLoadGeneration;
@@ -345,7 +346,6 @@ public sealed class MainForm : Form
         var capturedProject = project;
         var generation = ++audioLoadGeneration;
         audioLoadCancellation?.Cancel();
-        audioLoadCancellation?.Dispose();
         audioLoadCancellation = new CancellationTokenSource();
         var token = audioLoadCancellation.Token;
 
@@ -399,6 +399,8 @@ public sealed class MainForm : Form
         playbackCoordinator.Stop();
         listView.CancelAudioPitchPreview();
         project = new OnsoProject();
+        // 前プロジェクトの自動保存の未完了世代・失敗状態を持ち越さない。
+        session.MarkAutoSaveSatisfied();
         playbackCoordinator.ConfigureFolderWatchers();
         projectPath = null;
         activeAudioPath = null;
@@ -612,9 +614,11 @@ public sealed class MainForm : Form
     private async Task OpenProjectFromPathAsync(string fileName)
     {
         // 読み込み中は2回目の開始を止める。ゲートは適用と音声読み込みまで含めて保持する。
-        await ProjectLoadGate.TryRunProjectLoadExclusiveAsync(
+        var started = await ProjectLoadGate.TryRunProjectLoadExclusiveAsync(
             projectLoadGate,
             () => OpenProjectFromPathCoreAsync(fileName));
+        if (!started)
+            SetStatus("読み込み中のため、プロジェクトを開けませんでした。読み込みが終わってからもう一度試してください。");
     }
 
     private async Task OpenProjectFromPathCoreAsync(string fileName)
@@ -743,10 +747,21 @@ public sealed class MainForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
 
+        // プロジェクトを開く処理と同じゲートで排他制御し、読み込み・適用の途中で
+        // 別のプロジェクト差し替えが割り込まないようにする。
+        var started = await ProjectLoadGate.TryRunProjectLoadExclusiveAsync(
+            projectLoadGate,
+            () => ImportNativeProjectCoreAsync(dialog.FileName));
+        if (!started)
+            SetStatus("読み込み中のため、インポートできませんでした。読み込みが終わってからもう一度試してください。");
+    }
+
+    private async Task ImportNativeProjectCoreAsync(string fileName)
+    {
         OnsoProject imported;
         try
         {
-            imported = NativeProjectImporter.Import(dialog.FileName);
+            imported = NativeProjectImporter.Import(fileName);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
         {
@@ -763,6 +778,8 @@ public sealed class MainForm : Form
         playbackCoordinator.Stop();
         listView.CancelAudioPitchPreview();
         project = imported;
+        // 前プロジェクトの自動保存の未完了世代・失敗状態を持ち越さない。
+        session.MarkAutoSaveSatisfied();
         playbackCoordinator.ConfigureFolderWatchers();
         projectPath = null;
         editHistory.Clear();
@@ -1108,6 +1125,9 @@ public sealed class MainForm : Form
 
     protected override void Dispose(bool disposing)
     {
+        // 子コントロールが共有するフォントのため、参照だけ先に保持し、
+        // 破棄は base.Dispose の後で行う。
+        var formFont = disposing ? Font : null;
         if (disposing)
         {
             session.Dispose();
@@ -1119,10 +1139,10 @@ public sealed class MainForm : Form
             playbackCoordinator.CancelClipGeneration();
             playbackCoordinator.DisposePlaybackAndClips();
             navigation.Dispose();
-            Font.Dispose();
         }
 
         base.Dispose(disposing);
+        formFont?.Dispose();
     }
 
     private void SetStatus(string message)
@@ -1165,7 +1185,6 @@ public sealed class MainForm : Form
     {
         audioLoadGeneration++;
         audioLoadCancellation?.Cancel();
-        audioLoadCancellation?.Dispose();
         audioLoadCancellation = null;
     }
 
@@ -1200,7 +1219,6 @@ public sealed class MainForm : Form
         var capturedProject = project;
         var generation = ++audioLoadGeneration;
         audioLoadCancellation?.Cancel();
-        audioLoadCancellation?.Dispose();
         audioLoadCancellation = new CancellationTokenSource();
         var token = audioLoadCancellation.Token;
 

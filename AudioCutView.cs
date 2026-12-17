@@ -53,6 +53,13 @@ public sealed class AudioCutView : UserControl
         var maxDistance = Math.Max(panel1MinSize, availableHeight - panel2MinSize);
         return Math.Clamp(desiredDistance, panel1MinSize, maxDistance);
     }
+
+    /// <summary>
+    /// Panel1（歌詞入力欄とツールバー）の最小高さ。ツールバーが折り返して
+    /// 高くなっても歌詞入力欄が最低高さを保てるよう、実寸から求める。
+    /// </summary>
+    public static int ComputePanel1MinSize(int toolbarHeight, int headerHeight, int lyricMinHeight, int verticalPadding) =>
+        Math.Max(96, toolbarHeight + headerHeight + lyricMinHeight + verticalPadding);
     public string LabelText => labelBox.Text;
     public string PrevText => prevBox.Text;
     public string NextText => nextBox.Text;
@@ -77,6 +84,8 @@ public sealed class AudioCutView : UserControl
 
     private Panel? lyricHeaderPanel;
 
+    private Action? applyCutSplitterLayout;
+
     protected override void OnFontChanged(EventArgs e)
     {
         base.OnFontChanged(e);
@@ -84,16 +93,45 @@ public sealed class AudioCutView : UserControl
     }
 
     /// <summary>
-    /// 固定寸法をUIフォントサイズへ連動させる。基準値はフォント9pt時の従来値
-    /// （歌詞ヘッダー高さ26、音声ファイルラベル高さ28・幅148）である。
+    /// 固定寸法をUIフォントサイズへ連動させる。基準値はフォント9pt時の値
+    /// （歌詞ヘッダー高さ34、音声ファイルラベル高さ28・幅148）である。
+    /// 歌詞ヘッダーはクイックボタンの最小高さ（基準28px）が収まる高さにする。
     /// </summary>
     private void ApplyScaledDimensions()
     {
         var fontSize = Font.Size;
         if (lyricHeaderPanel is not null)
-            lyricHeaderPanel.Height = UiTheme.ScaleDimension(26, fontSize);
+            lyricHeaderPanel.Height = UiTheme.ScaleDimension(34, fontSize);
         audioFileLabel.Height = UiTheme.ScaleDimension(28, fontSize);
         audioFileLabel.Width = UiTheme.ScaleDimension(148, fontSize);
+        // 入力欄幅もUIフォントサイズへ連動させる（基準値はフォント9pt時の従来値）。
+        audioSourceSelector.Width = UiTheme.ScaleDimension(190, fontSize);
+        labelBox.Width = UiTheme.ScaleDimension(76, fontSize);
+        kindBox.Width = UiTheme.ScaleDimension(64, fontSize);
+        prevBox.Width = UiTheme.ScaleDimension(44, fontSize);
+        nextBox.Width = UiTheme.ScaleDimension(44, fontSize);
+        pitchBox.Width = UiTheme.ScaleDimension(50, fontSize);
+        cueBox.Width = UiTheme.ScaleDimension(58, fontSize);
+        useCountBox.Width = UiTheme.ScaleDimension(52, fontSize);
+        memoBox.Width = UiTheme.ScaleDimension(96, fontSize);
+        ApplyZoomButtonSizes();
+        // ヘッダー高さと歌詞欄の最低高さが変わるため、最小高さを再計算する。
+        applyCutSplitterLayout?.Invoke();
+    }
+
+    /// <summary>
+    /// ズームボタンの幅・高さをUIフォントサイズへ連動させる（基準28×23px）。
+    /// 記号だけの小ボタンであるため、汎用ボタンの最小寸法より優先して固定する。
+    /// </summary>
+    private void ApplyZoomButtonSizes()
+    {
+        var width = UiTheme.ScaleDimension(28, Font.Size);
+        var height = UiTheme.ScaleDimension(23, Font.Size);
+        foreach (var button in new[] { rowZoomOutButton, rowZoomInButton, amplitudeZoomOutButton, amplitudeZoomInButton })
+        {
+            button.MinimumSize = new Size(width, height);
+            button.Size = new Size(width, height);
+        }
     }
 
     private void BuildUi()
@@ -119,6 +157,7 @@ public sealed class AudioCutView : UserControl
         UiControlHelpers.StyleButton(rowZoomInButton);
         UiControlHelpers.StyleButton(amplitudeZoomOutButton);
         UiControlHelpers.StyleButton(amplitudeZoomInButton);
+        ApplyZoomButtonSizes();
         rowZoomOutButton.Click += (_, _) => waveform.ZoomOut();
         rowZoomInButton.Click += (_, _) => waveform.ZoomIn();
         amplitudeZoomOutButton.Click += (_, _) => waveform.ZoomAmplitudeOut();
@@ -136,7 +175,7 @@ public sealed class AudioCutView : UserControl
         header.Controls.Add(amplitudeZoomInButton);
 
         var lyricPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.SurfacePanel, Padding = new Padding(6, 3, 6, 3) };
-        var lyricHeader = new Panel { Dock = DockStyle.Top, Height = UiTheme.ScaleDimension(26, Font.Size), BackColor = UiTheme.SurfacePanel };
+        var lyricHeader = new Panel { Dock = DockStyle.Top, Height = UiTheme.ScaleDimension(34, Font.Size), BackColor = UiTheme.SurfacePanel };
         lyricHeaderPanel = lyricHeader;
         lyricHeader.Controls.Add(new Label
         {
@@ -216,33 +255,49 @@ public sealed class AudioCutView : UserControl
         var desiredSplitterDistance = session.Settings.AudioCutSplitterDistance ?? 118;
         var splitterInitialized = false;
         var suppressSplitterMoved = false;
-        cutSplitContainer.SizeChanged += (_, _) =>
+        // ツールバーの折り返しで高さが変わるため、Panel1 の最小高さは実寸から求める。
+        // 希望位置（desiredSplitterDistance）は書き換えず、表示位置だけを最小値で押し上げる。
+        void ApplyCutSplitterLayout()
         {
-            const int desiredPanel1Min = 96;
             const int desiredPanel2Min = 160;
             var available = cutSplitContainer.Height - cutSplitContainer.SplitterWidth;
-            if (available < desiredPanel1Min + desiredPanel2Min)
+            if (available < 96 + desiredPanel2Min)
                 return;
+
+            var requiredPanel1Min = ComputePanel1MinSize(
+                cutToolbar.Height,
+                lyricHeader.Height,
+                UiTheme.ScaleDimension(40, Font.Size),
+                lyricPanel.Padding.Vertical);
+            var effectivePanel1Min = Math.Min(requiredPanel1Min, available - desiredPanel2Min);
 
             // プログラムによる位置設定では希望位置を上書きしない。
             suppressSplitterMoved = true;
             try
             {
-                if (cutSplitContainer.Panel1MinSize != desiredPanel1Min)
-                    cutSplitContainer.Panel1MinSize = desiredPanel1Min;
                 if (cutSplitContainer.Panel2MinSize != desiredPanel2Min)
                     cutSplitContainer.Panel2MinSize = desiredPanel2Min;
+                // 最小値を下げる場合は先に下げ、上げる場合は表示位置を先に寄せる
+                // （SplitterDistance のクランプと競合しない順序にする）。
+                if (effectivePanel1Min < cutSplitContainer.Panel1MinSize)
+                    cutSplitContainer.Panel1MinSize = effectivePanel1Min;
 
-                var displayDistance = ComputeSplitterDistance(desiredSplitterDistance, available, desiredPanel1Min, desiredPanel2Min);
+                var displayDistance = ComputeSplitterDistance(desiredSplitterDistance, available, effectivePanel1Min, desiredPanel2Min);
                 if (cutSplitContainer.SplitterDistance != displayDistance)
                     cutSplitContainer.SplitterDistance = displayDistance;
+                if (cutSplitContainer.Panel1MinSize != effectivePanel1Min)
+                    cutSplitContainer.Panel1MinSize = effectivePanel1Min;
                 splitterInitialized = true;
             }
             finally
             {
                 suppressSplitterMoved = false;
             }
-        };
+        }
+
+        applyCutSplitterLayout = ApplyCutSplitterLayout;
+        cutSplitContainer.SizeChanged += (_, _) => ApplyCutSplitterLayout();
+        cutToolbar.SizeChanged += (_, _) => ApplyCutSplitterLayout();
         cutSplitContainer.SplitterMoved += (_, _) =>
         {
             if (!splitterInitialized || suppressSplitterMoved)
@@ -433,10 +488,11 @@ public sealed class AudioCutView : UserControl
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
-            lyricInputBox.Font.Dispose();
-
+        // 子コントロール破棄中の描画が破棄済みフォントを参照しないよう、
+        // 参照だけ先に保持し、破棄は base.Dispose の後で行う。
+        var lyricFont = disposing ? lyricInputBox.Font : null;
         base.Dispose(disposing);
+        lyricFont?.Dispose();
     }
 
     private readonly WaveformPanel waveform = new() { Dock = DockStyle.Fill };

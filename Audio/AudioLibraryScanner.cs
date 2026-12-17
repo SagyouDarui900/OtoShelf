@@ -20,8 +20,39 @@ public static class AudioLibraryScanner
         bool? IsSupported,
         string? StatusMessage);
 
+    private const int MetadataCacheLimit = 8192;
+
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, CachedMetadata> MetadataCache =
         new(StringComparer.OrdinalIgnoreCase);
+
+    // 挿入順の追跡。上限超過時に古い半分だけを除くために使う
+    // （ConcurrentDictionary 自体の列挙順は挿入順ではない）。
+    private static readonly System.Collections.Concurrent.ConcurrentQueue<string> MetadataCacheOrder = new();
+
+    private static void TrimMetadataCache()
+    {
+        if (MetadataCache.Count <= MetadataCacheLimit)
+            return;
+
+        // 全消去による再読み込みの崖を避け、古い半分だけを除く。
+        while (MetadataCache.Count > MetadataCacheLimit / 2
+            && MetadataCacheOrder.TryDequeue(out var oldest))
+        {
+            MetadataCache.TryRemove(oldest, out _);
+        }
+
+        // 上書きと追い出しの競合でキューに載らないエントリが残った場合の保険。
+        // 件数が上限の半分以下になるまで、列挙したキーから除く。
+        if (MetadataCache.Count > MetadataCacheLimit / 2)
+        {
+            foreach (var key in MetadataCache.Keys)
+            {
+                if (MetadataCache.Count <= MetadataCacheLimit / 2)
+                    break;
+                MetadataCache.TryRemove(key, out _);
+            }
+        }
+    }
 
     public static AudioFolderScanResult Scan(string rootPath, CancellationToken cancellationToken = default)
     {
@@ -182,9 +213,7 @@ public static class AudioLibraryScanner
 
         if (readSucceeded && statSucceeded)
         {
-            if (MetadataCache.Count > 8192)
-                MetadataCache.Clear();
-            MetadataCache[fullPath] = new CachedMetadata(
+            var metadata = new CachedMetadata(
                 lastWriteUtc,
                 length,
                 source.DurationSeconds,
@@ -193,6 +222,11 @@ public static class AudioLibraryScanner
                 source.Channels,
                 source.IsSupported,
                 source.StatusMessage);
+            if (MetadataCache.TryAdd(fullPath, metadata))
+                MetadataCacheOrder.Enqueue(fullPath);
+            else
+                MetadataCache[fullPath] = metadata;
+            TrimMetadataCache();
         }
 
         return new SourceReadResult(source, null);

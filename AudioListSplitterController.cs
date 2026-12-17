@@ -156,7 +156,7 @@ internal sealed class AudioListSplitterController
                 // 下げた後は、展開時の最小値で寄せられていたフォルダー位置を希望比率へ戻す。
                 if (folderSplitterInitialized && outerSplitter is not null)
                 {
-                    outerSplitter.Panel2MinSize = AudioListSplitterLayout.ListPaneMinSize;
+                    outerSplitter.Panel2MinSize = AudioListSplitterLayout.ScaledPaneMinSizes(UiTheme.BaseFontSize).List;
                     ApplyDesiredFolderDistance();
                 }
             }
@@ -168,7 +168,11 @@ internal sealed class AudioListSplitterController
                 EnsureOuterSplitterForExpandedPreview();
                 TryInitializeSplitters();
                 if (wasCollapsed)
+                {
+                    // 折りたたみ中にフォントが変わっていた場合、内側の最小幅をここで更新する。
+                    RefreshPaneMinSizes();
                     ApplyDesiredPreviewDistance();
+                }
             }
         }
 
@@ -183,22 +187,93 @@ internal sealed class AudioListSplitterController
             togglePitchGraphButton.Text = session.Settings.CollapseAudioPitchGraph ? "▶ ピッチグラフ" : "▼ ピッチグラフ";
     }
 
+    /// <summary>
+    /// UIフォントサイズの変更に合わせてペインの最小幅を更新する。
+    /// 幅が足りない場合は何もしない。リサイズ時と展開時に再び呼ばれ、
+    /// 幅が足りるようになった時点で更新される。希望比率は変えない。
+    /// </summary>
+    public void RefreshPaneMinSizes()
+    {
+        var (folderMinSize, listMinSize, previewMinSize) =
+            AudioListSplitterLayout.ScaledPaneMinSizes(UiTheme.BaseFontSize);
+
+        if (outerSplitter is not null && folderSplitterInitialized)
+        {
+            var panel2MinSize = AudioListSplitterLayout.OuterPanel2MinSize(
+                session.Settings.CollapseAudioPreviewPane, UiTheme.BaseFontSize);
+            if (outerSplitter.Width >= folderMinSize + AudioListSplitterLayout.AudioListSplitterWidth + panel2MinSize
+                && (outerSplitter.Panel1MinSize != folderMinSize || outerSplitter.Panel2MinSize != panel2MinSize))
+            {
+                applyingSplitterLayout = true;
+                try
+                {
+                    // 最小値を下げる場合は先に下げ、上げる場合は表示位置を先に寄せる。
+                    if (folderMinSize < outerSplitter.Panel1MinSize)
+                        outerSplitter.Panel1MinSize = folderMinSize;
+                    if (panel2MinSize < outerSplitter.Panel2MinSize)
+                        outerSplitter.Panel2MinSize = panel2MinSize;
+                    outerSplitter.SplitterDistance = AudioListSplitterLayout.DisplayDistanceFromRatio(
+                        desiredFolderRatio,
+                        outerSplitter.Width,
+                        AudioListSplitterLayout.AudioListSplitterWidth,
+                        folderMinSize,
+                        panel2MinSize);
+                    outerSplitter.Panel1MinSize = folderMinSize;
+                    outerSplitter.Panel2MinSize = panel2MinSize;
+                }
+                finally
+                {
+                    applyingSplitterLayout = false;
+                }
+            }
+        }
+
+        if (innerSplitter is not null && previewSplitterInitialized && !innerSplitter.Panel2Collapsed)
+        {
+            if (innerSplitter.Width >= listMinSize + AudioListSplitterLayout.AudioListSplitterWidth + previewMinSize
+                && (innerSplitter.Panel1MinSize != listMinSize || innerSplitter.Panel2MinSize != previewMinSize))
+            {
+                applyingSplitterLayout = true;
+                try
+                {
+                    if (listMinSize < innerSplitter.Panel1MinSize)
+                        innerSplitter.Panel1MinSize = listMinSize;
+                    if (previewMinSize < innerSplitter.Panel2MinSize)
+                        innerSplitter.Panel2MinSize = previewMinSize;
+                    innerSplitter.SplitterDistance = AudioListSplitterLayout.DisplayDistanceFromRatio(
+                        desiredPreviewRatio,
+                        innerSplitter.Width,
+                        AudioListSplitterLayout.AudioListSplitterWidth,
+                        listMinSize,
+                        previewMinSize);
+                    innerSplitter.Panel1MinSize = listMinSize;
+                    innerSplitter.Panel2MinSize = previewMinSize;
+                }
+                finally
+                {
+                    applyingSplitterLayout = false;
+                }
+            }
+        }
+    }
+
     private void EnsureOuterSplitterForExpandedPreview()
     {
         if (outerSplitter is null || !folderSplitterInitialized)
             return;
 
-        var panel2MinSize = AudioListSplitterLayout.OuterPanel2MinSize(previewCollapsed: false);
+        var folderMinSize = AudioListSplitterLayout.ScaledPaneMinSizes(UiTheme.BaseFontSize).Folder;
+        var panel2MinSize = AudioListSplitterLayout.OuterPanel2MinSize(previewCollapsed: false, UiTheme.BaseFontSize);
         if (outerSplitter.Panel2MinSize == panel2MinSize)
             return;
-        if (outerSplitter.Width < AudioListSplitterLayout.FolderPaneMinSize + AudioListSplitterLayout.AudioListSplitterWidth + panel2MinSize)
+        if (outerSplitter.Width < folderMinSize + AudioListSplitterLayout.AudioListSplitterWidth + panel2MinSize)
             return;
 
         var target = AudioListSplitterLayout.DisplayDistanceFromRatio(
             desiredFolderRatio,
             outerSplitter.Width,
             AudioListSplitterLayout.AudioListSplitterWidth,
-            AudioListSplitterLayout.FolderPaneMinSize,
+            folderMinSize,
             panel2MinSize);
         applyingSplitterLayout = true;
         try
@@ -222,6 +297,8 @@ internal sealed class AudioListSplitterController
             return;
         }
 
+        // フォント変更時に幅不足で見送った最小幅の更新を、幅が足りるようになった時点で反映する。
+        RefreshPaneMinSizes();
         ApplyDesiredFolderDistance();
     }
 
@@ -233,6 +310,7 @@ internal sealed class AudioListSplitterController
             return;
         }
 
+        RefreshPaneMinSizes();
         ApplyDesiredPreviewDistance();
     }
 
@@ -332,8 +410,9 @@ internal sealed class AudioListSplitterController
         if (folderSplitterInitialized || outerSplitter is null)
             return;
 
-        var panel2MinSize = AudioListSplitterLayout.OuterPanel2MinSize(session.Settings.CollapseAudioPreviewPane);
-        if (outerSplitter.Width < AudioListSplitterLayout.FolderPaneMinSize + AudioListSplitterLayout.AudioListSplitterWidth + panel2MinSize)
+        var folderMinSize = AudioListSplitterLayout.ScaledPaneMinSizes(UiTheme.BaseFontSize).Folder;
+        var panel2MinSize = AudioListSplitterLayout.OuterPanel2MinSize(session.Settings.CollapseAudioPreviewPane, UiTheme.BaseFontSize);
+        if (outerSplitter.Width < folderMinSize + AudioListSplitterLayout.AudioListSplitterWidth + panel2MinSize)
             return;
 
         desiredFolderRatio = AudioListSplitterLayout.InitialDesiredRatio(
@@ -345,7 +424,7 @@ internal sealed class AudioListSplitterController
             desiredFolderRatio,
             outerSplitter.Width,
             AudioListSplitterLayout.AudioListSplitterWidth,
-            AudioListSplitterLayout.FolderPaneMinSize,
+            folderMinSize,
             panel2MinSize);
         applyingSplitterLayout = true;
         try
@@ -353,7 +432,7 @@ internal sealed class AudioListSplitterController
             // 既定の最小値で位置を設定してから最小値を上げる。
             // 目標位置は新しい最小値の範囲内にあるため、どちらの順序でも例外にならない。
             outerSplitter.SplitterDistance = target;
-            outerSplitter.Panel1MinSize = AudioListSplitterLayout.FolderPaneMinSize;
+            outerSplitter.Panel1MinSize = folderMinSize;
             outerSplitter.Panel2MinSize = panel2MinSize;
         }
         finally
@@ -372,7 +451,8 @@ internal sealed class AudioListSplitterController
 
         // 外側の位置設定直後は内側の幅が未確定の場合があるため、レイアウトを確定させる。
         outerSplitter?.PerformLayout();
-        if (innerSplitter.Width < AudioListSplitterLayout.ListPaneMinSize + AudioListSplitterLayout.AudioListSplitterWidth + AudioListSplitterLayout.PreviewPaneMinSize)
+        var (_, listMinSize, previewMinSize) = AudioListSplitterLayout.ScaledPaneMinSizes(UiTheme.BaseFontSize);
+        if (innerSplitter.Width < listMinSize + AudioListSplitterLayout.AudioListSplitterWidth + previewMinSize)
             return;
 
         desiredPreviewRatio = AudioListSplitterLayout.InitialDesiredRatio(
@@ -384,14 +464,14 @@ internal sealed class AudioListSplitterController
             desiredPreviewRatio,
             innerSplitter.Width,
             AudioListSplitterLayout.AudioListSplitterWidth,
-            AudioListSplitterLayout.ListPaneMinSize,
-            AudioListSplitterLayout.PreviewPaneMinSize);
+            listMinSize,
+            previewMinSize);
         applyingSplitterLayout = true;
         try
         {
             innerSplitter.SplitterDistance = target;
-            innerSplitter.Panel1MinSize = AudioListSplitterLayout.ListPaneMinSize;
-            innerSplitter.Panel2MinSize = AudioListSplitterLayout.PreviewPaneMinSize;
+            innerSplitter.Panel1MinSize = listMinSize;
+            innerSplitter.Panel2MinSize = previewMinSize;
         }
         finally
         {

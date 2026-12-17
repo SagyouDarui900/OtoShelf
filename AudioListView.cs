@@ -51,6 +51,9 @@ public sealed class AudioListView : UserControl
 
     private readonly ToolTip toolTip = new();
 
+    // Control.Dispose は ContextMenuStrip プロパティへ代入したストリップを破棄しないため保持する。
+    private readonly ContextMenuStrip audioListContextMenu = new();
+
     public void ResetPreviewedPath() => lastPreviewedAudioPath = null;
     public bool PitchPreviewVisible => audioPitchPreview.Visible;
     public bool ContinuousChecked => audioListContinuousBox.Checked;
@@ -147,6 +150,8 @@ public sealed class AudioListView : UserControl
             thumbnailCache.DisposeGeneration();
             audioSearchDebounceTimer.Dispose();
             toolTip.Dispose();
+            audioListContextMenu.Dispose();
+            folderTree.Dispose();
             waveformThumbnailPen.Dispose();
             waveformThumbnailCenterPen.Dispose();
         }
@@ -159,6 +164,7 @@ public sealed class AudioListView : UserControl
         base.OnFontChanged(e);
         ApplyColumnWidths(Font.Size);
         ApplyScaledDimensions();
+        splitters.RefreshPaneMinSizes();
     }
 
     /// <summary>
@@ -183,6 +189,8 @@ public sealed class AudioListView : UserControl
             if (sourcePropertiesPanel.ColumnStyles.Count >= 1)
                 sourcePropertiesPanel.ColumnStyles[0].Width = UiTheme.ScaleDimension(72, fontSize);
         }
+        // 検索入力欄の幅もUIフォントサイズへ連動させる（基準150px）。
+        audioLibrarySearch.Width = UiTheme.ScaleDimension(150, fontSize);
     }
 
     private void BuildUi()
@@ -408,12 +416,11 @@ public sealed class AudioListView : UserControl
 
     private void ConfigureAudioListContextMenu()
     {
-        var menu = new ContextMenuStrip();
         var removeItem = new ToolStripMenuItem("音源を一覧から削除");
         removeItem.Click += (_, _) => RemoveSelectedAudioSources();
-        menu.Items.Add(removeItem);
-        menu.Opening += (_, _) => removeItem.Enabled = audioListView.SelectedItems.Count > 0;
-        audioListView.ContextMenuStrip = menu;
+        audioListContextMenu.Items.Add(removeItem);
+        audioListContextMenu.Opening += (_, _) => removeItem.Enabled = audioListView.SelectedItems.Count > 0;
+        audioListView.ContextMenuStrip = audioListContextMenu;
         audioListView.MouseDown += (_, e) =>
         {
             if (e.Button != MouseButtons.Right)
@@ -540,31 +547,15 @@ public sealed class AudioListView : UserControl
         };
         var addFolderButton = new Button { Text = "フォルダー追加", AutoSize = true };
         var rescanButton = new Button { Text = "再スキャン", AutoSize = true };
-        var bookmarkButton = new Button { Text = "★ お気に入り", AutoSize = true };
-        var bulkEditButton = new Button { Text = "複数素材を編集", AutoSize = true };
         addFolderButton.Click += (_, _) => RegisterFolderRequested?.Invoke();
         rescanButton.Click += (_, _) => RescanRequested?.Invoke();
-        bookmarkButton.Click += (_, _) => ToggleAudioBookmark();
-        bulkEditButton.Click += (_, _) => EditSelectedSourcesInBulk();
-        var relinkButton = new Button { Text = "音源を再リンク", AutoSize = true };
-        relinkButton.Click += (_, _) => RunObserved(RelinkSelectedAudioSourceAsync);
-        var removeSourceButton = new Button { Text = "音源を一覧から削除", AutoSize = true };
-        removeSourceButton.Click += (_, _) => RemoveSelectedAudioSources();
         var unregisterFolderButton = new Button { Text = "フォルダー登録を解除", AutoSize = true };
         unregisterFolderButton.Click += (_, _) => UnregisterSelectedAudioFolder();
         UiControlHelpers.StyleButton(addFolderButton, primary: true);
         UiControlHelpers.StyleButton(rescanButton);
-        UiControlHelpers.StyleButton(bookmarkButton);
-        UiControlHelpers.StyleButton(bulkEditButton);
-        UiControlHelpers.StyleButton(relinkButton);
-        UiControlHelpers.StyleButton(removeSourceButton);
         UiControlHelpers.StyleButton(unregisterFolderButton);
         folderToolbar.Controls.Add(addFolderButton);
         folderToolbar.Controls.Add(rescanButton);
-        folderToolbar.Controls.Add(bookmarkButton);
-        folderToolbar.Controls.Add(bulkEditButton);
-        folderToolbar.Controls.Add(relinkButton);
-        folderToolbar.Controls.Add(removeSourceButton);
         folderToolbar.Controls.Add(unregisterFolderButton);
 
         var folderPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
@@ -576,13 +567,7 @@ public sealed class AudioListView : UserControl
         folderTree.Tree.AccessibleName = "素材フォルダー";
         addFolderButton.TabIndex = 0;
         rescanButton.TabIndex = 1;
-        bookmarkButton.TabIndex = 2;
-        bookmarkButton.AccessibleName = "選択素材のお気に入り切り替え";
-        bulkEditButton.TabIndex = 3;
-        relinkButton.TabIndex = 4;
-        removeSourceButton.TabIndex = 5;
-        removeSourceButton.AccessibleName = "選択した音源を一覧から削除";
-        unregisterFolderButton.TabIndex = 6;
+        unregisterFolderButton.TabIndex = 2;
         unregisterFolderButton.AccessibleName = "選択したフォルダーの登録を解除";
         return folderPanel;
     }
@@ -650,6 +635,24 @@ public sealed class AudioListView : UserControl
         searchToolbar.Controls.Add(audioListLoopBox);
         searchToolbar.Controls.Add(audioListContinuousBox);
 
+        // 音源単位の操作は一覧ペイン側へ置く（フォルダーペインはフォルダー操作のみ）。
+        var bookmarkButton = new Button { Text = "★ お気に入り", AutoSize = true };
+        bookmarkButton.Click += (_, _) => ToggleAudioBookmark();
+        UiControlHelpers.StyleButton(bookmarkButton);
+        searchToolbar.Controls.Add(bookmarkButton);
+        var bulkEditButton = new Button { Text = "複数素材を編集", AutoSize = true };
+        bulkEditButton.Click += (_, _) => EditSelectedSourcesInBulk();
+        UiControlHelpers.StyleButton(bulkEditButton);
+        searchToolbar.Controls.Add(bulkEditButton);
+        var relinkButton = new Button { Text = "音源を再リンク", AutoSize = true };
+        relinkButton.Click += (_, _) => RunObserved(RelinkSelectedAudioSourceAsync);
+        UiControlHelpers.StyleButton(relinkButton);
+        searchToolbar.Controls.Add(relinkButton);
+        var removeSourceButton = new Button { Text = "音源を一覧から削除", AutoSize = true };
+        removeSourceButton.Click += (_, _) => RemoveSelectedAudioSources();
+        UiControlHelpers.StyleButton(removeSourceButton);
+        searchToolbar.Controls.Add(removeSourceButton);
+
         togglePreviewPaneButton = new Button { Text = "ピッチ詳細 ◀", AutoSize = true };
         UiControlHelpers.StyleButton(togglePreviewPaneButton);
         togglePreviewPaneButton.Click += (_, _) => splitters.TogglePreviewPane();
@@ -669,7 +672,13 @@ public sealed class AudioListView : UserControl
         audioListAutoPlayBox.TabIndex = 4;
         audioListLoopBox.TabIndex = 5;
         audioListContinuousBox.TabIndex = 6;
-        togglePreviewPaneButton.TabIndex = 7;
+        bookmarkButton.TabIndex = 7;
+        bookmarkButton.AccessibleName = "選択素材のお気に入り切り替え";
+        bulkEditButton.TabIndex = 8;
+        relinkButton.TabIndex = 9;
+        removeSourceButton.TabIndex = 10;
+        removeSourceButton.AccessibleName = "選択した音源を一覧から削除";
+        togglePreviewPaneButton.TabIndex = 11;
         return sourceListPanel;
     }
 
@@ -835,6 +844,7 @@ public sealed class AudioListView : UserControl
         return relinkCandidateCounts.TryGetValue(key, out var count) ? count : null;
     }
 
+    // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
     private CancellationTokenSource? pitchPreviewCancellation;
 
     private long pitchPreviewGeneration;
@@ -2031,7 +2041,6 @@ public sealed class AudioListView : UserControl
     {
         pitchPreviewGeneration++;
         pitchPreviewCancellation?.Cancel();
-        pitchPreviewCancellation?.Dispose();
         pitchPreviewCancellation = null;
     }
 

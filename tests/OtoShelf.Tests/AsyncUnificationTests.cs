@@ -169,6 +169,77 @@ public sealed class AsyncUnificationTests
         });
     }
 
+    [Fact]
+    public void ImportNativeProjectCoreReplacesProjectAndMarksDirty()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"otoshelf-import-gate-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var jsonPath = Path.Combine(directory, "native.json");
+        const string json = """
+            {
+              "Version": "1.3.1",
+              "Name": "fixture",
+              "SongData": [
+                {
+                  "Path": "voice.wav",
+                  "PlayTime": 2000,
+                  "SamplingRate": 48000,
+                  "Lyric": "きゃ",
+                  "Children": [
+                    { "Name": "きゃ", "StartTime": 125, "EndTime": 250 }
+                  ]
+                }
+              ]
+            }
+            """;
+        File.WriteAllText(jsonPath, json, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        try
+        {
+            RunSta(() =>
+            {
+                using var form = new MainForm();
+                form.CreateControl();
+                var sessionField = typeof(MainForm).GetField("session", BindingFlags.NonPublic | BindingFlags.Instance);
+                Assert.NotNull(sessionField);
+                var session = Assert.IsType<ProjectSession>(sessionField!.GetValue(form));
+
+                var importCore = typeof(MainForm).GetMethod(
+                    "ImportNativeProjectCoreAsync",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                Assert.NotNull(importCore);
+                var task = Assert.IsAssignableFrom<Task>(importCore!.Invoke(form, [jsonPath]));
+                // UIスレッドへの継続を処理しながら完了を待つ。
+                var deadline = DateTime.UtcNow.AddSeconds(30);
+                while (!task.IsCompleted && DateTime.UtcNow < deadline)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(10);
+                }
+
+                Assert.True(task.IsCompleted, "Import did not finish within 30 seconds.");
+                task.GetAwaiter().GetResult();
+                Assert.Equal("fixture", session.Project.Name);
+                Assert.Single(session.Project.Phonemes);
+                Assert.True(session.IsDirty);
+
+                // 新規作成でもプロジェクトが差し替わり、未保存状態は残らない。
+                var createNew = typeof(MainForm).GetMethod(
+                    "CreateNewCharacter",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                Assert.NotNull(createNew);
+                // 未保存確認で止まらないよう、先に保存済み状態へ戻す。
+                session.IsDirty = false;
+                createNew!.Invoke(form, null);
+                Assert.Empty(session.Project.Phonemes);
+                Assert.False(session.IsDirty);
+            });
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static Color DrawAndSample(ComboBox combo, DrawItemState state)
     {
         using var bitmap = new Bitmap(120, 20);

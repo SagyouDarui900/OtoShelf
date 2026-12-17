@@ -166,6 +166,8 @@ public sealed class PhonemeClipService : IDisposable
             return;
 
         disposed = true;
-        generationGate.Dispose();
+        // generationGate は AvailableWaitHandle を取得していないため破棄不要である。
+        // 実行中の GenerateAsync の Release と競合して ObjectDisposedException に
+        // ならないよう、セマフォ自体は破棄しない。
     }
 }

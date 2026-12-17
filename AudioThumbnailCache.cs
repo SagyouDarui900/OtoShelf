@@ -32,6 +32,7 @@ internal sealed class AudioThumbnailCache
 
     private readonly HashSet<string> pendingStateRefreshes = new(StringComparer.OrdinalIgnoreCase);
 
+    // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
     private CancellationTokenSource? generationCancellation;
 
     private long generation;
@@ -51,7 +52,6 @@ internal sealed class AudioThumbnailCache
     {
         generation++;
         generationCancellation?.Cancel();
-        generationCancellation?.Dispose();
         generationCancellation = new CancellationTokenSource();
         pendingWaveforms.Clear();
     }
@@ -61,7 +61,6 @@ internal sealed class AudioThumbnailCache
     {
         generation++;
         generationCancellation?.Cancel();
-        generationCancellation?.Dispose();
         generationCancellation = null;
     }
 

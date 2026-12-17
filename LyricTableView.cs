@@ -115,7 +115,6 @@ public sealed class LyricTableView : UserControl
         var targetPitchLabel = new Label { Text = "目標ピッチ", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) };
         filterRow2.Controls.Add(targetPitchLabel);
         UiControlHelpers.StyleInput(targetPitchBox);
-        var targetPitchToolTip = new ToolTip();
         const string targetPitchHint = "現在モーラを歌わせたい音程（MIDIノート番号36〜84）。設定すると、目標に近い音程の音素が候補の上位に置かれます。原曲のピッチや耳コピMIDIの音程と見比べて設定してください。";
         targetPitchToolTip.SetToolTip(targetPitchLabel, targetPitchHint);
         targetPitchToolTip.SetToolTip(targetPitchBox, targetPitchHint);
@@ -298,7 +297,10 @@ public sealed class LyricTableView : UserControl
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
             filterDebounceTimer.Dispose();
+            targetPitchToolTip.Dispose();
+        }
 
         base.Dispose(disposing);
     }
@@ -334,6 +336,8 @@ public sealed class LyricTableView : UserControl
     private double? targetPitchShownValue;
 
     private readonly System.Windows.Forms.Timer filterDebounceTimer = new() { Interval = 200 };
+
+    private readonly ToolTip targetPitchToolTip = new();
 
     private bool suppressFilterEvents;
 
@@ -398,6 +402,20 @@ public sealed class LyricTableView : UserControl
         base.OnFontChanged(e);
         grid.RowTemplate.Height = ComputeGridRowHeight(Font.Height);
         ApplyColumnWidths(Font.Size);
+        ApplyInputWidths(Font.Size);
+    }
+
+    /// <summary>検索・目標ピッチ入力欄の幅をUIフォントサイズへ連動させる（基準値はフォント9pt時の従来値）。</summary>
+    private void ApplyInputWidths(double fontSize)
+    {
+        searchBox.Width = UiTheme.ScaleDimension(260, fontSize);
+        fileNameSearch.Width = UiTheme.ScaleDimension(140, fontSize);
+        vowelSearch.Width = UiTheme.ScaleDimension(72, fontSize);
+        consonantSearch.Width = UiTheme.ScaleDimension(72, fontSize);
+        prevVowelSearch.Width = UiTheme.ScaleDimension(72, fontSize);
+        nextConsonantSearch.Width = UiTheme.ScaleDimension(72, fontSize);
+        phoneticAttributeBox.Width = UiTheme.ScaleDimension(122, fontSize);
+        targetPitchBox.Width = UiTheme.ScaleDimension(64, fontSize);
     }
 
     private void ApplyColumnWidths(double fontSize)

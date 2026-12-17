@@ -10,6 +10,13 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 4
 
+[*.cs]
+# 破棄漏れの検出を明示する。警告ではビルドを失敗させない
+# （TreatWarningsAsErrors は入れない）。
+dotnet_diagnostic.CA2000.severity = warning
+dotnet_diagnostic.CA1001.severity = warning
+dotnet_diagnostic.CA2213.severity = warning
+
 [*.{md,yml,yaml,json}]
 indent_style = space
 indent_size = 2

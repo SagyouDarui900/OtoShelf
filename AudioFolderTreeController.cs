@@ -7,9 +7,12 @@ namespace OtoShelf;
 /// AudioListView から分離した。選択の変更、Enterキー、登録解除の要求は
 /// コールバックで呼び出し側へ伝える。
 /// </summary>
-internal sealed class AudioFolderTreeController
+internal sealed class AudioFolderTreeController : IDisposable
 {
     public const string BookmarksFolderTag = "onso-db://bookmarks";
+
+    // Control.Dispose は ContextMenuStrip プロパティへ代入したストリップを破棄しないため保持する。
+    private readonly ContextMenuStrip contextMenu = new();
 
     private readonly ProjectSession session;
     private readonly Action<string> statusMessage;
@@ -56,6 +59,8 @@ internal sealed class AudioFolderTreeController
 
     public void Focus() => Tree.Focus();
 
+    public void Dispose() => contextMenu.Dispose();
+
     private void ConfigureTree()
     {
         Tree.DrawNode += (_, e) =>
@@ -100,13 +105,12 @@ internal sealed class AudioFolderTreeController
 
     private void ConfigureContextMenu()
     {
-        var menu = new ContextMenuStrip();
         var unregisterItem = new ToolStripMenuItem("フォルダー登録を解除");
         unregisterItem.Click += (_, _) => unregisterRequested();
-        menu.Items.Add(unregisterItem);
-        menu.Opening += (_, _) =>
+        contextMenu.Items.Add(unregisterItem);
+        contextMenu.Opening += (_, _) =>
             unregisterItem.Enabled = session.IsRegisteredAudioFolder(Tree.SelectedNode?.Tag as string);
-        Tree.ContextMenuStrip = menu;
+        Tree.ContextMenuStrip = contextMenu;
         Tree.MouseDown += (_, e) =>
         {
             if (e.Button != MouseButtons.Right)

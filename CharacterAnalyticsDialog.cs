@@ -621,8 +621,9 @@ public sealed class CharacterAnalyticsDialog : Form
         button.FlatStyle = FlatStyle.Flat;
         button.ForeColor = UiTheme.TextPrimary;
         button.BackColor = active ? UiTheme.NavActiveButton : UiTheme.ButtonBackground;
-        button.Padding = new Padding(8, 2, 8, 2);
+        button.Padding = new Padding(10, 4, 10, 4);
         button.Cursor = Cursors.Hand;
+        UiControlHelpers.ApplyButtonMinimumSize(button);
         UiControlHelpers.AttachButtonFocusBorder(
             button,
             active ? UiTheme.PrimaryButtonBorder : UiTheme.ButtonBorder);
@@ -661,6 +662,14 @@ public sealed class CharacterAnalyticsDialog : Form
             DoubleBuffered = true;
             ResizeRedraw = true;
             BackColor = UiTheme.GridBackground;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                hoverTip.Dispose();
+
+            base.Dispose(disposing);
         }
 
         public void Clear(string message)

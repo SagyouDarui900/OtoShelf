@@ -207,6 +207,26 @@ public sealed class SplitterLayoutTests
     }
 
     [Fact]
+    public void ScaledPaneMinSizesCapAtMinimumWindowBudget()
+    {
+        // 9ptでは従来値と一致する。
+        Assert.Equal((160, 320, 240), AudioListSplitterLayout.ScaledPaneMinSizes(9));
+        // 14ptでは倍率上限1.10が効き 176 / 352 / 264 になる。
+        // 合計はスプリッター8px込みで800pxであり、最小ウィンドウの予算805px以下に収まる。
+        var (folder, list, preview) = AudioListSplitterLayout.ScaledPaneMinSizes(14);
+        Assert.Equal(176, folder);
+        Assert.Equal(352, list);
+        Assert.Equal(264, preview);
+        Assert.True(folder + list + preview + 8 <= 805);
+        // 10ptでは倍率 10/9 ≒ 1.111 が上限1.10を超えるため、14ptと同じ値になる。
+        Assert.Equal((176, 352, 264), AudioListSplitterLayout.ScaledPaneMinSizes(10));
+        // フォント連動版の外側 Panel2 最小幅も同じ倍率を使う。
+        Assert.Equal(352, AudioListSplitterLayout.OuterPanel2MinSize(previewCollapsed: true, fontSize: 14));
+        Assert.Equal(620, AudioListSplitterLayout.OuterPanel2MinSize(previewCollapsed: false, fontSize: 14));
+        Assert.Equal(564, AudioListSplitterLayout.OuterPanel2MinSize(previewCollapsed: false, fontSize: 9));
+    }
+
+    [Fact]
     public void InitialLayoutMatchesHandCalculationAndKeepsTabOrder()
     {
         RunSta(() =>

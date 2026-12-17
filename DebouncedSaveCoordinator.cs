@@ -33,6 +33,7 @@ public sealed class DebouncedSaveCoordinator : IDisposable
     private readonly SemaphoreSlim saveGate = new(1, 1);
     private readonly CancellationTokenSource lifetimeCancellation = new();
     private readonly object stateLock = new();
+    // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
     private CancellationTokenSource? delayCancellation;
     private long requestedGeneration;
     private long savedGeneration;
@@ -90,7 +91,6 @@ public sealed class DebouncedSaveCoordinator : IDisposable
             ObjectDisposedException.ThrowIf(disposed, this);
             requestedGeneration++;
             delayCancellation?.Cancel();
-            delayCancellation?.Dispose();
             delayCancellation = new CancellationTokenSource();
             cancellation = delayCancellation;
         }
@@ -311,7 +311,6 @@ public sealed class DebouncedSaveCoordinator : IDisposable
             if (disposed || savedGeneration >= requestedGeneration)
                 return;
             delayCancellation?.Cancel();
-            delayCancellation?.Dispose();
             delayCancellation = new CancellationTokenSource();
             retry = delayCancellation;
         }
@@ -327,7 +326,6 @@ public sealed class DebouncedSaveCoordinator : IDisposable
                 return;
             disposed = true;
             delayCancellation?.Cancel();
-            delayCancellation?.Dispose();
             delayCancellation = null;
             // 実行中・待機中の保存処理へ取消を伝え、破棄後の書き込みを止める。
             lifetimeCancellation.Cancel();

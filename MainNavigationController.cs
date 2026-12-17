@@ -24,7 +24,7 @@ internal sealed record MainNavigationCallbacks(
 /// 画面切り替えナビゲーションと WAV ドラッグ用バッジの制御。
 /// MainForm から分離した。ページ固有の再表示や再生連携はコールバックで依頼する。
 /// </summary>
-internal sealed class MainNavigationController
+internal sealed class MainNavigationController : IDisposable
 {
     private readonly Control workArea;
     private readonly Control[] pages;

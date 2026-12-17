@@ -14,7 +14,7 @@
 
 ## ダウンロード
 
-- 最新版: v0.1.0（更新履歴は [CHANGELOG.md](CHANGELOG.md) を参照）
+- 最新版: v0.1.1（更新履歴は [CHANGELOG.md](CHANGELOG.md) を参照）
 - [GitHub Releases](https://github.com/SagyouDarui900/OtoShelf/releases) からZIPを取得し、任意のフォルダーに展開して `OtoShelf.exe` を起動します。配布ZIPは次の2種類です。
   - 自己完結型（例: `OtoShelf-v0.1.0-win-x64.zip`）: .NETランタイムを含んだ単一ファイル配布です。追加の導入なしで起動できます。
   - フレームワーク依存型（例: `OtoShelf-v0.1.0-win-x64-framework-dependent.zip`）: `OtoShelf.exe` とDLL群の配布です。起動には [.NET 8 Desktop Runtime（x64）](https://dotnet.microsoft.com/download/dotnet/8.0) の導入が必要です。リンク先のダウンロードページで「.NET Desktop Runtime 8.x」の Windows x64 を取得して導入してください。

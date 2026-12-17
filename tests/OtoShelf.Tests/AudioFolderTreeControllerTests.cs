@@ -151,6 +151,33 @@ public sealed class AudioFolderTreeControllerTests
         return source;
     }
 
+    [Fact]
+    public void DisposeDisposesContextMenu()
+    {
+        RunSta(() =>
+        {
+            var session = new ProjectSession();
+            var controller = new AudioFolderTreeController(
+                session,
+                _ => { },
+                () => { },
+                () => { },
+                () => { });
+            using var host = new Form();
+            host.Controls.Add(controller.Tree);
+            host.Show();
+            Application.DoEvents();
+
+            var menu = controller.Tree.ContextMenuStrip;
+            Assert.NotNull(menu);
+            Assert.False(menu!.IsDisposed);
+
+            controller.Dispose();
+            Assert.True(menu.IsDisposed);
+            host.Hide();
+        });
+    }
+
     private static void RunSta(Action action)
     {
         Exception? failure = null;

@@ -24,6 +24,7 @@ internal sealed class PlaybackCoordinator : IDisposable
     private readonly AudioPlaybackController playback = new();
     private readonly PhonemeClipService clipService = new();
     private readonly AudioLibraryWatcherService libraryWatcher = new();
+    // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
     private CancellationTokenSource? clipGenerationCancellation;
     private int activePageIndex;
     private bool disposed;
@@ -330,7 +331,6 @@ internal sealed class PlaybackCoordinator : IDisposable
 
         var snapshot = BuildClipSnapshot(entry);
         clipGenerationCancellation?.Cancel();
-        clipGenerationCancellation?.Dispose();
         clipGenerationCancellation = new CancellationTokenSource();
         var token = clipGenerationCancellation.Token;
 
@@ -359,7 +359,6 @@ internal sealed class PlaybackCoordinator : IDisposable
     public void CancelClipGeneration()
     {
         clipGenerationCancellation?.Cancel();
-        clipGenerationCancellation?.Dispose();
         clipGenerationCancellation = null;
     }
 

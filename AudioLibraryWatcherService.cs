@@ -151,6 +151,8 @@ public sealed class AudioLibraryWatcherService : IDisposable
 
     private void ScheduleRefresh() => UiControlHelpers.PostToUi(marshaler, () =>
     {
+        if (disposed)
+            return;
         debounceTimer.Stop();
         debounceTimer.Start();
     });
@@ -171,7 +173,8 @@ public sealed class AudioLibraryWatcherService : IDisposable
         disposed = true;
         StopWatching();
         CancelScan();
-        scanCancellation?.Dispose();
+        // 実行中のスキャンタスクと競合しないよう、ここでは Dispose しない
+        // （完了側の EndScan で破棄される。WaitHandle は取得していない）。
         scanCancellation = null;
         debounceTimer.Dispose();
         marshaler.Dispose();

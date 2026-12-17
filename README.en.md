@@ -14,7 +14,7 @@ The material-browser operability (folder tree, material list, metadata, waveform
 
 ## Download
 
-- Latest version: v0.1.0 (see [CHANGELOG.md](CHANGELOG.md))
+- Latest version: v0.1.1 (see [CHANGELOG.md](CHANGELOG.md))
 - Download a ZIP from [GitHub Releases](https://github.com/SagyouDarui900/OtoShelf/releases), extract it to any folder, and run `OtoShelf.exe`. Two ZIP variants are provided:
   - Self-contained (e.g. `OtoShelf-v0.1.0-win-x64.zip`): a single-file build that includes the .NET runtime, so it runs without any additional installation.
   - Framework-dependent (e.g. `OtoShelf-v0.1.0-win-x64-framework-dependent.zip`): `OtoShelf.exe` plus its DLLs. It requires the [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0); download the Windows x64 build of ".NET Desktop Runtime 8.x" from that page and install it first.

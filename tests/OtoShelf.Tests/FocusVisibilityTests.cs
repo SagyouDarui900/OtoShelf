@@ -71,7 +71,7 @@ public sealed class FocusVisibilityTests
             primary.Focus();
             Assert.True(primary.Focused);
             Assert.Equal(Color.FromArgb(78, 82, 108), normal.FlatAppearance.BorderColor);
-            Assert.Equal(1, normal.FlatAppearance.BorderSize);
+            Assert.Equal(2, normal.FlatAppearance.BorderSize);
 
             normal.Focus();
             Assert.True(normal.Focused);
@@ -82,13 +82,13 @@ public sealed class FocusVisibilityTests
             Assert.True(primary.Focused);
             Assert.Equal(Color.FromArgb(150, 200, 255), primary.FlatAppearance.BorderColor);
             Assert.Equal(2, primary.FlatAppearance.BorderSize);
-            // フォーカスを失ったボタンは通常時の枠へ戻る。
+            // フォーカスを失ったボタンは通常時の枠色へ戻る。枠の太さは常に2pxで変わらない。
             Assert.Equal(Color.FromArgb(78, 82, 108), normal.FlatAppearance.BorderColor);
-            Assert.Equal(1, normal.FlatAppearance.BorderSize);
+            Assert.Equal(2, normal.FlatAppearance.BorderSize);
 
             normal.Focus();
             Assert.Equal(Color.FromArgb(84, 130, 194), primary.FlatAppearance.BorderColor);
-            Assert.Equal(1, primary.FlatAppearance.BorderSize);
+            Assert.Equal(2, primary.FlatAppearance.BorderSize);
             form.Hide();
         });
     }
@@ -120,7 +120,39 @@ public sealed class FocusVisibilityTests
             button.Focus();
             Assert.True(button.Focused);
             Assert.Equal(Color.FromArgb(78, 82, 108), button.FlatAppearance.BorderColor);
-            Assert.Equal(1, button.FlatAppearance.BorderSize);
+            Assert.Equal(2, button.FlatAppearance.BorderSize);
+            form.Hide();
+        });
+    }
+
+    [Fact]
+    public void StyleButtonSetsScaledMinimumSizeAndPadding()
+    {
+        RunSta(() =>
+        {
+            using var font = new Font(UiTheme.UiFontFamilyName, 9f);
+            using var form = new Form { Font = font };
+            var button = new Button { Text = "★", AutoSize = true };
+            UiControlHelpers.StyleButton(button);
+            form.Controls.Add(button);
+            var quickPanel = new FlowLayoutPanel();
+            form.Controls.Add(quickPanel);
+            UiControlHelpers.AddQuickLyricButton(quickPanel, "Del", () => { });
+            form.Show();
+            Application.DoEvents();
+
+            // 9ptでは最小幅36px・最小高さ28px、余白は (10,4,10,4) になる。
+            Assert.Equal(new Padding(10, 4, 10, 4), button.Padding);
+            Assert.Equal(36, button.MinimumSize.Width);
+            Assert.Equal(28, button.MinimumSize.Height);
+            Assert.True(button.Width >= 36);
+            Assert.True(button.Height >= 28);
+
+            // クイック歌詞ボタンも同じ最小高さを持つ（横余白だけ狭い）。
+            var quickButton = Assert.Single(quickPanel.Controls.OfType<Button>());
+            Assert.Equal(new Padding(6, 4, 6, 4), quickButton.Padding);
+            Assert.Equal(28, quickButton.MinimumSize.Height);
+            Assert.True(quickButton.Height >= 28);
             form.Hide();
         });
     }

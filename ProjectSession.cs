@@ -552,6 +552,23 @@ public static class AudioPaths
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> NormalizeCache =
         new(StringComparer.Ordinal);
 
+    // 挿入順の追跡。上限超過時に古い半分だけを除くために使う
+    // （ConcurrentDictionary 自体の列挙順は挿入順ではない）。
+    private static readonly System.Collections.Concurrent.ConcurrentQueue<string> NormalizeCacheOrder = new();
+
+    private static void TrimNormalizeCache()
+    {
+        if (NormalizeCache.Count <= NormalizeCacheLimit)
+            return;
+
+        // 全消去による再計算の崖を避け、古い半分だけを除く。
+        while (NormalizeCache.Count > NormalizeCacheLimit / 2
+            && NormalizeCacheOrder.TryDequeue(out var oldest))
+        {
+            NormalizeCache.TryRemove(oldest, out _);
+        }
+    }
+
     public static string Normalize(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -573,9 +590,9 @@ public static class AudioPaths
 
         if (cacheable)
         {
-            if (NormalizeCache.Count > NormalizeCacheLimit)
-                NormalizeCache.Clear();
-            NormalizeCache[path] = normalized;
+            if (NormalizeCache.TryAdd(path, normalized))
+                NormalizeCacheOrder.Enqueue(path);
+            TrimNormalizeCache();
         }
 
         return normalized;

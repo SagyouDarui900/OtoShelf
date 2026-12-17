@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Reflection;
 using System.Text.Json;
 using OtoShelf;
 using OtoShelf.Audio;
@@ -429,6 +431,88 @@ public sealed class Optimization2Tests
 
         Assert.True(await coordinator.FlushAsync());
         Assert.Equal(0, Volatile.Read(ref saveCount));
+    }
+
+    [Fact]
+    public void NormalizeCacheEvictsOldestHalfInsteadOfClearingAll()
+    {
+        var cacheField = typeof(AudioPaths).GetField("NormalizeCache", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(cacheField);
+        var cache = Assert.IsType<ConcurrentDictionary<string, string>>(cacheField!.GetValue(null));
+        var orderField = typeof(AudioPaths).GetField("NormalizeCacheOrder", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(orderField);
+        var order = Assert.IsType<ConcurrentQueue<string>>(orderField!.GetValue(null));
+
+        cache.Clear();
+        while (order.TryDequeue(out _))
+        {
+        }
+
+        try
+        {
+            // 上限8192を超える9000件を入れる。全消去なら件数は807件程度になるが、
+            // 古い半分の追い出しでは上限以下に収まり、直近の項目は残る。
+            for (var i = 0; i < 9000; i++)
+                AudioPaths.Normalize($@"C:\otoshelf-cache-test\file{i}.wav");
+
+            Assert.True(cache.Count <= 8192, $"NormalizeCache count was {cache.Count}.");
+            Assert.True(cache.ContainsKey(@"C:\otoshelf-cache-test\file8999.wav"));
+            Assert.False(cache.ContainsKey(@"C:\otoshelf-cache-test\file0.wav"));
+        }
+        finally
+        {
+            cache.Clear();
+            while (order.TryDequeue(out _))
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public void MetadataCacheTrimEvictsOldestHalf()
+    {
+        var cacheField = typeof(AudioLibraryScanner).GetField("MetadataCache", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(cacheField);
+        var cache = Assert.IsAssignableFrom<System.Collections.IDictionary>(cacheField!.GetValue(null));
+        var orderField = typeof(AudioLibraryScanner).GetField("MetadataCacheOrder", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(orderField);
+        var order = Assert.IsType<ConcurrentQueue<string>>(orderField!.GetValue(null));
+        var metadataType = typeof(AudioLibraryScanner).GetNestedType("CachedMetadata", BindingFlags.NonPublic);
+        Assert.NotNull(metadataType);
+        var metadata = Activator.CreateInstance(
+            metadataType!,
+            DateTime.UnixEpoch, 1L, null, null, null, null, null, null);
+        var trim = typeof(AudioLibraryScanner).GetMethod("TrimMetadataCache", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(trim);
+
+        cache.Clear();
+        while (order.TryDequeue(out _))
+        {
+        }
+
+        try
+        {
+            for (var i = 0; i < 9000; i++)
+            {
+                var path = $@"C:\otoshelf-meta-test\file{i}.wav";
+                cache[path] = metadata;
+                order.Enqueue(path);
+            }
+
+            trim!.Invoke(null, null);
+
+            // 9000件から古い半分を除き、4096件になる。
+            Assert.Equal(4096, cache.Count);
+            Assert.False(cache.Contains(@"C:\otoshelf-meta-test\file0.wav"));
+            Assert.True(cache.Contains(@"C:\otoshelf-meta-test\file8999.wav"));
+        }
+        finally
+        {
+            cache.Clear();
+            while (order.TryDequeue(out _))
+            {
+            }
+        }
     }
 
     [Fact]

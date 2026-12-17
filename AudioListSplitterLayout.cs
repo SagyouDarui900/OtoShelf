@@ -115,4 +115,42 @@ internal static class AudioListSplitterLayout
         previewCollapsed
             ? ListPaneMinSize
             : ListPaneMinSize + AudioListSplitterWidth + PreviewPaneMinSize;
+
+    /// <summary>
+    /// 最小幅へ掛ける倍率の上限。最小ウィンドウ（1000px、ナビ179px、枠16px）で
+    /// 3ペインとスプリッターの合計が805px以下に収まる値である
+    /// （(805-8)/720 ≒ 1.1069 のため 1.10 とする）。
+    /// </summary>
+    internal const double MaxPaneMinSizeScaleFactor = 1.10;
+
+    /// <summary>
+    /// 3ペインの最小幅をUIフォントサイズへ連動させる。基準値はフォント9pt時の
+    /// 従来値であり、倍率は <see cref="MaxPaneMinSizeScaleFactor"/> を上限とする。
+    /// フォント14ptでは 176 / 352 / 264（合計800px）になる。
+    /// </summary>
+    internal static (int Folder, int List, int Preview) ScaledPaneMinSizes(double fontSize)
+    {
+        var clampedFontSize = double.IsFinite(fontSize)
+            ? Math.Clamp(fontSize, OtoShelf.Models.AppSettings.MinUiFontSize, OtoShelf.Models.AppSettings.MaxUiFontSize)
+            : OtoShelf.Models.AppSettings.DefaultUiFontSize;
+        var factor = Math.Min(
+            clampedFontSize / OtoShelf.Models.AppSettings.DefaultUiFontSize,
+            MaxPaneMinSizeScaleFactor);
+        return (
+            ScalePaneMinSize(FolderPaneMinSize, factor),
+            ScalePaneMinSize(ListPaneMinSize, factor),
+            ScalePaneMinSize(PreviewPaneMinSize, factor));
+    }
+
+    private static int ScalePaneMinSize(int baseSize, double factor) =>
+        (int)Math.Round(baseSize * factor, MidpointRounding.AwayFromZero);
+
+    /// <summary>フォントサイズ連動版の外側 Panel2 最小幅。</summary>
+    internal static int OuterPanel2MinSize(bool previewCollapsed, double fontSize)
+    {
+        var (_, list, preview) = ScaledPaneMinSizes(fontSize);
+        return previewCollapsed
+            ? list
+            : list + AudioListSplitterWidth + preview;
+    }
 }

@@ -283,6 +283,20 @@ public sealed class WaveformZoomTests
     }
 
     [Fact]
+    public void Panel1MinSizeKeepsLyricInputVisibleWhenToolbarWraps()
+    {
+        // 手計算: 9pt・1段ツールバー高さ40、ヘッダー26、歌詞最低40、余白6 → 112。
+        Assert.Equal(112, AudioCutView.ComputePanel1MinSize(toolbarHeight: 40, headerHeight: 26, lyricMinHeight: 40, verticalPadding: 6));
+        // 2段（74）→ 146。希望位置118でも表示位置は146へ押し上げられ、歌詞欄は 146-74-26-6=40 を保つ。
+        Assert.Equal(146, AudioCutView.ComputePanel1MinSize(toolbarHeight: 74, headerHeight: 26, lyricMinHeight: 40, verticalPadding: 6));
+        Assert.Equal(146, AudioCutView.ComputeSplitterDistance(118, availableHeight: 600, panel1MinSize: 146, panel2MinSize: 160));
+        // 14pt・3段（156）、ヘッダー40、歌詞最低62、余白6 → 264。歌詞欄は 264-156-40-6=62 を保つ。
+        Assert.Equal(264, AudioCutView.ComputePanel1MinSize(toolbarHeight: 156, headerHeight: 40, lyricMinHeight: 62, verticalPadding: 6));
+        // 小さい場合は従来の下限96を下回らない。
+        Assert.Equal(96, AudioCutView.ComputePanel1MinSize(toolbarHeight: 10, headerHeight: 10, lyricMinHeight: 10, verticalPadding: 6));
+    }
+
+    [Fact]
     public void PitchPreviewPanelAmplitudeScaleClampsToRange()
     {
         Exception? failure = null;
