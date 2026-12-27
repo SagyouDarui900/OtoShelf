@@ -74,6 +74,13 @@ internal sealed class AudioListSplitterController : IDisposable
         SaveSettingsSafely();
     }
 
+    /// <summary>保留中の設定保存タイマーを破棄する（終了処理で設定が別途一括保存される場合に使用）。</summary>
+    internal void DiscardPendingSettingsSave()
+    {
+        settingsSaveTimer.Stop();
+        settingsSavePending = false;
+    }
+
     /// <summary>折りたたみ状態の適用で表示を切り替えるプレビュー側コントロールを接続する。</summary>
     public void AttachPreviewControls(
         Panel previewPane,

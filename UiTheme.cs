@@ -93,6 +93,26 @@ internal static class UiTheme
 
     public static Color ThumbnailWaveformColor { get; private set; } = Color.FromArgb(110, 165, 225);
     public static Color ThumbnailCenterLineColor { get; private set; } = Color.FromArgb(70, 130, 140, 160);
+    public static Color ThumbnailCellFillColor { get; private set; } = Color.FromArgb(120, 70, 120, 225);
+    public static Color ThumbnailCellOutlineColor { get; private set; } = Color.FromArgb(225, 70, 120, 225);
+    public static Color ThumbnailCellCenterLineColor { get; private set; } = Color.FromArgb(150, 190, 200, 220);
+
+    public static Color ErrorTextColor { get; private set; } = Color.OrangeRed;
+    public static Color LinkColor { get; private set; } = Color.FromArgb(120, 180, 255);
+    public static Color LinkActiveColor { get; private set; } = Color.FromArgb(170, 210, 255);
+    public static Color LinkVisitedColor { get; private set; } = Color.FromArgb(150, 185, 240);
+
+    public static Color PhoneticVoicedColor { get; private set; } = Color.FromArgb(118, 226, 178);
+    public static Color PhoneticDevoicedColor { get; private set; } = Color.FromArgb(245, 194, 96);
+    public static Color PhoneticNasalColor { get; private set; } = Color.FromArgb(132, 206, 250);
+
+    public static Color ChartBandColor { get; private set; } = Color.FromArgb(26, 79, 134, 247);
+    public static Color ChartBarColor { get; private set; } = Color.FromArgb(190, 62, 132, 212);
+    public static Color ChartBarBorderColor { get; private set; } = Color.FromArgb(140, 125, 185, 255);
+    public static Color ChartPrimaryColor { get; private set; } = Color.FromArgb(56, 211, 153);
+    public static Color ChartComparisonColor { get; private set; } = Color.FromArgb(244, 180, 74);
+    public static Color ChartMedianColor { get; private set; } = Color.FromArgb(220, 230, 245);
+    public static Color ChartLegendBackground { get; private set; } = Color.FromArgb(210, 16, 18, 34);
 
     public static AppThemeMode ParseMode(string? mode) =>
         string.Equals(mode, LightOrangeThemeId, StringComparison.OrdinalIgnoreCase)
@@ -178,6 +198,26 @@ internal static class UiTheme
 
         ThumbnailWaveformColor = Color.FromArgb(110, 165, 225);
         ThumbnailCenterLineColor = Color.FromArgb(70, 130, 140, 160);
+        ThumbnailCellFillColor = Color.FromArgb(120, 70, 120, 225);
+        ThumbnailCellOutlineColor = Color.FromArgb(225, 70, 120, 225);
+        ThumbnailCellCenterLineColor = Color.FromArgb(150, 190, 200, 220);
+
+        ErrorTextColor = Color.OrangeRed;
+        LinkColor = Color.FromArgb(120, 180, 255);
+        LinkActiveColor = Color.FromArgb(170, 210, 255);
+        LinkVisitedColor = Color.FromArgb(150, 185, 240);
+
+        PhoneticVoicedColor = Color.FromArgb(118, 226, 178);
+        PhoneticDevoicedColor = Color.FromArgb(245, 194, 96);
+        PhoneticNasalColor = Color.FromArgb(132, 206, 250);
+
+        ChartBandColor = Color.FromArgb(26, 79, 134, 247);
+        ChartBarColor = Color.FromArgb(190, 62, 132, 212);
+        ChartBarBorderColor = Color.FromArgb(140, 125, 185, 255);
+        ChartPrimaryColor = Color.FromArgb(56, 211, 153);
+        ChartComparisonColor = Color.FromArgb(244, 180, 74);
+        ChartMedianColor = Color.FromArgb(220, 230, 245);
+        ChartLegendBackground = Color.FromArgb(210, 16, 18, 34);
     }
 
     private static void ApplyLightOrangePalette()
@@ -247,6 +287,26 @@ internal static class UiTheme
 
         ThumbnailWaveformColor = Color.FromArgb(240, 128, 0);
         ThumbnailCenterLineColor = Color.FromArgb(120, 48, 42, 36);
+        ThumbnailCellFillColor = Color.FromArgb(95, 255, 140, 0);
+        ThumbnailCellOutlineColor = Color.FromArgb(225, 230, 118, 0);
+        ThumbnailCellCenterLineColor = Color.FromArgb(160, 48, 42, 36);
+
+        ErrorTextColor = Color.FromArgb(196, 48, 24);
+        LinkColor = Color.FromArgb(204, 92, 0);
+        LinkActiveColor = Color.FromArgb(255, 128, 0);
+        LinkVisitedColor = Color.FromArgb(138, 74, 24);
+
+        PhoneticVoicedColor = Color.FromArgb(14, 128, 86);
+        PhoneticDevoicedColor = Color.FromArgb(184, 98, 0);
+        PhoneticNasalColor = Color.FromArgb(24, 102, 178);
+
+        ChartBandColor = Color.FromArgb(34, 255, 140, 0);
+        ChartBarColor = Color.FromArgb(185, 255, 148, 28);
+        ChartBarBorderColor = Color.FromArgb(200, 198, 96, 0);
+        ChartPrimaryColor = Color.FromArgb(214, 96, 0);
+        ChartComparisonColor = Color.FromArgb(46, 122, 178);
+        ChartMedianColor = Color.FromArgb(26, 23, 20);
+        ChartLegendBackground = Color.FromArgb(235, 255, 255, 255);
     }
 
     public const string UiFontFamilyName = "Yu Gothic UI";

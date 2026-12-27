@@ -572,8 +572,8 @@ public sealed class CharacterAnalyticsDialog : Form
         var quarterMs = 60000.0 / bpm;
         var guides = new[]
         {
-            new AnalyticsGuideLine(quarterMs * 0.5, $"8分 ({quarterMs * 0.5:0}ms)", Color.FromArgb(244, 180, 74)),
-            new AnalyticsGuideLine(quarterMs, $"4分 ({quarterMs:0}ms)", Color.FromArgb(56, 211, 153))
+            new AnalyticsGuideLine(quarterMs * 0.5, $"8分 ({quarterMs * 0.5:0}ms)", UiTheme.ChartComparisonColor),
+            new AnalyticsGuideLine(quarterMs, $"4分 ({quarterMs:0}ms)", UiTheme.ChartPrimaryColor)
         };
 
         durationChart.SetData(
@@ -805,7 +805,7 @@ public sealed class CharacterAnalyticsDialog : Form
                 var clippedRight = Math.Min(plot.Right, bandRight);
                 if (clippedRight > clippedLeft)
                 {
-                    using var bandBrush = new SolidBrush(Color.FromArgb(26, 79, 134, 247));
+                    using var bandBrush = new SolidBrush(UiTheme.ChartBandColor);
                     g.FillRectangle(bandBrush, clippedLeft, plot.Top, clippedRight - clippedLeft, plot.Height);
                 }
             }
@@ -825,8 +825,8 @@ public sealed class CharacterAnalyticsDialog : Form
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             }
 
-            using var barBrush = new SolidBrush(Color.FromArgb(190, 62, 132, 212));
-            using var barBorderPen = new Pen(Color.FromArgb(140, 125, 185, 255), 1F);
+            using var barBrush = new SolidBrush(UiTheme.ChartBarColor);
+            using var barBorderPen = new Pen(UiTheme.ChartBarBorderColor, 1F);
             foreach (var bar in bars)
             {
                 if (bar.Count <= 0)
@@ -847,15 +847,15 @@ public sealed class CharacterAnalyticsDialog : Form
                 comparisonKdeCurve.Count >= 2 ? comparisonKdeCurve.Max(pt => pt.Density) : 0);
             if (maxDensity > 0)
             {
-                DrawKdeCurve(g, plot, kdeCurve, xMin, xSpan, maxDensity, Color.FromArgb(56, 211, 153));
-                DrawKdeCurve(g, plot, comparisonKdeCurve, xMin, xSpan, maxDensity, Color.FromArgb(244, 180, 74));
+                DrawKdeCurve(g, plot, kdeCurve, xMin, xSpan, maxDensity, UiTheme.ChartPrimaryColor);
+                DrawKdeCurve(g, plot, comparisonKdeCurve, xMin, xSpan, maxDensity, UiTheme.ChartComparisonColor);
             }
 
             if (medianValue is { } median && median >= xMin && median <= xMax)
-                DrawVerticalGuide(g, plot, ValueToX(median, xMin, xSpan, plot), $"中央値: {formatAxisValue(median)}", Color.FromArgb(220, 230, 245), topOffset: 2);
+                DrawVerticalGuide(g, plot, ValueToX(median, xMin, xSpan, plot), $"中央値: {formatAxisValue(median)}", UiTheme.ChartMedianColor, topOffset: 2);
 
             if (comparisonMedianValue is { } comparisonMedian && comparisonMedian >= xMin && comparisonMedian <= xMax)
-                DrawVerticalGuide(g, plot, ValueToX(comparisonMedian, xMin, xSpan, plot), $"比較中央値: {formatAxisValue(comparisonMedian)}", Color.FromArgb(244, 180, 74), topOffset: 34);
+                DrawVerticalGuide(g, plot, ValueToX(comparisonMedian, xMin, xSpan, plot), $"比較中央値: {formatAxisValue(comparisonMedian)}", UiTheme.ChartComparisonColor, topOffset: 34);
 
             if (primaryLegendText is not null || comparisonLegendText is not null)
                 DrawLegend(g, plot);
@@ -917,9 +917,9 @@ public sealed class CharacterAnalyticsDialog : Form
         {
             var entries = new List<(string Text, Color Color)>();
             if (primaryLegendText is not null)
-                entries.Add((primaryLegendText, Color.FromArgb(56, 211, 153)));
+                entries.Add((primaryLegendText, UiTheme.ChartPrimaryColor));
             if (comparisonLegendText is not null)
-                entries.Add((comparisonLegendText, Color.FromArgb(244, 180, 74)));
+                entries.Add((comparisonLegendText, UiTheme.ChartComparisonColor));
             if (entries.Count == 0)
                 return;
 
@@ -927,7 +927,7 @@ public sealed class CharacterAnalyticsDialog : Form
             var boxWidth = textWidth + 34;
             var boxHeight = entries.Count * 18 + 8;
             var box = new Rectangle(plot.Right - boxWidth - 8, plot.Top + 8, boxWidth, boxHeight);
-            using (var bg = new SolidBrush(Color.FromArgb(210, UiTheme.GridBackground)))
+            using (var bg = new SolidBrush(UiTheme.ChartLegendBackground))
                 g.FillRectangle(bg, box);
             using (var border = new Pen(UiTheme.GridLine))
                 g.DrawRectangle(border, box);

@@ -85,8 +85,8 @@ public sealed class WaveformThumbnailCell : DataGridViewCell
             peaks,
             start,
             end,
-            Color.FromArgb(120, 70, 120, 225),
-            Color.FromArgb(225, 70, 120, 225),
-            Color.FromArgb(150, 190, 200, 220));
+            UiTheme.ThumbnailCellFillColor,
+            UiTheme.ThumbnailCellOutlineColor,
+            UiTheme.ThumbnailCellCenterLineColor);
     }
 }

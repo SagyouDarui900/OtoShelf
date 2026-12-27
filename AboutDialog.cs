@@ -90,9 +90,9 @@ internal sealed class AboutDialog : Form
         {
             Text = RepositoryUrl,
             AutoSize = true,
-            LinkColor = Color.FromArgb(120, 180, 255),
-            ActiveLinkColor = Color.FromArgb(170, 210, 255),
-            VisitedLinkColor = Color.FromArgb(150, 185, 240),
+            LinkColor = UiTheme.LinkColor,
+            ActiveLinkColor = UiTheme.LinkActiveColor,
+            VisitedLinkColor = UiTheme.LinkVisitedColor,
             Margin = new Padding(0, 10, 0, 10)
         };
         link.LinkClicked += (_, _) => OpenUrl(this, RepositoryUrl);

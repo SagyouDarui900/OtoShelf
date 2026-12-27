@@ -10,6 +10,8 @@ namespace OtoShelf;
 internal static class WicImageLoader
 {
     private const int MaximumDimension = 8192;
+    private const long MaximumFileSizeBytes = 64L * 1024 * 1024;
+    private const int ExifOrientationPropertyId = 0x0112;
     private static readonly Guid WicImagingFactoryClsid = new("CACAF262-9370-4615-A13B-9F5539DA4C0A");
     private static readonly Guid WicPixelFormat32bppBgra = new("6FDDC324-4E03-4BFE-B185-3D77768DC90F");
 
@@ -17,6 +19,12 @@ internal static class WicImageLoader
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var fullPath = Path.GetFullPath(path);
+        var fileInfo = new FileInfo(fullPath);
+        if (!fileInfo.Exists)
+            throw new FileNotFoundException("画像ファイルが見つかりません。", fullPath);
+        if (fileInfo.Length > MaximumFileSizeBytes)
+            throw new InvalidDataException($"画像ファイルが大きすぎます（上限 {MaximumFileSizeBytes / (1024 * 1024)} MB）。");
+
         var extension = Path.GetExtension(fullPath);
 
         if (!string.Equals(extension, ".webp", StringComparison.OrdinalIgnoreCase))
@@ -26,11 +34,20 @@ internal static class WicImageLoader
                 var bytes = File.ReadAllBytes(fullPath);
                 using var stream = new MemoryStream(bytes, writable: false);
                 using var source = Image.FromStream(stream, useEmbeddedColorManagement: true, validateImageData: true);
+                ApplyExifOrientation(source);
                 ValidateDimensions(source.Width, source.Height);
                 var copy = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
-                using (var graphics = Graphics.FromImage(copy))
+                try
+                {
+                    using var graphics = Graphics.FromImage(copy);
                     graphics.DrawImage(source, 0, 0, source.Width, source.Height);
-                return copy;
+                    return copy;
+                }
+                catch
+                {
+                    copy.Dispose();
+                    throw;
+                }
             }
             catch (Exception ex) when (ex is ArgumentException or ExternalException or OutOfMemoryException)
             {
@@ -42,7 +59,38 @@ internal static class WicImageLoader
         return LoadWithWic(fullPath);
     }
 
-    private static Bitmap LoadWithWic(string fullPath)
+    private static void ApplyExifOrientation(Image image)
+    {
+        try
+        {
+            if (Array.IndexOf(image.PropertyIdList, ExifOrientationPropertyId) < 0)
+                return;
+            var item = image.GetPropertyItem(ExifOrientationPropertyId);
+            if (item?.Value is null || item.Value.Length < 2)
+                return;
+
+            var orientation = BitConverter.ToUInt16(item.Value, 0);
+            var flip = orientation switch
+            {
+                2 => RotateFlipType.RotateNoneFlipX,
+                3 => RotateFlipType.Rotate180FlipNone,
+                4 => RotateFlipType.Rotate180FlipX,
+                5 => RotateFlipType.Rotate90FlipX,
+                6 => RotateFlipType.Rotate90FlipNone,
+                7 => RotateFlipType.Rotate270FlipX,
+                8 => RotateFlipType.Rotate270FlipNone,
+                _ => RotateFlipType.RotateNoneFlipNone
+            };
+            if (flip != RotateFlipType.RotateNoneFlipNone)
+                image.RotateFlip(flip);
+        }
+        catch (Exception ex) when (ex is ArgumentException or ExternalException)
+        {
+            AppLog.Write("image-exif-orientation", ex);
+        }
+    }
+
+    internal static Bitmap LoadWithWic(string fullPath)
     {
         var factoryType = Type.GetTypeFromCLSID(WicImagingFactoryClsid)
             ?? throw new NotSupportedException("この環境では Windows Imaging Component (WIC) を利用できません。");
@@ -63,7 +111,7 @@ internal static class WicImageLoader
                 out decoder);
             decoder.GetFrame(0, out frame);
             frame.GetSize(out var width, out var height);
-            ValidateDimensions((int)width, (int)height);
+            ValidateDimensions(width, height);
 
             factory.CreateFormatConverter(out converter);
             var format = WicPixelFormat32bppBgra;
@@ -75,34 +123,53 @@ internal static class WicImageLoader
                 0.0,
                 0); // WICBitmapPaletteTypeCustom
 
-            var stride = checked((int)width * 4);
-            var pixels = new byte[checked(stride * (int)height)];
-            var rect = new WicRect { X = 0, Y = 0, Width = (int)width, Height = (int)height };
-            converter.CopyPixels(ref rect, (uint)stride, (uint)pixels.Length, pixels);
-
-            var bitmap = new Bitmap((int)width, (int)height, PixelFormat.Format32bppArgb);
-            var data = bitmap.LockBits(
-                new Rectangle(0, 0, (int)width, (int)height),
-                ImageLockMode.WriteOnly,
-                PixelFormat.Format32bppArgb);
+            var pixelWidth = (int)width;
+            var pixelHeight = (int)height;
+            var stride = checked(pixelWidth * 4);
+            var bufferSize = checked(stride * pixelHeight);
+            var pixels = new byte[bufferSize];
+            var rect = new WicRect { X = 0, Y = 0, Width = pixelWidth, Height = pixelHeight };
+            var pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
             try
             {
-                if (data.Stride == stride)
-                {
-                    Marshal.Copy(pixels, 0, data.Scan0, pixels.Length);
-                }
-                else
-                {
-                    for (var y = 0; y < (int)height; y++)
-                        Marshal.Copy(pixels, y * stride, data.Scan0 + y * data.Stride, stride);
-                }
+                converter.CopyPixels(ref rect, (uint)stride, (uint)bufferSize, pinned.AddrOfPinnedObject());
             }
             finally
             {
-                bitmap.UnlockBits(data);
+                pinned.Free();
             }
 
-            return bitmap;
+            var bitmap = new Bitmap(pixelWidth, pixelHeight, PixelFormat.Format32bppArgb);
+            try
+            {
+                var data = bitmap.LockBits(
+                    new Rectangle(0, 0, pixelWidth, pixelHeight),
+                    ImageLockMode.WriteOnly,
+                    PixelFormat.Format32bppArgb);
+                try
+                {
+                    if (data.Stride == stride)
+                    {
+                        Marshal.Copy(pixels, 0, data.Scan0, pixels.Length);
+                    }
+                    else
+                    {
+                        for (var y = 0; y < pixelHeight; y++)
+                            Marshal.Copy(pixels, y * stride, data.Scan0 + y * data.Stride, stride);
+                    }
+                }
+                finally
+                {
+                    bitmap.UnlockBits(data);
+                }
+
+                return bitmap;
+            }
+            catch
+            {
+                bitmap.Dispose();
+                throw;
+            }
         }
         finally
         {
@@ -119,6 +186,12 @@ internal static class WicImageLoader
     private static void ValidateDimensions(int width, int height)
     {
         if (width <= 0 || height <= 0 || width > MaximumDimension || height > MaximumDimension)
+            throw new InvalidDataException($"画像サイズが対応範囲外です（{width}x{height}）。");
+    }
+
+    private static void ValidateDimensions(uint width, uint height)
+    {
+        if (width == 0 || height == 0 || width > MaximumDimension || height > MaximumDimension)
             throw new InvalidDataException($"画像サイズが対応範囲外です（{width}x{height}）。");
     }
 
@@ -179,7 +252,7 @@ internal static class WicImageLoader
         void GetPixelFormat(out Guid pPixelFormat);
         void GetResolution(out double pDpiX, out double pDpiY);
         void CopyPalette(IntPtr pIPalette);
-        void CopyPixels(ref WicRect prc, uint cbStride, uint cbBufferSize, [Out] byte[] pbBuffer);
+        void CopyPixels(ref WicRect prc, uint cbStride, uint cbBufferSize, IntPtr pbBuffer);
     }
 
     [ComImport]
@@ -191,7 +264,7 @@ internal static class WicImageLoader
         new void GetPixelFormat(out Guid pPixelFormat);
         new void GetResolution(out double pDpiX, out double pDpiY);
         new void CopyPalette(IntPtr pIPalette);
-        new void CopyPixels(ref WicRect prc, uint cbStride, uint cbBufferSize, [Out] byte[] pbBuffer);
+        new void CopyPixels(ref WicRect prc, uint cbStride, uint cbBufferSize, IntPtr pbBuffer);
     }
 
     [ComImport]
@@ -203,7 +276,7 @@ internal static class WicImageLoader
         new void GetPixelFormat(out Guid pPixelFormat);
         new void GetResolution(out double pDpiX, out double pDpiY);
         new void CopyPalette(IntPtr pIPalette);
-        new void CopyPixels(ref WicRect prc, uint cbStride, uint cbBufferSize, [Out] byte[] pbBuffer);
+        new void CopyPixels(ref WicRect prc, uint cbStride, uint cbBufferSize, IntPtr pbBuffer);
 
         void Initialize(
             IWicBitmapSource pISource,

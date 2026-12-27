@@ -11,35 +11,58 @@ public sealed class AudioPitchPreviewPanel : Control
     private static readonly double[] GridFrequencies = [55d, 110d, 220d, 440d, 880d];
 
     // 色は UiTheme へ集約し、再生カーソル色などは WaveformPanel と同じ値を使う。
-    // テーマ変更へ追従できるようペンとブラシは生成時点のテーマ色で作成し直す。
-    private static AppThemeMode cachedThemeMode = UiTheme.CurrentMode;
-    private static Pen GridPen = new(UiTheme.PitchGridLineColor);
-    private static SolidBrush LabelBrush = new(UiTheme.PitchAxisLabelColor);
-    private static Pen WavePen = new(UiTheme.WaveformLineFaintColor);
-    private static Pen PitchPen = new(UiTheme.PitchCurveColor, 2f);
-    private static SolidBrush PlayedBrush = new(UiTheme.PlayedOverlayColor);
-    private static Pen CursorPen = new(UiTheme.PlaybackCursorColor, 2f);
-    private static SolidBrush CursorBrush = new(UiTheme.PlaybackCursorColor);
-    private static SolidBrush LegendBrush = new(UiTheme.TextPrimary);
-    private static SolidBrush PitchLegendBrush = new(UiTheme.PitchCurveColor);
-    private static SolidBrush EmptyBrush = new(UiTheme.PitchEmptyTextColor);
+    // インスタンスごとに保持し、テーマ変更と破棄時に旧 GDI リソースを解放する。
+    private AppThemeMode cachedThemeMode = UiTheme.CurrentMode;
+    private Pen gridPen = new(UiTheme.PitchGridLineColor);
+    private SolidBrush labelBrush = new(UiTheme.PitchAxisLabelColor);
+    private Pen wavePen = new(UiTheme.WaveformLineFaintColor);
+    private Pen pitchPen = new(UiTheme.PitchCurveColor, 2f);
+    private SolidBrush playedBrush = new(UiTheme.PlayedOverlayColor);
+    private Pen cursorPen = new(UiTheme.PlaybackCursorColor, 2f);
+    private SolidBrush cursorBrush = new(UiTheme.PlaybackCursorColor);
+    private SolidBrush legendBrush = new(UiTheme.TextPrimary);
+    private SolidBrush pitchLegendBrush = new(UiTheme.PitchCurveColor);
+    private SolidBrush emptyBrush = new(UiTheme.PitchEmptyTextColor);
 
-    private static void EnsureThemeBrushes()
+    private void EnsureThemeBrushes()
     {
         if (cachedThemeMode == UiTheme.CurrentMode)
             return;
 
+        DisposeThemeBrushes();
         cachedThemeMode = UiTheme.CurrentMode;
-        GridPen = new Pen(UiTheme.PitchGridLineColor);
-        LabelBrush = new SolidBrush(UiTheme.PitchAxisLabelColor);
-        WavePen = new Pen(UiTheme.WaveformLineFaintColor);
-        PitchPen = new Pen(UiTheme.PitchCurveColor, 2f);
-        PlayedBrush = new SolidBrush(UiTheme.PlayedOverlayColor);
-        CursorPen = new Pen(UiTheme.PlaybackCursorColor, 2f);
-        CursorBrush = new SolidBrush(UiTheme.PlaybackCursorColor);
-        LegendBrush = new SolidBrush(UiTheme.TextPrimary);
-        PitchLegendBrush = new SolidBrush(UiTheme.PitchCurveColor);
-        EmptyBrush = new SolidBrush(UiTheme.PitchEmptyTextColor);
+        gridPen = new Pen(UiTheme.PitchGridLineColor);
+        labelBrush = new SolidBrush(UiTheme.PitchAxisLabelColor);
+        wavePen = new Pen(UiTheme.WaveformLineFaintColor);
+        pitchPen = new Pen(UiTheme.PitchCurveColor, 2f);
+        playedBrush = new SolidBrush(UiTheme.PlayedOverlayColor);
+        cursorPen = new Pen(UiTheme.PlaybackCursorColor, 2f);
+        cursorBrush = new SolidBrush(UiTheme.PlaybackCursorColor);
+        legendBrush = new SolidBrush(UiTheme.TextPrimary);
+        pitchLegendBrush = new SolidBrush(UiTheme.PitchCurveColor);
+        emptyBrush = new SolidBrush(UiTheme.PitchEmptyTextColor);
+    }
+
+    private void DisposeThemeBrushes()
+    {
+        gridPen.Dispose();
+        labelBrush.Dispose();
+        wavePen.Dispose();
+        pitchPen.Dispose();
+        playedBrush.Dispose();
+        cursorPen.Dispose();
+        cursorBrush.Dispose();
+        legendBrush.Dispose();
+        pitchLegendBrush.Dispose();
+        emptyBrush.Dispose();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            DisposeThemeBrushes();
+
+        base.Dispose(disposing);
     }
 
     private WaveFile? wave;
@@ -317,7 +340,7 @@ public sealed class AudioPitchPreviewPanel : Control
         e.Graphics.Clear(BackColor);
         if (wave is null || wave.Samples.Length == 0 || Width < 80 || Height < 80)
         {
-            e.Graphics.DrawString("音源を選択すると波形とピッチカーブを表示します", Font, EmptyBrush, 12, 12);
+            e.Graphics.DrawString("音源を選択すると波形とピッチカーブを表示します", Font, emptyBrush, 12, 12);
             return;
         }
 
@@ -330,17 +353,17 @@ public sealed class AudioPitchPreviewPanel : Control
 
         for (var i = 0; i < gridYs.Length; i++)
         {
-            e.Graphics.DrawLine(GridPen, plot.Left, gridYs[i], plot.Right, gridYs[i]);
-            e.Graphics.DrawString(gridLabels[i], Font, LabelBrush, 4, gridYs[i] - Font.Height / 2f);
+            e.Graphics.DrawLine(gridPen, plot.Left, gridYs[i], plot.Right, gridYs[i]);
+            e.Graphics.DrawString(gridLabels[i], Font, labelBrush, 4, gridYs[i] - Font.Height / 2f);
         }
 
         DrawWaveform(e.Graphics, plot);
         DrawPitchContour(e.Graphics);
         DrawPlaybackSeekOverlay(e.Graphics, plot);
         const string waveLegend = "振幅波形 (クリックでシーク)";
-        e.Graphics.DrawString(waveLegend, Font, LegendBrush, plot.Left, 5);
+        e.Graphics.DrawString(waveLegend, Font, legendBrush, plot.Left, 5);
         var waveLegendWidth = TextRenderer.MeasureText(waveLegend, Font).Width;
-        e.Graphics.DrawString("F0 (推定ピッチ)", Font, PitchLegendBrush, plot.Left + waveLegendWidth + 16, 5);
+        e.Graphics.DrawString("F0 (推定ピッチ)", Font, pitchLegendBrush, plot.Left + waveLegendWidth + 16, 5);
         var timeText = playbackPositionSeconds is { } pos
             ? $"{pos:0.0}s / {wave.DurationSeconds:0.0}s"
             : $"0 - {wave.DurationSeconds:0.0}s";
@@ -360,14 +383,14 @@ public sealed class AudioPitchPreviewPanel : Control
         {
             if (waveTops[x] == int.MinValue)
                 continue;
-            graphics.DrawLine(WavePen, plot.Left + x, waveTops[x], plot.Left + x, waveBottoms[x]);
+            graphics.DrawLine(wavePen, plot.Left + x, waveTops[x], plot.Left + x, waveBottoms[x]);
         }
     }
 
     private void DrawPitchContour(Graphics graphics)
     {
         foreach (var segment in pitchSegments)
-            graphics.DrawLine(PitchPen, segment.From, segment.To);
+            graphics.DrawLine(pitchPen, segment.From, segment.To);
     }
 
     private void DrawPlaybackSeekOverlay(Graphics graphics, Rectangle plot)
@@ -378,13 +401,13 @@ public sealed class AudioPitchPreviewPanel : Control
         var cursorX = TimeToX(seconds, plot);
         var playedWidth = Math.Max(0, cursorX - plot.Left);
         if (playedWidth > 0)
-            graphics.FillRectangle(PlayedBrush, plot.Left, plot.Top, playedWidth, plot.Height);
+            graphics.FillRectangle(playedBrush, plot.Left, plot.Top, playedWidth, plot.Height);
 
-        graphics.DrawLine(CursorPen, cursorX, plot.Top, cursorX, plot.Bottom);
+        graphics.DrawLine(cursorPen, cursorX, plot.Top, cursorX, plot.Bottom);
         capPoints[0] = new Point(cursorX - 5, plot.Top);
         capPoints[1] = new Point(cursorX + 5, plot.Top);
         capPoints[2] = new Point(cursorX, plot.Top + 7);
-        graphics.FillPolygon(CursorBrush, capPoints);
+        graphics.FillPolygon(cursorBrush, capPoints);
     }
 
     private int TimeToX(double seconds, Rectangle plot) =>

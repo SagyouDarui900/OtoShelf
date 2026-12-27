@@ -2,6 +2,19 @@
 
 OtoShelf の変更履歴です。形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に従い、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。各バージョンの節には、タグ付け時にリリース日を記入します。
 
+## [v0.1.8] - 2026-12-28
+
+### Fixed
+
+- `WicImageLoader.LoadWithWic` の `CopyPixels` マーシャリングを `IntPtr` + ピン留め `GCHandle` に修正し、WebP 等の WIC 経由読み込み時に発生していた CLR 内部エラー（`0x80131506`）クラッシュを解消した。あわせて 64MB のファイルサイズ上限チェック、EXIF Orientation（`0x0112`）による回転補正、例外時の `Bitmap` 破棄を追加した。
+- アイコン画像の読み込み失敗時に、音声エラーではなく画像用のエラーメッセージ（WebP 拡張機能の案内を含む）を表示するようにした。
+- 「ホワイト / オレンジ」テーマで視認性が低かった色（`CharacterAnalyticsDialog` の中央値ラベル・グラフ、`LyricTableView` の音声学バッジ、`AboutDialog` のリンク、`WaveformThumbnailCell` の波形、`AudioListView` のエラー記号）を `UiTheme` へ移し、ライト/ダーク別でコントラストを確保した。テーマ変更後に再起動を見送った場合でも、実行中UIの色が混在しないようにした。
+- `AudioPitchPreviewPanel` の描画ペン/ブラシをインスタンス管理に変更してテーマ変更時および破棄時に `Dispose` するようにし、`AudioListView` のサムネイルペンもテーマ変更時に破棄して作り直すようにした。
+- 起動時ランチャー `ShowProjectLauncherAsync` の入口にも `projectPath is not null` ガードを追加し、起動直後のプロジェクト読み込みと競合しないようにした。
+- `ProjectLauncherDialog` の履歴存在確認を背景スレッド実行へ移し、切断ネットワークドライブ等によるUI停止を防いだ。見つからない履歴項目を選択した際は、削除前に確認ダイアログを表示するようにした。
+- カスタムアイコン設定時に読み込み済み `Bitmap` を `MainNavigationController.SetCustomIcon` へ渡し、二重デコードを解消した。
+- アプリ終了時に `AudioListSplitterController` の保留中設定保存を破棄して `MainForm.SaveWindowState()` に統合し、`settings.json` の二重保存を解消した。
+
 ## [v0.1.7] - 2026-12-28
 
 ### Added

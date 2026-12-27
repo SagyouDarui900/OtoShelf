@@ -749,9 +749,9 @@ public sealed class LyricTableView : UserControl
             {
                 e.CellStyle.ForeColor = fullText switch
                 {
-                    "有声" => Color.FromArgb(118, 226, 178),
-                    "無声化" => Color.FromArgb(245, 194, 96),
-                    _ when fullText.StartsWith("ん", StringComparison.Ordinal) => Color.FromArgb(132, 206, 250),
+                    "有声" => UiTheme.PhoneticVoicedColor,
+                    "無声化" => UiTheme.PhoneticDevoicedColor,
+                    _ when fullText.StartsWith("ん", StringComparison.Ordinal) => UiTheme.PhoneticNasalColor,
                     _ => UiTheme.TextMuted
                 };
             }

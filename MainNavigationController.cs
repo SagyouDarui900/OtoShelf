@@ -278,6 +278,34 @@ internal sealed class MainNavigationController : IDisposable
             layout.Height + UiTheme.ScaleDimension(6, UiTheme.BaseFontSize));
     }
 
+    /// <summary>読み込み済みビットマップからカスタムアイコンを設定し、二重デコードを避ける。</summary>
+    public void SetCustomIcon(string iconPath, Bitmap loadedBitmap)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(iconPath);
+        ArgumentNullException.ThrowIfNull(loadedBitmap);
+
+        var newCustomEnabled = NavWaveImageFactory.CreateFromImage(loadedBitmap, enabled: true);
+        Bitmap newCustomDisabled;
+        try
+        {
+            newCustomDisabled = NavWaveImageFactory.CreateFromImage(loadedBitmap, enabled: false);
+        }
+        catch
+        {
+            newCustomEnabled.Dispose();
+            throw;
+        }
+
+        var oldCustomEnabled = customIconImage;
+        var oldCustomDisabled = customIconImageDisabled;
+        cachedCustomIconPath = iconPath;
+        customIconImage = newCustomEnabled;
+        customIconImageDisabled = newCustomDisabled;
+        UpdateBadge();
+        oldCustomEnabled?.Dispose();
+        oldCustomDisabled?.Dispose();
+    }
+
     /// <summary>フォントやテーマ変更時にナビ画像を作り直す。旧ビットマップは差し替え後に破棄する。</summary>
     public void RegenerateImages()
     {

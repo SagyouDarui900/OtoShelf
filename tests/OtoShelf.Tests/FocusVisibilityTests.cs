@@ -35,17 +35,18 @@ public sealed class FocusVisibilityTests
         Assert.Equal(Color.FromArgb(150, 200, 255), UiTheme.FocusBorderColor);
         Assert.Equal(Color.FromArgb(84, 130, 194), UiTheme.NavAccentColor);
 
-        // ピッチプレビューのペン・ブラシは UiTheme の値を参照する。
-        Assert.Equal(UiTheme.PlaybackCursorColor, StaticPenColor("CursorPen"));
-        Assert.Equal(UiTheme.PlaybackCursorColor, StaticBrushColor("CursorBrush"));
-        Assert.Equal(UiTheme.PlayedOverlayColor, StaticBrushColor("PlayedBrush"));
-        Assert.Equal(UiTheme.PitchCurveColor, StaticPenColor("PitchPen"));
-        Assert.Equal(UiTheme.WaveformLineFaintColor, StaticPenColor("WavePen"));
-        Assert.Equal(UiTheme.PitchGridLineColor, StaticPenColor("GridPen"));
-        Assert.Equal(UiTheme.TextPrimary, StaticBrushColor("LegendBrush"));
-
         RunSta(() =>
         {
+            using var preview = new AudioPitchPreviewPanel();
+            // ピッチプレビューのペン・ブラシは UiTheme の値を参照する。
+            Assert.Equal(UiTheme.PlaybackCursorColor, InstancePenColor(preview, "cursorPen"));
+            Assert.Equal(UiTheme.PlaybackCursorColor, InstanceBrushColor(preview, "cursorBrush"));
+            Assert.Equal(UiTheme.PlayedOverlayColor, InstanceBrushColor(preview, "playedBrush"));
+            Assert.Equal(UiTheme.PitchCurveColor, InstancePenColor(preview, "pitchPen"));
+            Assert.Equal(UiTheme.WaveformLineFaintColor, InstancePenColor(preview, "wavePen"));
+            Assert.Equal(UiTheme.PitchGridLineColor, InstancePenColor(preview, "gridPen"));
+            Assert.Equal(UiTheme.TextPrimary, InstanceBrushColor(preview, "legendBrush"));
+
             using var panel = new WaveformPanel();
             Assert.Equal(UiTheme.WaveformLineColor, panel.ForeColor);
         });
@@ -201,23 +202,23 @@ public sealed class FocusVisibilityTests
         });
     }
 
-    private static Color StaticPenColor(string fieldName)
+    private static Color InstancePenColor(AudioPitchPreviewPanel target, string fieldName)
     {
         var field = typeof(AudioPitchPreviewPanel).GetField(
             fieldName,
-            BindingFlags.NonPublic | BindingFlags.Static);
+            BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.NotNull(field);
-        var pen = Assert.IsType<Pen>(field!.GetValue(null));
+        var pen = Assert.IsType<Pen>(field!.GetValue(target));
         return pen.Color;
     }
 
-    private static Color StaticBrushColor(string fieldName)
+    private static Color InstanceBrushColor(AudioPitchPreviewPanel target, string fieldName)
     {
         var field = typeof(AudioPitchPreviewPanel).GetField(
             fieldName,
-            BindingFlags.NonPublic | BindingFlags.Static);
+            BindingFlags.NonPublic | BindingFlags.Instance);
         Assert.NotNull(field);
-        var brush = Assert.IsType<SolidBrush>(field!.GetValue(null));
+        var brush = Assert.IsType<SolidBrush>(field!.GetValue(target));
         return brush.Color;
     }
 

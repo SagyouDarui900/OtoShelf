@@ -110,6 +110,9 @@ public sealed class AudioListView : UserControl
         audioPreviewStatus.Text = "音源を追加してください。";
     }
 
+    /// <summary>保留中のスプリッター設定保存を破棄する（終了処理で設定を一括保存するときに使う）。</summary>
+    internal void DiscardPendingSplitterSettingsSave() => splitters.DiscardPendingSettingsSave();
+
     public void FocusFolderTree() => folderTree.Focus();
 
     private void FocusFirstAudioListItem()
@@ -1121,7 +1124,7 @@ public sealed class AudioListView : UserControl
 
         if (state.StatFailed)
         {
-            DrawWaveformPlaceholder(e, "!", Color.OrangeRed);
+            DrawWaveformPlaceholder(e, "!", UiTheme.ErrorTextColor);
             return;
         }
 
@@ -1142,7 +1145,7 @@ public sealed class AudioListView : UserControl
 
         if (thumbnailCache.IsFailureCurrent(path, lastWriteUtc, length))
         {
-            DrawWaveformPlaceholder(e, "!", Color.OrangeRed);
+            DrawWaveformPlaceholder(e, "!", UiTheme.ErrorTextColor);
             return;
         }
 
@@ -1171,14 +1174,29 @@ public sealed class AudioListView : UserControl
         e.Graphics.DrawString(text, e.Item!.ListView!.Font, brush, e.Bounds, format);
     }
 
-    // サムネイル描画用ペン。描画のたびに生成せずフィールドで保持し、Dispose で破棄する。
-    private readonly Pen waveformThumbnailPen = new(UiTheme.ThumbnailWaveformColor);
-    private readonly Pen waveformThumbnailCenterPen = new(UiTheme.ThumbnailCenterLineColor);
+    // サムネイル描画用ペン。描画のたびに生成せずフィールドで保持し、テーマ変更と Dispose で破棄する。
+    private AppThemeMode thumbnailPenThemeMode = UiTheme.CurrentMode;
+    private Pen waveformThumbnailPen = new(UiTheme.ThumbnailWaveformColor);
+    private Pen waveformThumbnailCenterPen = new(UiTheme.ThumbnailCenterLineColor);
+
+    private void EnsureThumbnailPens()
+    {
+        if (thumbnailPenThemeMode == UiTheme.CurrentMode)
+            return;
+
+        waveformThumbnailPen.Dispose();
+        waveformThumbnailCenterPen.Dispose();
+        thumbnailPenThemeMode = UiTheme.CurrentMode;
+        waveformThumbnailPen = new Pen(UiTheme.ThumbnailWaveformColor);
+        waveformThumbnailCenterPen = new Pen(UiTheme.ThumbnailCenterLineColor);
+    }
 
     private void DrawWaveformPeaks(DrawListViewSubItemEventArgs e, IReadOnlyList<WaveformPeak> peaks)
     {
         if (peaks.Count == 0 || e.Bounds.Width < 4 || e.Bounds.Height < 4)
             return;
+
+        EnsureThumbnailPens();
 
         var center = e.Bounds.Top + e.Bounds.Height / 2;
         var amplitude = Math.Max(1, e.Bounds.Height / 2 - 3);

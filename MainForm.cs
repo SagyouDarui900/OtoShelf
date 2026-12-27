@@ -412,7 +412,7 @@ public sealed class MainForm : Form
 
     private async Task ShowProjectLauncherAsync()
     {
-        if (IsDisposed)
+        if (IsDisposed || projectPath is not null)
             return;
 
         using var dialog = new ProjectLauncherDialog(
@@ -510,15 +510,19 @@ public sealed class MainForm : Form
         try
         {
             var fullPath = Path.GetFullPath(dialog.FileName);
-            using var _ = WicImageLoader.LoadBitmap(fullPath);
+            using var loaded = WicImageLoader.LoadBitmap(fullPath);
+            navigation.SetCustomIcon(fullPath, loaded);
             project.IconImagePath = fullPath;
             MarkProjectDirty();
-            navigation.RegenerateImages();
             SetStatus($"アイコン画像を設定しました: {Path.GetFileName(fullPath)}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException or COMException)
         {
-            ErrorReporting.ShowError(this, "アイコン画像を読み込めませんでした", ex, "画像エラー");
+            AppLog.Write("custom-icon-load", ex, dialog.FileName);
+            var message = ex is COMException
+                ? "画像をデコードできませんでした。WebP の場合は Microsoft Store の「WebP 画像拡張機能」が導入されているか確認してください。"
+                : ErrorReporting.Describe(ex);
+            MessageBox.Show(this, $"アイコン画像を読み込めませんでした。\n{message}\n\n詳細はログに記録しました: {AppLog.CurrentLogPath}", "画像エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -1075,7 +1079,6 @@ public sealed class MainForm : Form
         var previousTheme = UiTheme.CurrentMode;
         appSettings = dialog.ResultSettings;
         var nextTheme = UiTheme.ParseMode(appSettings.UiThemeMode);
-        UiTheme.ApplyTheme(nextTheme);
         try
         {
             AppSettingsStore.Save(appSettings);
@@ -1093,14 +1096,10 @@ public sealed class MainForm : Form
         ApplyFilter(forcePopulateTable: navigation.ActivePageIndex == 1);
         if (previousTheme != nextTheme)
         {
-            navigation.RegenerateImages();
-            cutView.InvalidateWaveform();
-            listView.Invalidate(true);
-            lyricView.Invalidate(true);
-            SetStatus("設定を保存しました。カラーテーマを完全に反映するにはアプリを再起動してください。");
+            SetStatus("設定を保存しました。カラーテーマは次回起動時に反映されます。");
             var restartChoice = MessageBox.Show(
                 this,
-                "カラーテーマを完全に反映するにはアプリを再起動する必要があります。\n今すぐ再起動しますか？",
+                "カラーテーマを反映するにはアプリを再起動する必要があります。\n今すぐ再起動しますか？",
                 "再起動の確認",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
@@ -1220,17 +1219,31 @@ public sealed class MainForm : Form
     {
         if (!File.Exists(path))
         {
-            appSettings.RecentProjectPaths.RemoveAll(existing =>
-                string.Equals(existing, path, StringComparison.OrdinalIgnoreCase));
-            try
+            var remove = MessageBox.Show(
+                this,
+                $"プロジェクトファイルが見つかりません:\n{path}\n\n外付けドライブやネットワークが一時的に切断されている場合は「いいえ」を選んでください。\n履歴から削除しますか？",
+                "プロジェクトが見つかりません",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2);
+            if (remove == DialogResult.Yes)
             {
-                AppSettingsStore.Save(appSettings);
+                appSettings.RecentProjectPaths.RemoveAll(existing =>
+                    string.Equals(existing, path, StringComparison.OrdinalIgnoreCase));
+                try
+                {
+                    AppSettingsStore.Save(appSettings);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    AppLog.Write("settings", ex, "最近使ったプロジェクトを保存できませんでした");
+                }
+                SetStatus($"履歴から削除しました: {Path.GetFileName(path)}");
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            else
             {
-                AppLog.Write("settings", ex, "最近使ったプロジェクトを保存できませんでした");
+                SetStatus($"プロジェクトファイルが見つかりません: {Path.GetFileName(path)}");
             }
-            SetStatus($"プロジェクトファイルが見つからないため履歴から除きました: {Path.GetFileName(path)}");
             return;
         }
 
@@ -1266,6 +1279,7 @@ public sealed class MainForm : Form
         // 終了が確定した時点で自動保存を止める。保存確認で「いいえ」を選んだ後に
         // 背景保存が書き込む経路を、Dispose より前に閉じるためである。
         session.Dispose();
+        listView.DiscardPendingSplitterSettingsSave();
         SaveWindowState();
         playbackCoordinator.CancelFolderScan();
         CancelPendingAudioLoad();

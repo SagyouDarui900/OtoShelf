@@ -179,6 +179,7 @@ internal sealed class ProjectLauncherDialog : Form
         recentList.Columns.Add("状態", UiTheme.ComputeScaledColumnWidth(100, UiTheme.BaseFontSize));
         recentList.Columns.Add("パス", UiTheme.ComputeScaledColumnWidth(240, UiTheme.BaseFontSize));
 
+        var pendingItems = new List<(ListViewItem Item, string Path)>();
         foreach (var path in recentProjectPaths)
         {
             if (string.IsNullOrWhiteSpace(path))
@@ -188,31 +189,17 @@ internal sealed class ProjectLauncherDialog : Form
             if (string.IsNullOrWhiteSpace(name))
                 name = path;
 
-            bool exists;
-            string updatedText = "—";
-            try
-            {
-                var info = new FileInfo(path);
-                exists = info.Exists;
-                if (exists)
-                    updatedText = info.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                AppLog.Write("ProjectLauncherDialog.Stat", ex, path);
-                exists = false;
-            }
-
             var item = new ListViewItem(name)
             {
                 Tag = path,
                 ToolTipText = path,
-                ForeColor = exists ? UiTheme.TextPrimary : UiTheme.TextMuted
+                ForeColor = UiTheme.TextPrimary
             };
-            item.SubItems.Add(updatedText);
-            item.SubItems.Add(exists ? "利用可能" : "見つかりません");
+            item.SubItems.Add("—");
+            item.SubItems.Add("確認中…");
             item.SubItems.Add(path);
             recentList.Items.Add(item);
+            pendingItems.Add((item, path));
         }
 
         if (recentList.Items.Count > 0)
@@ -220,6 +207,9 @@ internal sealed class ProjectLauncherDialog : Form
             recentList.Items[0].Selected = true;
             recentList.Items[0].Focused = true;
         }
+
+        if (pendingItems.Count > 0)
+            Shown += (_, _) => _ = PopulateRecentFileStatesAsync(pendingItems);
 
         recentList.SelectedIndexChanged += (_, _) => UpdateOpenButtonState();
         recentList.DoubleClick += (_, _) => ConfirmOpenSelected();
@@ -231,6 +221,51 @@ internal sealed class ProjectLauncherDialog : Form
                 ConfirmOpenSelected();
             }
         };
+    }
+
+    private async Task PopulateRecentFileStatesAsync(List<(ListViewItem Item, string Path)> items)
+    {
+        var results = await Task.Run(() => items.Select(entry =>
+        {
+            try
+            {
+                var info = new FileInfo(entry.Path);
+                var exists = info.Exists;
+                var updated = exists ? info.LastWriteTime.ToString("yyyy-MM-dd HH:mm") : "—";
+                return (entry.Item, Exists: exists, UpdatedText: updated);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                AppLog.Write("ProjectLauncherDialog.Stat", ex, entry.Path);
+                return (entry.Item, Exists: false, UpdatedText: "—");
+            }
+        }).ToArray());
+
+        if (IsDisposed || Disposing || !IsHandleCreated)
+            return;
+
+        UiControlHelpers.PostToUi(this, () =>
+        {
+            if (IsDisposed || Disposing)
+                return;
+
+            recentList.BeginUpdate();
+            try
+            {
+                foreach (var (item, exists, updatedText) in results)
+                {
+                    if (item.ListView is null)
+                        continue;
+                    item.ForeColor = exists ? UiTheme.TextPrimary : UiTheme.TextMuted;
+                    item.SubItems[1].Text = updatedText;
+                    item.SubItems[2].Text = exists ? "利用可能" : "見つかりません";
+                }
+            }
+            finally
+            {
+                recentList.EndUpdate();
+            }
+        });
     }
 
     private void UpdateOpenButtonState()
