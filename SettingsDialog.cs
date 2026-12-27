@@ -19,6 +19,7 @@ public sealed class SettingsDialog : Form
     private readonly CheckBox snapZeroCrossingBox = new() { Text = "切り出し境界をゼロクロスへ寄せる", AutoSize = true };
     private readonly ComboBox outputBitsBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
     private readonly NumericUpDown uiFontSizeBox = new() { Minimum = 9, Maximum = 14, Increment = 0.5m, DecimalPlaces = 1, Width = 80 };
+    private readonly ComboBox uiThemeBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
 
     public SettingsDialog(AppSettings current)
     {
@@ -206,11 +207,12 @@ public sealed class SettingsDialog : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 1,
+            RowCount = 2,
             AutoSize = true
         };
         displayLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         displayLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        displayLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         displayLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         displayLayout.Controls.Add(CreateRowLabel("UIフォントサイズ"), 0, 0);
@@ -218,6 +220,16 @@ public sealed class SettingsDialog : Form
         uiFontSizeBox.Anchor = AnchorStyles.Left;
         uiFontSizeBox.AccessibleName = "UIフォントサイズ";
         displayLayout.Controls.Add(uiFontSizeBox, 1, 0);
+
+        displayLayout.Controls.Add(CreateRowLabel("カラーテーマ"), 0, 1);
+        uiThemeBox.Items.AddRange([
+            new ThemeChoice(UiTheme.DarkThemeId, "ダーク（標準）"),
+            new ThemeChoice(UiTheme.LightOrangeThemeId, "ホワイト / オレンジ")
+        ]);
+        UiControlHelpers.StyleInput(uiThemeBox);
+        uiThemeBox.Anchor = AnchorStyles.Left;
+        uiThemeBox.AccessibleName = "カラーテーマ";
+        displayLayout.Controls.Add(uiThemeBox, 1, 1);
         group.Controls.Add(displayLayout);
         return group;
     }
@@ -269,6 +281,7 @@ public sealed class SettingsDialog : Form
         snapZeroCrossingBox.Checked = settings.ClipSnapToZeroCrossing;
         outputBitsBox.SelectedIndex = settings.ClipOutputBits switch { 24 => 1, 32 => 2, _ => 0 };
         uiFontSizeBox.Value = (decimal)Math.Clamp(settings.UiFontSize, (double)uiFontSizeBox.Minimum, (double)uiFontSizeBox.Maximum);
+        uiThemeBox.SelectedIndex = UiTheme.ParseMode(settings.UiThemeMode) == AppThemeMode.LightOrange ? 1 : 0;
     }
 
     private void ApplyFromControls()
@@ -288,6 +301,7 @@ public sealed class SettingsDialog : Form
         ResultSettings.ClipSnapToZeroCrossing = snapZeroCrossingBox.Checked;
         ResultSettings.ClipOutputBits = outputBitsBox.SelectedItem is OutputBitsChoice choice ? choice.Bits : AppSettings.DefaultClipOutputBits;
         ResultSettings.UiFontSize = (double)uiFontSizeBox.Value;
+        ResultSettings.UiThemeMode = uiThemeBox.SelectedItem is ThemeChoice themeChoice ? themeChoice.Id : UiTheme.DarkThemeId;
         ResultSettings.Normalize();
     }
 
@@ -351,6 +365,11 @@ public sealed class SettingsDialog : Form
     }
 
     private sealed record OutputBitsChoice(int Bits, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private sealed record ThemeChoice(string Id, string Label)
     {
         public override string ToString() => Label;
     }

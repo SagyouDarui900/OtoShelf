@@ -1,87 +1,253 @@
 namespace OtoShelf;
 
+internal enum AppThemeMode
+{
+    Dark,
+    LightOrange
+}
+
 internal static class UiTheme
 {
-    public static readonly Color AppBackground = Color.FromArgb(18, 20, 34);
-    public static readonly Color NavBackground = Color.FromArgb(14, 15, 28);
-    public static readonly Color SurfacePanel = Color.FromArgb(32, 34, 48);
-    public static readonly Color SurfaceElevated = Color.FromArgb(44, 46, 62);
-    public static readonly Color InputBackground = Color.FromArgb(24, 26, 40);
+    public const string DarkThemeId = "Dark";
+    public const string LightOrangeThemeId = "LightOrange";
 
-    public static readonly Color WaveformViewportBackground = Color.FromArgb(12, 14, 30);
-    public static readonly Color WaveformCoreBackground = Color.FromArgb(14, 16, 34);
-    public static readonly Color WaveformOverlapBackground = Color.FromArgb(28, 31, 50);
-    public static readonly Color WaveformOutOfRangeBackground = Color.FromArgb(8, 9, 20);
-    public static readonly Color WaveformBorder = Color.FromArgb(38, 41, 64);
+    public static AppThemeMode CurrentMode { get; private set; } = AppThemeMode.Dark;
 
-    public static readonly Color ButtonBackground = Color.FromArgb(52, 55, 74);
-    public static readonly Color ButtonHover = Color.FromArgb(68, 72, 96);
-    public static readonly Color ButtonBorder = Color.FromArgb(78, 82, 108);
-    public static readonly Color PrimaryButtonBackground = Color.FromArgb(52, 94, 152);
-    public static readonly Color PrimaryButtonHover = Color.FromArgb(66, 112, 176);
-    public static readonly Color PrimaryButtonBorder = Color.FromArgb(84, 130, 194);
+    public static Color AppBackground { get; private set; } = Color.FromArgb(18, 20, 34);
+    public static Color NavBackground { get; private set; } = Color.FromArgb(14, 15, 28);
+    public static Color SurfacePanel { get; private set; } = Color.FromArgb(32, 34, 48);
+    public static Color SurfaceElevated { get; private set; } = Color.FromArgb(44, 46, 62);
+    public static Color InputBackground { get; private set; } = Color.FromArgb(24, 26, 40);
 
-    public static readonly Color NavActiveButton = Color.FromArgb(64, 72, 104);
-    public static readonly Color NavInactiveButton = Color.FromArgb(38, 40, 58);
+    public static Color WaveformViewportBackground { get; private set; } = Color.FromArgb(12, 14, 30);
+    public static Color WaveformCoreBackground { get; private set; } = Color.FromArgb(14, 16, 34);
+    public static Color WaveformOverlapBackground { get; private set; } = Color.FromArgb(28, 31, 50);
+    public static Color WaveformOutOfRangeBackground { get; private set; } = Color.FromArgb(8, 9, 20);
+    public static Color WaveformBorder { get; private set; } = Color.FromArgb(38, 41, 64);
+
+    public static Color ButtonBackground { get; private set; } = Color.FromArgb(52, 55, 74);
+    public static Color ButtonHover { get; private set; } = Color.FromArgb(68, 72, 96);
+    public static Color ButtonBorder { get; private set; } = Color.FromArgb(78, 82, 108);
+    public static Color PrimaryButtonBackground { get; private set; } = Color.FromArgb(52, 94, 152);
+    public static Color PrimaryButtonHover { get; private set; } = Color.FromArgb(66, 112, 176);
+    public static Color PrimaryButtonBorder { get; private set; } = Color.FromArgb(84, 130, 194);
+
+    public static Color NavActiveButton { get; private set; } = Color.FromArgb(64, 72, 104);
+    public static Color NavInactiveButton { get; private set; } = Color.FromArgb(38, 40, 58);
 
     /// <summary>アクティブナビボタンの左端アクセントバー色。</summary>
-    public static readonly Color NavAccentColor = PrimaryButtonBorder;
+    public static Color NavAccentColor { get; private set; } = PrimaryButtonBorder;
 
-    /// <summary>フォーカス時の枠色。通常の枠色より明るくし、対比を強める。</summary>
-    public static readonly Color FocusBorderColor = Color.FromArgb(150, 200, 255);
+    /// <summary>フォーカス時の枠色。通常の枠色より明るく（または鮮やかに）し、対比を強める。</summary>
+    public static Color FocusBorderColor { get; private set; } = Color.FromArgb(150, 200, 255);
 
-    public static readonly Color GridBackground = Color.FromArgb(16, 18, 34);
-    public static readonly Color GridAlternateRow = Color.FromArgb(22, 24, 42);
-    public static readonly Color GridHeaderBackground = Color.FromArgb(40, 42, 58);
-    public static readonly Color GridLine = Color.FromArgb(54, 57, 78);
-    public static readonly Color SelectionBackground = Color.FromArgb(58, 78, 120);
+    public static Color GridBackground { get; private set; } = Color.FromArgb(16, 18, 34);
+    public static Color GridAlternateRow { get; private set; } = Color.FromArgb(22, 24, 42);
+    public static Color GridHeaderBackground { get; private set; } = Color.FromArgb(40, 42, 58);
+    public static Color GridLine { get; private set; } = Color.FromArgb(54, 57, 78);
+    public static Color SelectionBackground { get; private set; } = Color.FromArgb(58, 78, 120);
 
     /// <summary>フォーカスを失ったコントロールの選択背景色。操作対象でないことを色で示す。</summary>
-    public static readonly Color InactiveSelectionBackground = Color.FromArgb(46, 48, 66);
+    public static Color InactiveSelectionBackground { get; private set; } = Color.FromArgb(46, 48, 66);
 
     /// <summary>選択背景色をフォーカス有無で使い分ける。</summary>
     internal static Color GetSelectionBackground(bool hasFocus) =>
         hasFocus ? SelectionBackground : InactiveSelectionBackground;
 
-    public static readonly Color TextPrimary = Color.FromArgb(236, 238, 246);
-    public static readonly Color TextMuted = Color.FromArgb(172, 176, 194);
+    public static Color TextPrimary { get; private set; } = Color.FromArgb(236, 238, 246);
+    public static Color TextMuted { get; private set; } = Color.FromArgb(172, 176, 194);
 
     // 波形・ピッチ描画の色。WaveformPanel と AudioPitchPreviewPanel で役割が重なる色は
     // ここへ集約し、両画面で同じ値を使う。
-    public static readonly Color WaveformLineColor = Color.FromArgb(46, 152, 224);
-    public static readonly Color WaveformLineFaintColor = Color.FromArgb(115, 46, 152, 224);
-    public static readonly Color WaveformCenterLineColor = Color.FromArgb(65, 255, 255, 255);
-    public static readonly Color WaveformBoundaryColor = Color.FromArgb(48, 52, 76);
-    public static readonly Color WaveformRowSeparatorColor = Color.FromArgb(24, 26, 46);
-    public static readonly Color WaveformSelectionFillColor = Color.FromArgb(78, 95, 175, 255);
-    public static readonly Color WaveformSelectionEdgeColor = Color.FromArgb(240, 248, 255);
-    public static readonly Color WaveformSelectionBadgeBackground = Color.FromArgb(185, 16, 22, 48);
-    public static readonly Color WaveformSelectionBadgeText = Color.FromArgb(230, 240, 255);
-    public static readonly Color PhonemeGuideColor = Color.FromArgb(72, 135, 195, 255);
-    public static readonly Color PhonemeGuideSelectedColor = Color.FromArgb(170, 255, 215, 110);
-    public static readonly Color PhonemeBarColor = Color.FromArgb(185, 42, 74, 118);
-    public static readonly Color PhonemeBarBreathColor = Color.FromArgb(185, 66, 64, 104);
-    public static readonly Color PhonemeBarSelectedColor = Color.FromArgb(210, 180, 108, 42);
-    public static readonly Color PhonemeBarDraggingColor = Color.FromArgb(215, 200, 120, 48);
-    public static readonly Color PhonemeBarBorderColor = Color.FromArgb(98, 146, 204);
-    public static readonly Color PhonemeBarFavoriteBorderColor = Color.FromArgb(240, 196, 92);
-    public static readonly Color PhonemeBarSelectedBorderColor = Color.FromArgb(255, 224, 130);
-    public static readonly Color PhonemeCueColor = Color.FromArgb(210, 255, 210, 100);
+    public static Color WaveformLineColor { get; private set; } = Color.FromArgb(46, 152, 224);
+    public static Color WaveformLineFaintColor { get; private set; } = Color.FromArgb(115, 46, 152, 224);
+    public static Color WaveformCenterLineColor { get; private set; } = Color.FromArgb(65, 255, 255, 255);
+    public static Color WaveformBoundaryColor { get; private set; } = Color.FromArgb(48, 52, 76);
+    public static Color WaveformRowSeparatorColor { get; private set; } = Color.FromArgb(24, 26, 46);
+    public static Color WaveformSelectionFillColor { get; private set; } = Color.FromArgb(78, 95, 175, 255);
+    public static Color WaveformSelectionEdgeColor { get; private set; } = Color.FromArgb(240, 248, 255);
+    public static Color WaveformSelectionBadgeBackground { get; private set; } = Color.FromArgb(185, 16, 22, 48);
+    public static Color WaveformSelectionBadgeText { get; private set; } = Color.FromArgb(230, 240, 255);
+    public static Color PhonemeGuideColor { get; private set; } = Color.FromArgb(72, 135, 195, 255);
+    public static Color PhonemeGuideSelectedColor { get; private set; } = Color.FromArgb(170, 255, 215, 110);
+    public static Color PhonemeBarColor { get; private set; } = Color.FromArgb(185, 42, 74, 118);
+    public static Color PhonemeBarBreathColor { get; private set; } = Color.FromArgb(185, 66, 64, 104);
+    public static Color PhonemeBarSelectedColor { get; private set; } = Color.FromArgb(210, 180, 108, 42);
+    public static Color PhonemeBarDraggingColor { get; private set; } = Color.FromArgb(215, 200, 120, 48);
+    public static Color PhonemeBarBorderColor { get; private set; } = Color.FromArgb(98, 146, 204);
+    public static Color PhonemeBarFavoriteBorderColor { get; private set; } = Color.FromArgb(240, 196, 92);
+    public static Color PhonemeBarSelectedBorderColor { get; private set; } = Color.FromArgb(255, 224, 130);
+    public static Color PhonemeCueColor { get; private set; } = Color.FromArgb(210, 255, 210, 100);
 
     /// <summary>再生カーソル色。波形画面とピッチプレビューで共通に使う。</summary>
-    public static readonly Color PlaybackCursorColor = Color.FromArgb(230, 255, 95, 95);
+    public static Color PlaybackCursorColor { get; private set; } = Color.FromArgb(230, 255, 95, 95);
 
     /// <summary>再生済み区間の重ね塗り色。再生カーソルと同じ色相で薄く塗る。</summary>
-    public static readonly Color PlayedOverlayColor = Color.FromArgb(28, 255, 95, 95);
+    public static Color PlayedOverlayColor { get; private set; } = Color.FromArgb(28, 255, 95, 95);
 
-    public static readonly Color PitchCurveColor = Color.FromArgb(100, 235, 150);
-    public static readonly Color PitchGridLineColor = Color.FromArgb(55, 120, 140, 165);
-    public static readonly Color PitchAxisLabelColor = Color.FromArgb(185, 210, 220, 230);
-    public static readonly Color PitchTimeLabelColor = Color.FromArgb(200, 216, 232);
-    public static readonly Color PitchEmptyTextColor = Color.Silver;
+    public static Color PitchCurveColor { get; private set; } = Color.FromArgb(100, 235, 150);
+    public static Color PitchGridLineColor { get; private set; } = Color.FromArgb(55, 120, 140, 165);
+    public static Color PitchAxisLabelColor { get; private set; } = Color.FromArgb(185, 210, 220, 230);
+    public static Color PitchTimeLabelColor { get; private set; } = Color.FromArgb(200, 216, 232);
+    public static Color PitchEmptyTextColor { get; private set; } = Color.Silver;
 
-    public static readonly Color ThumbnailWaveformColor = Color.FromArgb(110, 165, 225);
-    public static readonly Color ThumbnailCenterLineColor = Color.FromArgb(70, 130, 140, 160);
+    public static Color ThumbnailWaveformColor { get; private set; } = Color.FromArgb(110, 165, 225);
+    public static Color ThumbnailCenterLineColor { get; private set; } = Color.FromArgb(70, 130, 140, 160);
+
+    public static AppThemeMode ParseMode(string? mode) =>
+        string.Equals(mode, LightOrangeThemeId, StringComparison.OrdinalIgnoreCase)
+            ? AppThemeMode.LightOrange
+            : AppThemeMode.Dark;
+
+    public static string ToSettingValue(AppThemeMode mode) =>
+        mode == AppThemeMode.LightOrange ? LightOrangeThemeId : DarkThemeId;
+
+    public static void ApplyTheme(AppThemeMode mode)
+    {
+        CurrentMode = mode;
+        if (mode == AppThemeMode.LightOrange)
+            ApplyLightOrangePalette();
+        else
+            ApplyDarkPalette();
+    }
+
+    private static void ApplyDarkPalette()
+    {
+        AppBackground = Color.FromArgb(18, 20, 34);
+        NavBackground = Color.FromArgb(14, 15, 28);
+        SurfacePanel = Color.FromArgb(32, 34, 48);
+        SurfaceElevated = Color.FromArgb(44, 46, 62);
+        InputBackground = Color.FromArgb(24, 26, 40);
+
+        WaveformViewportBackground = Color.FromArgb(12, 14, 30);
+        WaveformCoreBackground = Color.FromArgb(14, 16, 34);
+        WaveformOverlapBackground = Color.FromArgb(28, 31, 50);
+        WaveformOutOfRangeBackground = Color.FromArgb(8, 9, 20);
+        WaveformBorder = Color.FromArgb(38, 41, 64);
+
+        ButtonBackground = Color.FromArgb(52, 55, 74);
+        ButtonHover = Color.FromArgb(68, 72, 96);
+        ButtonBorder = Color.FromArgb(78, 82, 108);
+        PrimaryButtonBackground = Color.FromArgb(52, 94, 152);
+        PrimaryButtonHover = Color.FromArgb(66, 112, 176);
+        PrimaryButtonBorder = Color.FromArgb(84, 130, 194);
+
+        NavActiveButton = Color.FromArgb(64, 72, 104);
+        NavInactiveButton = Color.FromArgb(38, 40, 58);
+        NavAccentColor = PrimaryButtonBorder;
+        FocusBorderColor = Color.FromArgb(150, 200, 255);
+
+        GridBackground = Color.FromArgb(16, 18, 34);
+        GridAlternateRow = Color.FromArgb(22, 24, 42);
+        GridHeaderBackground = Color.FromArgb(40, 42, 58);
+        GridLine = Color.FromArgb(54, 57, 78);
+        SelectionBackground = Color.FromArgb(58, 78, 120);
+        InactiveSelectionBackground = Color.FromArgb(46, 48, 66);
+
+        TextPrimary = Color.FromArgb(236, 238, 246);
+        TextMuted = Color.FromArgb(172, 176, 194);
+
+        WaveformLineColor = Color.FromArgb(46, 152, 224);
+        WaveformLineFaintColor = Color.FromArgb(115, 46, 152, 224);
+        WaveformCenterLineColor = Color.FromArgb(65, 255, 255, 255);
+        WaveformBoundaryColor = Color.FromArgb(48, 52, 76);
+        WaveformRowSeparatorColor = Color.FromArgb(24, 26, 46);
+        WaveformSelectionFillColor = Color.FromArgb(78, 95, 175, 255);
+        WaveformSelectionEdgeColor = Color.FromArgb(240, 248, 255);
+        WaveformSelectionBadgeBackground = Color.FromArgb(185, 16, 22, 48);
+        WaveformSelectionBadgeText = Color.FromArgb(230, 240, 255);
+        PhonemeGuideColor = Color.FromArgb(72, 135, 195, 255);
+        PhonemeGuideSelectedColor = Color.FromArgb(170, 255, 215, 110);
+        PhonemeBarColor = Color.FromArgb(185, 42, 74, 118);
+        PhonemeBarBreathColor = Color.FromArgb(185, 66, 64, 104);
+        PhonemeBarSelectedColor = Color.FromArgb(210, 180, 108, 42);
+        PhonemeBarDraggingColor = Color.FromArgb(215, 200, 120, 48);
+        PhonemeBarBorderColor = Color.FromArgb(98, 146, 204);
+        PhonemeBarFavoriteBorderColor = Color.FromArgb(240, 196, 92);
+        PhonemeBarSelectedBorderColor = Color.FromArgb(255, 224, 130);
+        PhonemeCueColor = Color.FromArgb(210, 255, 210, 100);
+
+        PlaybackCursorColor = Color.FromArgb(230, 255, 95, 95);
+        PlayedOverlayColor = Color.FromArgb(28, 255, 95, 95);
+
+        PitchCurveColor = Color.FromArgb(100, 235, 150);
+        PitchGridLineColor = Color.FromArgb(55, 120, 140, 165);
+        PitchAxisLabelColor = Color.FromArgb(185, 210, 220, 230);
+        PitchTimeLabelColor = Color.FromArgb(200, 216, 232);
+        PitchEmptyTextColor = Color.Silver;
+
+        ThumbnailWaveformColor = Color.FromArgb(110, 165, 225);
+        ThumbnailCenterLineColor = Color.FromArgb(70, 130, 140, 160);
+    }
+
+    private static void ApplyLightOrangePalette()
+    {
+        AppBackground = Color.FromArgb(250, 249, 247);
+        NavBackground = Color.FromArgb(244, 241, 236);
+        SurfacePanel = Color.FromArgb(255, 255, 255);
+        SurfaceElevated = Color.FromArgb(248, 245, 240);
+        InputBackground = Color.FromArgb(255, 255, 255);
+
+        WaveformViewportBackground = Color.FromArgb(255, 255, 255);
+        WaveformCoreBackground = Color.FromArgb(255, 255, 255);
+        WaveformOverlapBackground = Color.FromArgb(246, 242, 236);
+        WaveformOutOfRangeBackground = Color.FromArgb(234, 230, 223);
+        WaveformBorder = Color.FromArgb(208, 200, 188);
+
+        ButtonBackground = Color.FromArgb(255, 255, 255);
+        ButtonHover = Color.FromArgb(255, 240, 216);
+        ButtonBorder = Color.FromArgb(58, 52, 46);
+        PrimaryButtonBackground = Color.FromArgb(255, 140, 0);
+        PrimaryButtonHover = Color.FromArgb(255, 162, 48);
+        PrimaryButtonBorder = Color.FromArgb(28, 25, 22);
+
+        NavActiveButton = Color.FromArgb(255, 230, 194);
+        NavInactiveButton = Color.FromArgb(255, 255, 255);
+        NavAccentColor = Color.FromArgb(255, 140, 0);
+        FocusBorderColor = Color.FromArgb(255, 128, 0);
+
+        GridBackground = Color.FromArgb(255, 255, 255);
+        GridAlternateRow = Color.FromArgb(250, 247, 242);
+        GridHeaderBackground = Color.FromArgb(242, 238, 232);
+        GridLine = Color.FromArgb(222, 216, 206);
+        SelectionBackground = Color.FromArgb(255, 222, 173);
+        InactiveSelectionBackground = Color.FromArgb(236, 231, 223);
+
+        TextPrimary = Color.FromArgb(26, 23, 20);
+        TextMuted = Color.FromArgb(106, 98, 90);
+
+        WaveformLineColor = Color.FromArgb(255, 140, 0);
+        WaveformLineFaintColor = Color.FromArgb(92, 255, 140, 0);
+        WaveformCenterLineColor = Color.FromArgb(190, 26, 23, 20);
+        WaveformBoundaryColor = Color.FromArgb(255, 168, 64);
+        WaveformRowSeparatorColor = Color.FromArgb(230, 224, 214);
+        WaveformSelectionFillColor = Color.FromArgb(72, 255, 140, 0);
+        WaveformSelectionEdgeColor = Color.FromArgb(214, 98, 0);
+        WaveformSelectionBadgeBackground = Color.FromArgb(235, 26, 23, 20);
+        WaveformSelectionBadgeText = Color.FromArgb(255, 255, 255);
+        PhonemeGuideColor = Color.FromArgb(120, 255, 140, 0);
+        PhonemeGuideSelectedColor = Color.FromArgb(210, 26, 23, 20);
+        PhonemeBarColor = Color.FromArgb(235, 255, 244, 228);
+        PhonemeBarBreathColor = Color.FromArgb(230, 235, 231, 224);
+        PhonemeBarSelectedColor = Color.FromArgb(240, 255, 140, 0);
+        PhonemeBarDraggingColor = Color.FromArgb(245, 255, 164, 52);
+        PhonemeBarBorderColor = Color.FromArgb(218, 122, 0);
+        PhonemeBarFavoriteBorderColor = Color.FromArgb(196, 86, 0);
+        PhonemeBarSelectedBorderColor = Color.FromArgb(26, 23, 20);
+        PhonemeCueColor = Color.FromArgb(220, 26, 23, 20);
+
+        PlaybackCursorColor = Color.FromArgb(230, 26, 23, 20);
+        PlayedOverlayColor = Color.FromArgb(40, 255, 140, 0);
+
+        PitchCurveColor = Color.FromArgb(230, 112, 0);
+        PitchGridLineColor = Color.FromArgb(70, 150, 140, 126);
+        PitchAxisLabelColor = Color.FromArgb(100, 92, 84);
+        PitchTimeLabelColor = Color.FromArgb(62, 56, 50);
+        PitchEmptyTextColor = Color.FromArgb(120, 112, 104);
+
+        ThumbnailWaveformColor = Color.FromArgb(240, 128, 0);
+        ThumbnailCenterLineColor = Color.FromArgb(120, 48, 42, 36);
+    }
 
     public const string UiFontFamilyName = "Yu Gothic UI";
 

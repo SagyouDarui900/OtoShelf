@@ -11,16 +11,36 @@ public sealed class AudioPitchPreviewPanel : Control
     private static readonly double[] GridFrequencies = [55d, 110d, 220d, 440d, 880d];
 
     // 色は UiTheme へ集約し、再生カーソル色などは WaveformPanel と同じ値を使う。
-    private static readonly Pen GridPen = new(UiTheme.PitchGridLineColor);
-    private static readonly SolidBrush LabelBrush = new(UiTheme.PitchAxisLabelColor);
-    private static readonly Pen WavePen = new(UiTheme.WaveformLineFaintColor);
-    private static readonly Pen PitchPen = new(UiTheme.PitchCurveColor, 2f);
-    private static readonly SolidBrush PlayedBrush = new(UiTheme.PlayedOverlayColor);
-    private static readonly Pen CursorPen = new(UiTheme.PlaybackCursorColor, 2f);
-    private static readonly SolidBrush CursorBrush = new(UiTheme.PlaybackCursorColor);
-    private static readonly SolidBrush LegendBrush = new(UiTheme.TextPrimary);
-    private static readonly SolidBrush PitchLegendBrush = new(UiTheme.PitchCurveColor);
-    private static readonly SolidBrush EmptyBrush = new(UiTheme.PitchEmptyTextColor);
+    // テーマ変更へ追従できるようペンとブラシは生成時点のテーマ色で作成し直す。
+    private static AppThemeMode cachedThemeMode = UiTheme.CurrentMode;
+    private static Pen GridPen = new(UiTheme.PitchGridLineColor);
+    private static SolidBrush LabelBrush = new(UiTheme.PitchAxisLabelColor);
+    private static Pen WavePen = new(UiTheme.WaveformLineFaintColor);
+    private static Pen PitchPen = new(UiTheme.PitchCurveColor, 2f);
+    private static SolidBrush PlayedBrush = new(UiTheme.PlayedOverlayColor);
+    private static Pen CursorPen = new(UiTheme.PlaybackCursorColor, 2f);
+    private static SolidBrush CursorBrush = new(UiTheme.PlaybackCursorColor);
+    private static SolidBrush LegendBrush = new(UiTheme.TextPrimary);
+    private static SolidBrush PitchLegendBrush = new(UiTheme.PitchCurveColor);
+    private static SolidBrush EmptyBrush = new(UiTheme.PitchEmptyTextColor);
+
+    private static void EnsureThemeBrushes()
+    {
+        if (cachedThemeMode == UiTheme.CurrentMode)
+            return;
+
+        cachedThemeMode = UiTheme.CurrentMode;
+        GridPen = new Pen(UiTheme.PitchGridLineColor);
+        LabelBrush = new SolidBrush(UiTheme.PitchAxisLabelColor);
+        WavePen = new Pen(UiTheme.WaveformLineFaintColor);
+        PitchPen = new Pen(UiTheme.PitchCurveColor, 2f);
+        PlayedBrush = new SolidBrush(UiTheme.PlayedOverlayColor);
+        CursorPen = new Pen(UiTheme.PlaybackCursorColor, 2f);
+        CursorBrush = new SolidBrush(UiTheme.PlaybackCursorColor);
+        LegendBrush = new SolidBrush(UiTheme.TextPrimary);
+        PitchLegendBrush = new SolidBrush(UiTheme.PitchCurveColor);
+        EmptyBrush = new SolidBrush(UiTheme.PitchEmptyTextColor);
+    }
 
     private WaveFile? wave;
     private IReadOnlyList<PitchPoint> pitchContour = [];
@@ -291,6 +311,9 @@ public sealed class AudioPitchPreviewPanel : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
+        EnsureThemeBrushes();
+        BackColor = UiTheme.WaveformViewportBackground;
+        ForeColor = UiTheme.TextPrimary;
         e.Graphics.Clear(BackColor);
         if (wave is null || wave.Samples.Length == 0 || Width < 80 || Height < 80)
         {

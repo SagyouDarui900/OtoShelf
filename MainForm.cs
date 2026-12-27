@@ -63,6 +63,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
+        UiTheme.ApplyTheme(UiTheme.ParseMode(appSettings.UiThemeMode));
         UiTheme.SetBaseFontSize(appSettings.UiFontSize);
         cutView = new AudioCutView(session);
         lyricView = new LyricTableView(session) { Visible = false };
@@ -1010,7 +1011,10 @@ public sealed class MainForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
 
+        var previousTheme = UiTheme.CurrentMode;
         appSettings = dialog.ResultSettings;
+        var nextTheme = UiTheme.ParseMode(appSettings.UiThemeMode);
+        UiTheme.ApplyTheme(nextTheme);
         try
         {
             AppSettingsStore.Save(appSettings);
@@ -1026,7 +1030,18 @@ public sealed class MainForm : Form
         lyricIndex = session.FindNextUnassignedLyricPosition();
         cutView.UpdateLyricProgress();
         ApplyFilter(forcePopulateTable: navigation.ActivePageIndex == 1);
-        SetStatus("設定を保存しました。");
+        if (previousTheme != nextTheme)
+        {
+            navigation.RegenerateImages();
+            cutView.InvalidateWaveform();
+            listView.Invalidate(true);
+            lyricView.Invalidate(true);
+            SetStatus("設定を保存しました。カラーテーマを完全に反映するにはアプリを再起動してください。");
+        }
+        else
+        {
+            SetStatus("設定を保存しました。");
+        }
     }
 
     private void ApplyUiFontSize()

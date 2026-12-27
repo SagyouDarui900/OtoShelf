@@ -77,10 +77,10 @@ public sealed class SettingsDialogLayoutTests
                 Assert.Equal(DrawMode.OwnerDrawFixed, outputBitsBox.DrawMode);
                 Assert.Equal(FlatStyle.Flat, outputBitsBox.FlatStyle);
 
-                // 各行の RowStyle は AutoSize で明示される（表示:1行、音声出力:7行、全体:4行）。
+                // 各行の RowStyle は AutoSize で明示される（表示:2行、音声出力:7行、全体:4行）。
                 var displayLayout = Descendants(displayGroup).OfType<TableLayoutPanel>().Single();
-                Assert.Single(displayLayout.RowStyles);
-                Assert.Equal(SizeType.AutoSize, displayLayout.RowStyles[0].SizeType);
+                Assert.Equal(2, displayLayout.RowStyles.Count);
+                Assert.All(displayLayout.RowStyles.Cast<RowStyle>(), style => Assert.Equal(SizeType.AutoSize, style.SizeType));
                 var outputLayout = Descendants(outputGroup).OfType<TableLayoutPanel>().Single();
                 Assert.Equal(7, outputLayout.RowStyles.Count);
                 Assert.All(outputLayout.RowStyles.Cast<RowStyle>(), style => Assert.Equal(SizeType.AutoSize, style.SizeType));

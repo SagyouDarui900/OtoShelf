@@ -40,6 +40,7 @@ public sealed class AppSettings
     public int? AudioListPreviewSplitterDistance { get; set; }
     public int? AudioCutSplitterDistance { get; set; }
     public double UiFontSize { get; set; } = DefaultUiFontSize;
+    public string UiThemeMode { get; set; } = UiTheme.DarkThemeId;
 
     public const double DefaultWaveformRowDurationSeconds = 5.0;
     public const double MinWaveformRowDurationSeconds = 0.5;
@@ -122,7 +123,8 @@ public sealed class AppSettings
         AudioListFolderSplitterDistance = AudioListFolderSplitterDistance,
         AudioListPreviewSplitterDistance = AudioListPreviewSplitterDistance,
         AudioCutSplitterDistance = AudioCutSplitterDistance,
-        UiFontSize = UiFontSize
+        UiFontSize = UiFontSize,
+        UiThemeMode = UiThemeMode
     };
 
     public string ResolveWaveOutputDirectory(string? baseDirectory = null)

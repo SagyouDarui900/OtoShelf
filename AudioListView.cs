@@ -774,9 +774,9 @@ public sealed class AudioListView : UserControl
 
     private readonly AudioPitchPreviewPanel audioPitchPreview = new() { Dock = DockStyle.Fill };
 
-    private readonly Label audioPreviewTitle = new() { Dock = DockStyle.Fill, ForeColor = Color.White, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly Label audioPreviewTitle = new() { Dock = DockStyle.Fill, ForeColor = UiTheme.TextPrimary, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
 
-    private readonly Label audioPreviewStatus = new() { Dock = DockStyle.Top, Height = 26, ForeColor = Color.Gainsboro, AutoEllipsis = true };
+    private readonly Label audioPreviewStatus = new() { Dock = DockStyle.Top, Height = 26, ForeColor = UiTheme.TextMuted, AutoEllipsis = true };
 
     private readonly AudioListSplitterController splitters;
 
@@ -1096,13 +1096,13 @@ public sealed class AudioListView : UserControl
     {
         if (e.Item!.Tag is not AudioSourceInfo source || string.IsNullOrWhiteSpace(source.ResolvedPath))
         {
-            DrawWaveformPlaceholder(e, "—", Color.Silver);
+            DrawWaveformPlaceholder(e, "—", UiTheme.TextMuted);
             return;
         }
 
         if (!thumbnailCache.TryGetFileState(source.ResolvedPath, out var state))
         {
-            DrawWaveformPlaceholder(e, "…", Color.Gainsboro);
+            DrawWaveformPlaceholder(e, "…", UiTheme.TextMuted);
             if (thumbnailCache.TryBeginStateRefresh(source.ResolvedPath))
             {
                 UiControlHelpers.PostToUi(this, () =>
@@ -1126,7 +1126,7 @@ public sealed class AudioListView : UserControl
 
         if (!state.Exists)
         {
-            DrawWaveformPlaceholder(e, "音源なし", Color.Silver);
+            DrawWaveformPlaceholder(e, "音源なし", UiTheme.TextMuted);
             return;
         }
 
@@ -1145,7 +1145,7 @@ public sealed class AudioListView : UserControl
             return;
         }
 
-        DrawWaveformPlaceholder(e, "…", Color.Gainsboro);
+        DrawWaveformPlaceholder(e, "…", UiTheme.TextMuted);
         RequestAudioWaveformThumbnail(path, lastWriteUtc, length);
     }
 
