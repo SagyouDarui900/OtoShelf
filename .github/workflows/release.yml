@@ -6,12 +6,11 @@ on:
       - "v*.*.*"
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
   release:
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -19,7 +18,7 @@ jobs:
           dotnet-version: 8.0.x
 
       - name: Test
-        run: dotnet test .\tests\OtoShelf.Tests\OtoShelf.Tests.csproj --configuration Release --nologo
+        run: dotnet test .\tests\OtoShelf.Tests\OtoShelf.Tests.csproj --configuration Release --nologo --blame-hang-timeout 300s
 
       - name: Determine version
         id: version
@@ -28,7 +27,7 @@ jobs:
           if ($env:GITHUB_REF -like "refs/tags/v*") {
             $version = $env:GITHUB_REF_NAME.TrimStart("v")
           } else {
-            $version = "0.1.0-dev"
+            $version = "0.1.2-dev"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "zip=OtoShelf-v$version-win-x64.zip" >> $env:GITHUB_OUTPUT
@@ -36,6 +35,8 @@ jobs:
 
       - name: Publish (self-contained single file)
         shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
           dotnet publish .\OtoShelf.csproj `
             --configuration Release `
@@ -43,40 +44,46 @@ jobs:
             --self-contained true `
             -p:PublishSingleFile=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:Version=${{ steps.version.outputs.version }} `
+            -p:Version=$env:APP_VERSION `
             --output publish --nologo
 
       - name: Publish (framework-dependent)
         shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
           dotnet publish .\OtoShelf.csproj `
             --configuration Release `
             --runtime win-x64 `
             --self-contained false `
-            -p:Version=${{ steps.version.outputs.version }} `
+            -p:Version=$env:APP_VERSION `
             --output publish-fd --nologo
 
       - name: Package ZIP (self-contained)
         shell: pwsh
+        env:
+          ZIP_NAME: ${{ steps.version.outputs.zip }}
         run: |
           New-Item -ItemType Directory -Force package | Out-Null
           Copy-Item publish\OtoShelf.exe package\
           Copy-Item LICENSE package\
           Copy-Item THIRD-PARTY-NOTICES.txt package\
           Copy-Item README.md package\
-          Compress-Archive -Path package\* -DestinationPath ${{ steps.version.outputs.zip }} -Force
-          Get-Item ${{ steps.version.outputs.zip }} | Select-Object Name, Length
+          Compress-Archive -Path package\* -DestinationPath $env:ZIP_NAME -Force
+          Get-Item $env:ZIP_NAME | Select-Object Name, Length
 
       - name: Package ZIP (framework-dependent)
         shell: pwsh
+        env:
+          ZIP_FD_NAME: ${{ steps.version.outputs.zip_fd }}
         run: |
           New-Item -ItemType Directory -Force package-fd | Out-Null
           Copy-Item publish-fd\* package-fd\ -Recurse -Exclude *.pdb
           Copy-Item LICENSE package-fd\
           Copy-Item THIRD-PARTY-NOTICES.txt package-fd\
           Copy-Item README.md package-fd\
-          Compress-Archive -Path package-fd\* -DestinationPath ${{ steps.version.outputs.zip_fd }} -Force
-          Get-Item ${{ steps.version.outputs.zip_fd }} | Select-Object Name, Length
+          Compress-Archive -Path package-fd\* -DestinationPath $env:ZIP_FD_NAME -Force
+          Get-Item $env:ZIP_FD_NAME | Select-Object Name, Length
 
       - name: Upload artifact (manual run)
         if: github.event_name == 'workflow_dispatch'
@@ -90,9 +97,11 @@ jobs:
       - name: Extract release notes from CHANGELOG
         if: github.event_name == 'push'
         shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $version = "${{ steps.version.outputs.version }}"
-          $lines = Get-Content CHANGELOG.md
+          $version = $env:APP_VERSION
+          $lines = Get-Content CHANGELOG.md -Encoding utf8
           $notes = @()
           $inSection = $false
           foreach ($line in $lines) {
@@ -107,8 +116,10 @@ jobs:
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
+          ZIP_NAME: ${{ steps.version.outputs.zip }}
+          ZIP_FD_NAME: ${{ steps.version.outputs.zip_fd }}
         shell: pwsh
         run: |
-          gh release create $env:GITHUB_REF_NAME ${{ steps.version.outputs.zip }} ${{ steps.version.outputs.zip_fd }} `
+          gh release create $env:GITHUB_REF_NAME $env:ZIP_NAME $env:ZIP_FD_NAME `
             --title "OtoShelf $env:GITHUB_REF_NAME" `
             --notes-file release-notes.md

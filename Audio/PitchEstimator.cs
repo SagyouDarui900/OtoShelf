@@ -213,7 +213,7 @@ public static class PitchEstimator
         }
 
         var totalEnergy = prefixEnergies[frameLength];
-        if (totalEnergy <= double.Epsilon)
+        if (!double.IsFinite(totalEnergy) || totalEnergy <= double.Epsilon)
             return null;
 
         var normalizedDifference = buffers.NormalizedDifferences;

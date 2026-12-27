@@ -359,7 +359,7 @@ public sealed class MainForm : Form
         {
             return;
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or COMException)
         {
             ErrorReporting.ShowError(this, "音声を読み込めませんでした", ex, "読み込みエラー");
             return;
@@ -488,11 +488,10 @@ public sealed class MainForm : Form
             return;
 
         PushUndo();
-        var oldClipPath = entry.ExportedAudioPath;
         project.Phonemes.Remove(entry);
         project.LyricAssignments.RemoveAll(assignment => assignment.PhonemeEntryId == entry.Id);
         playbackCoordinator.RemoveCachedClip(entry.Id);
-        playbackCoordinator.CleanupOldClipSafely(oldClipPath, appSettings.ResolveWaveOutputDirectory());
+        // Undo 時の ExportedAudioPath 欠落を防ぐため、管理下 WAV の削除は保存時/キャッシュ整理時に委ねる。
         if (selectedPhonemeId == entry.Id)
             selectedPhonemeId = null;
         candidateEntries = null;
@@ -761,15 +760,22 @@ public sealed class MainForm : Form
         OnsoProject imported;
         try
         {
-            imported = NativeProjectImporter.Import(fileName);
+            var loaded = await ProjectLoadGate.LoadProjectInBackgroundAsync(
+                fileName,
+                path => new ProjectLoadResult(NativeProjectImporter.Import(path), ImportedFromNativeJson: true),
+                () => IsDisposed);
+            if (loaded is null)
+                return;
+            imported = loaded.Project;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
         {
-            ErrorReporting.ShowError(this, "音素DB形式JSONをインポートできませんでした", ex, "インポートエラー");
+            if (!IsDisposed)
+                ErrorReporting.ShowError(this, "音素DB形式JSONをインポートできませんでした", ex, "インポートエラー");
             return;
         }
 
-        if (!ConfirmSaveChanges())
+        if (IsDisposed || !ConfirmSaveChanges())
             return;
 
         playbackCoordinator.CancelFolderScan();
@@ -843,9 +849,11 @@ public sealed class MainForm : Form
 
     private void OnAutoSaveCompleted()
     {
+        var capturedProject = project;
+        var capturedProjectPath = projectPath;
         UiControlHelpers.PostToUi(this, () =>
         {
-            if (IsDisposed)
+            if (IsDisposed || !ReferenceEquals(capturedProject, project) || !string.Equals(capturedProjectPath, projectPath, StringComparison.OrdinalIgnoreCase))
                 return;
             if (!session.HasPendingAutoSave)
                 isDirty = false;
@@ -951,7 +959,14 @@ public sealed class MainForm : Form
             return;
 
         appSettings = dialog.ResultSettings;
-        AppSettingsStore.Save(appSettings);
+        try
+        {
+            AppSettingsStore.Save(appSettings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            ErrorReporting.ShowError(this, "設定ファイルを保存できませんでした", ex, "保存エラー");
+        }
         ApplyUiFontSize();
         lyricView.SetAutoPlayChecked(appSettings.AutoPlayOnTableSelect);
         playbackCoordinator.ClearClipCache();
@@ -1371,7 +1386,7 @@ public sealed class MainForm : Form
             Undo();
         else if (e.Control && e.KeyCode == Keys.Y && !textInputFocused)
             Redo();
-        else if (e.Control && e.KeyCode == Keys.Enter)
+        else if (e.Control && e.KeyCode == Keys.Enter && navigation.ActivePageIndex == 0)
             cutView.AddPhoneme();
         else if (e.KeyCode == Keys.Space && !textInputFocused)
         {

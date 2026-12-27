@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using System.Text;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
@@ -16,6 +17,7 @@ public sealed class WaveFile
     // 概要ピークへの集約が従来の全走査と一致するよう、8192の倍数に保つこと。
     private const int MaximumDetailedPreviewBins = 524_288;
     private const int MaximumFlacInitialCapacity = 16_777_216;
+    private const int MaximumFlacSamples = 256 * 1024 * 1024;
 
     private WaveFile(short channels, int sampleRate, short bitsPerSample, float[] samples, CancellationToken cancellationToken = default)
     {
@@ -53,15 +55,16 @@ public sealed class WaveFile
         using var stream = File.OpenRead(path);
         using var reader = new BinaryReader(stream);
 
-        if (new string(reader.ReadChars(4)) != "RIFF")
+        if (ReadAsciiFourCc(reader) != "RIFF")
             throw new InvalidDataException("WAVファイルではありません。");
         var riffSize = reader.ReadUInt32();
-        if (riffSize < 4 || new string(reader.ReadChars(4)) != "WAVE")
+        if (riffSize < 4 || ReadAsciiFourCc(reader) != "WAVE")
             throw new InvalidDataException("WAVファイルではありません。");
         var riffEnd = 8L + riffSize;
         if (riffEnd > stream.Length)
             throw new InvalidDataException("WAVのRIFFサイズが不正です。");
 
+        short audioFormat = 0;
         short channels = 0;
         int sampleRate = 0;
         int byteRate = 0;
@@ -73,7 +76,7 @@ public sealed class WaveFile
         while (stream.Position + 8 <= riffEnd)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var chunkId = new string(reader.ReadChars(4));
+            var chunkId = ReadAsciiFourCc(reader);
             var chunkSize = reader.ReadUInt32();
             if (chunkSize > riffEnd - stream.Position)
                 throw new InvalidDataException("WAVチャンクのサイズが不正です。");
@@ -88,8 +91,9 @@ public sealed class WaveFile
                 byteRate = reader.ReadInt32();
                 blockAlign = reader.ReadInt16();
                 bitsPerSample = reader.ReadInt16();
-                if (format != 1)
-                    throw new NotSupportedException("現在はPCM形式のWAVのみ対応しています。");
+                if (format is not (1 or 3))
+                    throw new NotSupportedException("現在はPCM形式または32bit IEEE float形式のWAVのみ対応しています。");
+                audioFormat = (short)format;
                 if (channels is < 1 or > 2 || sampleRate <= 0 || byteRate <= 0)
                     throw new InvalidDataException("WAVのfmtチャンクに不正な値があります。");
                 stream.Position += chunkSize - 16;
@@ -115,8 +119,10 @@ public sealed class WaveFile
 
         if (channels is < 1 or > 2 || sampleRate <= 0 || dataOffset < 0)
             throw new InvalidDataException("WAVのフォーマット情報が不足しています。");
-        if (bitsPerSample is not (8 or 16 or 24))
+        if (audioFormat == 1 && bitsPerSample is not (8 or 16 or 24))
             throw new NotSupportedException("現在は8bit、16bit、24bit PCM WAVのみ対応しています。");
+        if (audioFormat == 3 && bitsPerSample != 32)
+            throw new NotSupportedException("現在は32bit IEEE float WAVのみ対応しています。");
 
         var bytesPerSample = bitsPerSample / 8;
         var frameSize = bytesPerSample * channels;
@@ -124,7 +130,7 @@ public sealed class WaveFile
             throw new InvalidDataException("WAVのブロックサイズまたは音声データが不正です。");
         var frameCount = (int)(dataLength / frameSize);
         var samples = new float[frameCount];
-        ConvertDataChunk(stream, dataOffset, dataLength, channels, bitsPerSample, bytesPerSample, frameSize, samples, cancellationToken);
+        ConvertDataChunk(stream, dataOffset, dataLength, audioFormat, channels, bitsPerSample, bytesPerSample, frameSize, samples, cancellationToken);
 
         return new WaveFile(channels, sampleRate, bitsPerSample, samples, cancellationToken);
     }
@@ -137,6 +143,7 @@ public sealed class WaveFile
         Stream stream,
         long dataOffset,
         long dataLength,
+        short audioFormat,
         short channels,
         short bitsPerSample,
         int bytesPerSample,
@@ -172,13 +179,15 @@ public sealed class WaveFile
                     for (var channel = 0; channel < channels; channel++)
                     {
                         var offset = frame * frameSize + channel * bytesPerSample;
-                        sum += bitsPerSample switch
+                        var value = (audioFormat, bitsPerSample) switch
                         {
-                            8 => (buffer[offset] - 128) / 128f,
-                            16 => BinaryPrimitives.ReadInt16LittleEndian(buffer.AsSpan(offset, 2)) / 32768f,
-                            24 => ReadInt24LittleEndian(buffer.AsSpan(offset, 3)) / 8388608f,
+                            (1, 8) => (buffer[offset] - 128) / 128f,
+                            (1, 16) => BinaryPrimitives.ReadInt16LittleEndian(buffer.AsSpan(offset, 2)) / 32768f,
+                            (1, 24) => ReadInt24LittleEndian(buffer.AsSpan(offset, 3)) / 8388608f,
+                            (3, 32) => BinaryPrimitives.ReadSingleLittleEndian(buffer.AsSpan(offset, 4)),
                             _ => throw new NotSupportedException()
                         };
+                        sum += float.IsFinite(value) ? value : 0f;
                     }
                     samples[frameIndex++] = sum / channels;
                 }
@@ -190,6 +199,14 @@ public sealed class WaveFile
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    private static string ReadAsciiFourCc(BinaryReader reader)
+    {
+        var bytes = reader.ReadBytes(4);
+        if (bytes.Length != 4)
+            throw new InvalidDataException("WAVヘッダーが途中で終わっています。");
+        return Encoding.ASCII.GetString(bytes);
     }
 
     private static WaveFile LoadFlac(string path, CancellationToken cancellationToken)
@@ -207,25 +224,40 @@ public sealed class WaveFile
 
             var sampleProvider = new WaveToSampleProvider(reader);
             var channelCount = reader.WaveFormat.Channels;
-            var buffer = new float[8192 * channelCount];
+            var logicalBufferLength = 8192 * channelCount;
+            var buffer = ArrayPool<float>.Shared.Rent(logicalBufferLength);
             var samples = new List<float>(EstimateFlacInitialCapacity(metadata.TotalSamples, path));
-            while (true)
+            try
             {
-                // デコード読込ごとにキャンセルを確認する（1回あたり最大8192フレーム）。
-                cancellationToken.ThrowIfCancellationRequested();
-                var samplesRead = sampleProvider.Read(buffer, 0, buffer.Length);
-                if (samplesRead == 0)
-                    break;
-                if (samplesRead % channelCount != 0)
-                    throw new InvalidDataException("FLACのデコード結果が不完全な音声フレームで終わっています。");
-
-                for (var index = 0; index < samplesRead; index += channelCount)
+                while (true)
                 {
-                    var sum = 0f;
-                    for (var channel = 0; channel < channelCount; channel++)
-                        sum += buffer[index + channel];
-                    samples.Add(sum / channelCount);
+                    // デコード読込ごとにキャンセルを確認する（1回あたり最大8192フレーム）。
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var samplesRead = sampleProvider.Read(buffer, 0, logicalBufferLength);
+                    if (samplesRead == 0)
+                        break;
+                    if (samplesRead % channelCount != 0)
+                        throw new InvalidDataException("FLACのデコード結果が不完全な音声フレームで終わっています。");
+
+                    var framesRead = samplesRead / channelCount;
+                    if (samples.Count + framesRead > MaximumFlacSamples)
+                        throw new InvalidDataException("FLAC音声が長すぎるため読み込めません。");
+
+                    for (var index = 0; index < samplesRead; index += channelCount)
+                    {
+                        var sum = 0f;
+                        for (var channel = 0; channel < channelCount; channel++)
+                        {
+                            var value = buffer[index + channel];
+                            sum += float.IsFinite(value) ? value : 0f;
+                        }
+                        samples.Add(sum / channelCount);
+                    }
                 }
+            }
+            finally
+            {
+                ArrayPool<float>.Shared.Return(buffer, clearArray: true);
             }
 
             if (samples.Count == 0)
@@ -274,10 +306,13 @@ public sealed class WaveFile
             var maximum = float.MinValue;
             for (var index = start; index < end; index++)
             {
-                minimum = Math.Min(minimum, samples[index]);
-                maximum = Math.Max(maximum, samples[index]);
+                var sample = float.IsFinite(samples[index]) ? samples[index] : 0f;
+                minimum = Math.Min(minimum, sample);
+                maximum = Math.Max(maximum, sample);
             }
-            peaks[bin] = new WaveformPeak(minimum, maximum);
+            peaks[bin] = minimum == float.MaxValue
+                ? new WaveformPeak(0f, 0f)
+                : new WaveformPeak(minimum, maximum);
         }
 
         return peaks;

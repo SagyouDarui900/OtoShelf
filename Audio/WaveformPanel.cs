@@ -855,6 +855,7 @@ public sealed class WaveformPanel : Control
 
         dragAnchorPoint = e.Location;
         hasDragged = false;
+        Capture = true;
 
         switch (hit.Kind)
         {
@@ -1200,6 +1201,18 @@ public sealed class WaveformPanel : Control
         return false;
     }
 
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture && interactionMode != InteractionMode.None)
+        {
+            var wasBoundaryDrag = interactionMode is InteractionMode.DraggingLeftBoundary or InteractionMode.DraggingRightBoundary;
+            ResetInteraction();
+            if (wasBoundaryDrag)
+                RebuildLayout();
+        }
+    }
+
     private void ResetInteraction()
     {
         interactionMode = InteractionMode.None;
@@ -1207,6 +1220,8 @@ public sealed class WaveformPanel : Control
         dragTargetEntry = null;
         lastDragLayoutStart = double.NaN;
         lastDragLayoutEnd = double.NaN;
+        if (Capture)
+            Capture = false;
         Cursor = Cursors.Default;
     }
 

@@ -77,6 +77,8 @@ public static class NativeProjectImporter
 
             var lyricMorae = JapaneseMoraParser.Parse(lyric);
             var childElements = children.EnumerateArray().ToArray();
+            if (childElements.Any(child => child.ValueKind != JsonValueKind.Object))
+                throw new InvalidDataException("Childrenの要素がオブジェクトではありません。");
             var canAssociateLyrics = lyricMorae.Count == childElements.Length
                 && childElements.Select((child, index) =>
                 {
@@ -173,9 +175,16 @@ public static class NativeProjectImporter
         if (string.IsNullOrWhiteSpace(originalPath))
             return string.Empty;
 
-        return Path.GetFullPath(Path.IsPathRooted(originalPath)
-            ? originalPath
-            : Path.Combine(sourceDirectory, originalPath));
+        try
+        {
+            return Path.GetFullPath(Path.IsPathFullyQualified(originalPath)
+                ? originalPath
+                : Path.Combine(sourceDirectory, originalPath));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new InvalidDataException($"音声ファイルのパスが不正です: {originalPath}", ex);
+        }
     }
 
     private static double ConvertMilliseconds(double value, string propertyName)

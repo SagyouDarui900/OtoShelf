@@ -183,13 +183,17 @@ public static class JapaneseMoraParser
             items.Add((CreateUnit(element), rawElement.StartIndex, rawElement.Length));
         }
 
+        var lastVowel = string.Empty;
         for (var i = 0; i < items.Count; i++)
         {
-            if (items[i].Unit.Text != "ー")
-                continue;
-
-            var previousVowel = items.Take(i).LastOrDefault(item => item.Unit.Vowel.Length > 0).Unit?.Vowel ?? string.Empty;
-            items[i] = (items[i].Unit with { Vowel = previousVowel }, items[i].StartIndex, items[i].Length);
+            if (items[i].Unit.Text == "ー")
+            {
+                items[i] = (items[i].Unit with { Vowel = lastVowel }, items[i].StartIndex, items[i].Length);
+            }
+            else if (items[i].Unit.Vowel.Length > 0)
+            {
+                lastVowel = items[i].Unit.Vowel;
+            }
         }
 
         return items;
@@ -197,12 +201,26 @@ public static class JapaneseMoraParser
 
     public static IReadOnlyList<MoraContext> CreateContexts(IReadOnlyList<MoraUnit> units)
     {
-        var contexts = new List<MoraContext>(units.Count);
-        for (var i = 0; i < units.Count; i++)
+        var count = units.Count;
+        if (count == 0)
+            return [];
+
+        var nextConsonants = new string[count];
+        var nextConsonant = string.Empty;
+        for (var i = count - 1; i >= 0; i--)
         {
-            var previousVowel = units.Take(i).LastOrDefault(unit => unit.Vowel.Length > 0)?.Vowel ?? string.Empty;
-            var nextConsonant = units.Skip(i + 1).FirstOrDefault(unit => unit.Consonant.Length > 0)?.Consonant ?? string.Empty;
-            contexts.Add(new MoraContext(i, units[i], previousVowel, nextConsonant));
+            nextConsonants[i] = nextConsonant;
+            if (units[i].Consonant.Length > 0)
+                nextConsonant = units[i].Consonant;
+        }
+
+        var contexts = new List<MoraContext>(count);
+        var previousVowel = string.Empty;
+        for (var i = 0; i < count; i++)
+        {
+            contexts.Add(new MoraContext(i, units[i], previousVowel, nextConsonants[i]));
+            if (units[i].Vowel.Length > 0)
+                previousVowel = units[i].Vowel;
         }
 
         return contexts;

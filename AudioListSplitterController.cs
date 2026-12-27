@@ -122,7 +122,7 @@ internal sealed class AudioListSplitterController
     public void TogglePreviewPane()
     {
         session.Settings.CollapseAudioPreviewPane = !session.Settings.CollapseAudioPreviewPane;
-        AppSettingsStore.Save(session.Settings);
+        SaveSettingsSafely();
         ApplyCollapseState();
         if (!session.Settings.CollapseAudioPreviewPane && isActivePage())
             showPitchPreview();
@@ -131,10 +131,22 @@ internal sealed class AudioListSplitterController
     public void TogglePitchGraph()
     {
         session.Settings.CollapseAudioPitchGraph = !session.Settings.CollapseAudioPitchGraph;
-        AppSettingsStore.Save(session.Settings);
+        SaveSettingsSafely();
         ApplyCollapseState();
         if (!session.Settings.CollapseAudioPitchGraph && !session.Settings.CollapseAudioPreviewPane && isActivePage())
             showPitchPreview();
+    }
+
+    private void SaveSettingsSafely()
+    {
+        try
+        {
+            AppSettingsStore.Save(session.Settings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            AppLog.Write("settings", ex, "スプリッター設定を保存できませんでした");
+        }
     }
 
     public void ApplyCollapseState()
@@ -487,7 +499,7 @@ internal sealed class AudioListSplitterController
             return;
 
         RecordFolderDistance(outerSplitter.SplitterDistance, outerSplitter.Width);
-        AppSettingsStore.Save(session.Settings);
+        SaveSettingsSafely();
     }
 
     private void OnPreviewSplitterMoved(object? sender, SplitterEventArgs e)
@@ -497,7 +509,7 @@ internal sealed class AudioListSplitterController
             return;
 
         RecordPreviewDistance(innerSplitter.SplitterDistance, innerSplitter.Width);
-        AppSettingsStore.Save(session.Settings);
+        SaveSettingsSafely();
     }
 
     /// <summary>

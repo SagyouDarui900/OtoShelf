@@ -926,7 +926,7 @@ public sealed class AudioListView : UserControl
             {
                 if (!normalizedPathCache.TryGetValue(path, out var normalized))
                 {
-                    normalized = Path.GetFullPath(path);
+                    normalized = AudioPaths.Normalize(path);
                     normalizedPathCache[path] = normalized;
                 }
 
@@ -1185,8 +1185,10 @@ public sealed class AudioListView : UserControl
         for (var index = 0; index < peaks.Count; index++)
         {
             var x = e.Bounds.Left + 2 + index * drawableWidth / peaks.Count;
-            var maximum = Math.Clamp(peaks[index].Maximum, -1f, 1f);
-            var minimum = Math.Clamp(peaks[index].Minimum, -1f, 1f);
+            var rawMax = peaks[index].Maximum;
+            var rawMin = peaks[index].Minimum;
+            var maximum = float.IsFinite(rawMax) ? Math.Clamp(rawMax, -1f, 1f) : 0f;
+            var minimum = float.IsFinite(rawMin) ? Math.Clamp(rawMin, -1f, 1f) : 0f;
             var top = center - (int)Math.Round(maximum * amplitude);
             var bottom = center - (int)Math.Round(minimum * amplitude);
             e.Graphics.DrawLine(waveformThumbnailPen, x, top, x, bottom);
@@ -1428,12 +1430,13 @@ public sealed class AudioListView : UserControl
             (List<AudioSourceInfo> Sources, List<string> Warnings) scanResult;
             try
             {
-                scanResult = await Task.Run(() =>
+                scanResult = await BackgroundWork.RunAsync(token =>
                 {
                     var sources = new List<AudioSourceInfo>();
                     var warnings = new List<string>();
                     foreach (var folder in searchFolders)
                     {
+                        token.ThrowIfCancellationRequested();
                         if (!Directory.Exists(folder))
                         {
                             warnings.Add($"素材フォルダーが見つかりません: {folder}");
@@ -1441,7 +1444,7 @@ public sealed class AudioListView : UserControl
                         }
                         try
                         {
-                            var result = AudioLibraryScanner.Scan(folder);
+                            var result = AudioLibraryScanner.Scan(folder, token);
                             sources.AddRange(result.Sources);
                             warnings.AddRange(result.Warnings);
                         }
@@ -1460,11 +1463,11 @@ public sealed class AudioListView : UserControl
             }
             finally
             {
-                if (ownerForm is not null)
+                if (ownerForm is not null && !ownerForm.IsDisposed)
                     ownerForm.UseWaitCursor = false;
             }
 
-            if (!ReferenceEquals(projectAtStart, session.Project) || !session.Project.AudioSources.Contains(source))
+            if (IsDisposed || !ReferenceEquals(projectAtStart, session.Project) || !session.Project.AudioSources.Contains(source))
             {
                 StatusMessage?.Invoke("プロジェクトまたは選択素材が変更されたため、再リンク候補を破棄しました。");
                 return;
@@ -1518,15 +1521,19 @@ public sealed class AudioListView : UserControl
         }
 
         WaveFile replacementWave;
+        var projectBeforeLoad = session.Project;
         try
         {
             replacementWave = await BackgroundWork.RunWaveLoadAsync(replacementPath);
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
         {
             ErrorReporting.ShowError(OwnerWindow, "対応する音声ファイルとして読み込めませんでした", ex, "再リンクエラー");
             return;
         }
+
+        if (IsDisposed || !ReferenceEquals(projectBeforeLoad, session.Project) || !session.Project.AudioSources.Contains(source))
+            return;
 
         try
         {
@@ -1574,6 +1581,7 @@ public sealed class AudioListView : UserControl
         out AudioSourceInfo? selectedCandidate)
     {
         AudioSourceInfo? selected = null;
+        using var dialogFont = UiTheme.CreateFont();
         using var dialog = new Form
         {
             Text = "再リンク候補（確認して選択）",
@@ -1585,7 +1593,7 @@ public sealed class AudioListView : UserControl
             MaximizeBox = false,
             BackColor = UiTheme.AppBackground,
             ForeColor = UiTheme.TextPrimary,
-            Font = UiTheme.CreateFont()
+            Font = dialogFont
         };
         UiControlHelpers.ApplyAppIcon(dialog);
         var layout = new TableLayoutPanel
@@ -1679,7 +1687,7 @@ public sealed class AudioListView : UserControl
 
     private void DisplayAudioSourceProperties(AudioSourceInfo? source)
     {
-        audioSourceTags.Text = source is null ? string.Empty : string.Join(", ", source.Tags);
+        audioSourceTags.Text = source is null ? string.Empty : string.Join(", ", source.Tags ?? []);
         audioSourceMemo.Text = source?.Memo ?? string.Empty;
         audioSourceTags.Enabled = source is not null;
         audioSourceMemo.Enabled = source is not null;
@@ -1729,6 +1737,7 @@ public sealed class AudioListView : UserControl
             return;
         }
 
+        using var dialogFont = UiTheme.CreateFont();
         using var dialog = new Form
         {
             Text = $"素材情報の一括編集（{selectedItems.Length}件）",
@@ -1740,7 +1749,7 @@ public sealed class AudioListView : UserControl
             MaximizeBox = false,
             BackColor = UiTheme.AppBackground,
             ForeColor = UiTheme.TextPrimary,
-            Font = UiTheme.CreateFont()
+            Font = dialogFont
         };
         UiControlHelpers.ApplyAppIcon(dialog);
         var applyTags = new CheckBox { Text = "タグを置き換える", AutoSize = true, ForeColor = UiTheme.TextPrimary };
@@ -2123,7 +2132,14 @@ public sealed class AudioListView : UserControl
         session.Settings.AutoPlayAudioListOnSelect = audioListAutoPlayBox.Checked;
         session.Settings.LoopAudioListPlayback = audioListLoopBox.Checked;
         session.Settings.ContinuousAudioListPlayback = audioListContinuousBox.Checked;
-        AppSettingsStore.Save(session.Settings);
+        try
+        {
+            AppSettingsStore.Save(session.Settings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            AppLog.Write("settings", ex, "Audio List 再生設定を保存できませんでした");
+        }
     }
 
     private void SyncPitchPreviewPlaybackPosition(string sourcePath)

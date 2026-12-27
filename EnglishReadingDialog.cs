@@ -100,6 +100,7 @@ public sealed class EnglishReadingDialog : Form
         var okButton = CreateStyledButton("OK", primary: true);
         okButton.Click += (_, _) =>
         {
+            grid.EndEdit();
             ResultOverrides = CollectOverrides();
             DialogResult = DialogResult.OK;
             Close();
@@ -116,6 +117,13 @@ public sealed class EnglishReadingDialog : Form
 
     /// <summary>OK時の上書き辞書（小文字化した単語→カタカナ読み）。</summary>
     public Dictionary<string, string> ResultOverrides { get; private set; }
+
+    protected override void Dispose(bool disposing)
+    {
+        var formFont = disposing ? Font : null;
+        base.Dispose(disposing);
+        formFont?.Dispose();
+    }
 
     private void OnCellEndEdit(object? sender, DataGridViewCellEventArgs e)
     {

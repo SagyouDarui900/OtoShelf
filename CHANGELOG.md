@@ -2,6 +2,28 @@
 
 OtoShelf の変更履歴です。形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に従い、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。各バージョンの節には、タグ付け時にリリース日を記入します。
 
+## [v0.1.2] - 2026-12-28
+
+### Fixed
+
+- 32-bit IEEE float WAV の読み込み・スキャンに対応し、自身が出力した 32-bit float 切り出し WAV を再取込できるようにした。
+- `CleanupStaleProjectClips` でリパースポイントを追跡しないよう変更し、個別ファイルの削除失敗で残りの掃除が中断しないようにした。
+- `WaveformRenderer` の幅 1px 描画で `AddPolygon` が例外を投げる問題と、FLAC 等の `NaN` サンプルが描画・ピッチ推定・プレビューへ伝播する問題を修正した。
+- FLAC デコードバッファを `ArrayPool` 化し、総サンプル数上限を追加した。WAV チャンク ID の読み込みを ASCII 4バイト固定にした。
+- `AudioFileReadRetry.IsRetryable` から `EndOfStreamException` / `PathTooLongException` / `DriveNotFoundException` を除外した。
+- `AudioRangeExporter` に部分フレーム検証、32-bit float の有限値ガード、`checked` 計算、一時ファイル削除の例外保護を追加した。
+- クリップキャッシュのキーにファイル名・発音・ラベル・音程を追加し、閲覧だけで `IsDirty = true` が立って自動保存が走る問題を修正した。`PhonemeClipService` にキャッシュエポックと破棄後ガードを追加した。
+- `DebouncedSaveCoordinator.FlushSynchronously` のロストアップデートと、`MainForm.OnAutoSaveCompleted` の旧プロジェクト完了通知による誤クリアを修正した。
+- `AudioPlaybackController` の時刻引数への有限値ガード、`PlaybackStopped` 購読解除、`uiContext.Post` の例外保護を追加した。
+- `AudioLibraryWatcherService` の監視フォルダー重複排除、停止後の古い通知抑止、イベント購読解除を追加した。
+- `WaveformPanel` / `AudioPitchPreviewPanel` にマウスキャプチャ解除処理を追加し、ピッチプレビューの凡例位置をフォントサイズ連動にした。
+- 音素DB形式JSONのインポートおよび比較プロジェクトの読み込みを背景スレッド実行に変更し、不正パス・型エラーへの検証を強化した。
+- `AudioCutView` の歌詞クイック置換で直前の選択範囲・キャレットを保持し、サロゲートペア・結合文字境界で処理するようにした。`DeleteSelected` での切り出し WAV 即削除を廃止し、Undo 時のパス欠落を防止した。
+- `LyricTableView` の `WaveformThumbnailColumn` の別音源波形誤描画、`BindingSource` 未破棄、`UseSelectedCandidate` の次位置進行、`CellLeave` 時の古い Undo スナップショット残留を修正した。
+- `ErrorReporting.Describe` で日本語版 Windows の OS/BCL 例外メッセージが型別説明を素通りする問題を修正した。
+- `AppSettingsStore.Save` 呼び出しの例外保護、`SettingsDialog` の出力パス検証、各ダイアログの GDI `Font` 破棄、`FileNameSanitizer` の予約デバイス名対応、`JapaneseMoraParser` の O(N) 化、`PhonemeEntry` の検索キャッシュ更新順序、`AudioThumbnailCache` の破棄後ガードと消失時キャッシュ削除、`MainMenuBuilder` のメニュー項目破棄、`AudioListView` の再リンク安全性強化を行った。
+- リリースワークフロー（`release.yml`）に `--blame-hang-timeout 300s`、権限スコープ縮小、`CHANGELOG.md` の UTF-8 読込指定、`env:` 経由の変数受け渡しを適用した。
+
 ## [v0.1.1] - 2026-12-17
 
 ### Changed

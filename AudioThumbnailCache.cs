@@ -35,6 +35,8 @@ internal sealed class AudioThumbnailCache
     // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
     private CancellationTokenSource? generationCancellation;
 
+    private bool generationDisposed;
+
     private long generation;
 
     public int WaveformCount => waveformCache.Count;
@@ -59,6 +61,7 @@ internal sealed class AudioThumbnailCache
     /// <summary>破棄時用。世代を進めて生成をキャンセルし、新しい保留を受け付けない。</summary>
     public void DisposeGeneration()
     {
+        generationDisposed = true;
         generation++;
         generationCancellation?.Cancel();
         generationCancellation = null;
@@ -75,6 +78,8 @@ internal sealed class AudioThumbnailCache
         Func<long, CancellationToken, Task> startGeneration)
     {
         ArgumentNullException.ThrowIfNull(startGeneration);
+        if (generationDisposed)
+            return;
         var currentGeneration = generation;
         if (!pendingWaveforms.TryAdd(path, currentGeneration))
             return;
@@ -125,6 +130,11 @@ internal sealed class AudioThumbnailCache
                     && (cached.LastWriteUtc != lastWriteUtc || cached.Length != length))
                     waveformCache.Remove(normalized);
                 failures.RemoveIfStale(normalized, lastWriteUtc, length);
+            }
+            else
+            {
+                waveformCache.Remove(normalized);
+                failures.Remove(normalized);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)

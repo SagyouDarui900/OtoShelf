@@ -24,7 +24,7 @@ def load_square(source: Path) -> Image.Image:
     image = Image.open(source)
     if image.format == "ICO":
         # .ico 入力は最大サイズを取り出してから作り直す。
-        largest = max(image.info.get("sizes", [(256, 256)]))
+        largest = max(image.info.get("sizes", [(256, 256)]), default=(256, 256))
         image.size = largest
     image = image.convert("RGBA")
     width, height = image.size

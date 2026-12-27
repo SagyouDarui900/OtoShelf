@@ -46,7 +46,8 @@ public static class PhonemeCandidateFinder
         var pronunciation = entry.NormalizedPronunciation;
         var label = entry.NormalizedLabel;
         var exact = pronunciation == target || label == target;
-        var suffix = pronunciation.EndsWith(target, StringComparison.Ordinal) || label.EndsWith(target, StringComparison.Ordinal);
+        var suffix = target.Length > 0
+            && (pronunciation.EndsWith(target, StringComparison.Ordinal) || label.EndsWith(target, StringComparison.Ordinal));
         var equivalent = !exact && !suffix && (
             JapaneseMoraParser.ArePhoneticallyEquivalentKana(pronunciation, target)
             || JapaneseMoraParser.ArePhoneticallyEquivalentKana(label, target));
@@ -166,7 +167,8 @@ public static class PhonemeCandidateFinder
 
     private static string FormatPitchDifference(double centsDifference)
     {
-        var rounded = (int)Math.Round(centsDifference);
+        var clamped = Math.Clamp(Math.Round(centsDifference), -999_999, 999_999);
+        var rounded = (int)clamped;
         var sign = rounded >= 0 ? "+" : "-";
         return $"ピッチ差{sign}{Math.Abs(rounded)}セント";
     }

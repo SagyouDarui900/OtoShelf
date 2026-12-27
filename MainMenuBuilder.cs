@@ -92,6 +92,8 @@ internal sealed class MainMenuBuilder
     /// <summary>最近使ったプロジェクト項目を現在の履歴で作り直す（ドロップダウンを開くたびに呼ばれる）。</summary>
     public void RebuildRecentProjectsMenu()
     {
+        foreach (ToolStripItem oldItem in recentProjectsMenu.DropDownItems)
+            oldItem.Dispose();
         recentProjectsMenu.DropDownItems.Clear();
         var recentProjects = actions.RecentProjectsProvider();
         if (recentProjects.Count == 0)

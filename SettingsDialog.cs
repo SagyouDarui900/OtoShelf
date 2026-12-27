@@ -144,6 +144,12 @@ public sealed class SettingsDialog : Form
         var saveButton = CreateStyledButton("保存", primary: true);
         saveButton.Click += (_, _) =>
         {
+            if (!ValidateWaveOutputPath(outputPathBox.Text))
+            {
+                MessageBox.Show(this, "切り出しWAVの出力先パスが正しくありません。有効なフォルダーパスを指定してください。", "入力エラー", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                outputPathBox.Focus();
+                return;
+            }
             ApplyFromControls();
             DialogResult = DialogResult.OK;
             Close();
@@ -238,6 +244,13 @@ public sealed class SettingsDialog : Form
 
     public AppSettings ResultSettings { get; private set; }
 
+    protected override void Dispose(bool disposing)
+    {
+        var formFont = disposing ? Font : null;
+        base.Dispose(disposing);
+        formFont?.Dispose();
+    }
+
     private void LoadFromSettings(AppSettings settings)
     {
         autoSaveBox.Checked = settings.AutoSaveProject;
@@ -273,6 +286,25 @@ public sealed class SettingsDialog : Form
         ResultSettings.ClipOutputBits = outputBitsBox.SelectedItem is OutputBitsChoice choice ? choice.Bits : AppSettings.DefaultClipOutputBits;
         ResultSettings.UiFontSize = (double)uiFontSizeBox.Value;
         ResultSettings.Normalize();
+    }
+
+    private static bool ValidateWaveOutputPath(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+            return true;
+
+        try
+        {
+            var trimmed = rawPath.Trim();
+            var fullPath = Path.IsPathFullyQualified(trimmed)
+                ? Path.GetFullPath(trimmed)
+                : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, trimmed));
+            return !File.Exists(fullPath);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
     }
 
     private void BrowseOutputDirectory()

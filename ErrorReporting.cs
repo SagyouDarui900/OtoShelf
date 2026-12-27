@@ -16,10 +16,6 @@ internal static class ErrorReporting
     {
         ArgumentNullException.ThrowIfNull(exception);
 
-        // アプリ内で生成した日本語メッセージはそのまま使う。
-        if (ContainsJapanese(exception.Message))
-            return exception.Message;
-
         return exception switch
         {
             FileNotFoundException or DirectoryNotFoundException =>
@@ -28,7 +24,7 @@ internal static class ErrorReporting
                 "ファイルにアクセスできません。他のアプリで開いていないか、保存先への書き込み権限があるか確認してください。",
             System.Text.Json.JsonException =>
                 "ファイルの形式が正しくありません。OtoShelfのプロジェクトファイルか、音素DB形式のJSONか確認してください。",
-            InvalidDataException =>
+            InvalidDataException when !ContainsJapanese(exception.Message) =>
                 "データの形式が正しくありません。対応している形式のファイルか確認してください。",
             IOException =>
                 "ファイルの読み書きに失敗しました。空き容量と、ファイルが他のアプリで使用中でないか確認してください。",
@@ -36,6 +32,8 @@ internal static class ErrorReporting
                 "音声の再生または読み取りでエラーが発生しました。出力デバイスの接続と設定を確認してください。",
             OutOfMemoryException =>
                 "メモリが不足しています。他のアプリを閉じてから、もう一度試してください。",
+            _ when ContainsJapanese(exception.Message) =>
+                exception.Message,
             _ => "予期しないエラーが発生しました。もう一度試しても直らない場合は、ログを添えて問題を報告してください。"
         };
     }

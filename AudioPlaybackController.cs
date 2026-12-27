@@ -22,6 +22,7 @@ public sealed class AudioPlaybackController : IDisposable
     private readonly object pendingErrorLock = new();
     private WaveStream? reader;
     private IWavePlayer? player;
+    private EventHandler<StoppedEventArgs>? playerStoppedHandler;
     private Exception? pendingError;
     private int pendingErrorGeneration;
     private int playbackGeneration;
@@ -91,11 +92,13 @@ public sealed class AudioPlaybackController : IDisposable
     public void PlayRange(string sourcePath, double startSeconds, double endSeconds)
     {
         Stop();
+        var safeStart = double.IsFinite(startSeconds) && startSeconds > 0 ? startSeconds : 0.0;
+        var safeEnd = double.IsFinite(endSeconds) && endSeconds > safeStart ? endSeconds : safeStart;
         reader = openReader(sourcePath);
         try
         {
-            reader.CurrentTime = TimeSpan.FromSeconds(startSeconds);
-            StartPlayer(ComputeEndPosition(endSeconds));
+            reader.CurrentTime = TimeSpan.FromSeconds(Math.Min(safeStart, Math.Max(0.0, reader.TotalTime.TotalSeconds)));
+            StartPlayer(ComputeEndPosition(safeEnd));
         }
         catch
         {
@@ -113,7 +116,8 @@ public sealed class AudioPlaybackController : IDisposable
         try
         {
             var duration = Math.Max(0.01, reader.TotalTime.TotalSeconds);
-            var clampedStart = Math.Clamp(startSeconds, 0.0, Math.Max(0.0, duration - 0.02));
+            var safeStart = double.IsFinite(startSeconds) ? startSeconds : 0.0;
+            var clampedStart = Math.Clamp(safeStart, 0.0, Math.Max(0.0, duration - 0.02));
             if (clampedStart > 0)
                 reader.CurrentTime = TimeSpan.FromSeconds(clampedStart);
             ListPlaybackPath = sourcePath;
@@ -141,7 +145,8 @@ public sealed class AudioPlaybackController : IDisposable
             pendingErrorGeneration = generation;
         }
         player = createPlayer();
-        player.PlaybackStopped += (_, args) => OnPlayerStopped(generation, args.Exception);
+        playerStoppedHandler = (_, args) => OnPlayerStopped(generation, args.Exception);
+        player.PlaybackStopped += playerStoppedHandler;
         player.Init(new EndLimitedWaveProvider(reader!, endPosition));
         player.Play();
         playbackTimer.Start();
@@ -151,9 +156,16 @@ public sealed class AudioPlaybackController : IDisposable
     {
         var format = reader!.WaveFormat;
         var blockAlign = Math.Max(1, format.BlockAlign);
-        var endPosition = (long)(endSeconds * format.AverageBytesPerSecond);
-        endPosition -= endPosition % blockAlign;
         var startPosition = Math.Min(reader.Position, reader.Length);
+        if (!double.IsFinite(endSeconds) || endSeconds <= 0)
+            return startPosition;
+
+        var rawEndPosition = endSeconds * format.AverageBytesPerSecond;
+        if (rawEndPosition >= reader.Length)
+            return reader.Length;
+
+        var endPosition = (long)rawEndPosition;
+        endPosition -= endPosition % blockAlign;
         return Math.Clamp(endPosition, startPosition, reader.Length);
     }
 
@@ -169,10 +181,17 @@ public sealed class AudioPlaybackController : IDisposable
             }
         }
 
-        if (uiContext is null)
+        if (uiContext is null || disposed)
             return;
 
-        uiContext.Post(_ => SignalEnd(generation), null);
+        try
+        {
+            uiContext.Post(_ => SignalEnd(generation), null);
+        }
+        catch (InvalidOperationException ex)
+        {
+            AppLog.Write("playback-stop-post", ex);
+        }
     }
 
     private void SignalEnd(int generation)
@@ -221,7 +240,8 @@ public sealed class AudioPlaybackController : IDisposable
 
         try
         {
-            clampedSeconds = Math.Clamp(targetSeconds, 0.0, Math.Max(0.0, reader.TotalTime.TotalSeconds - 0.02));
+            var safeTarget = double.IsFinite(targetSeconds) ? targetSeconds : 0.0;
+            clampedSeconds = Math.Clamp(safeTarget, 0.0, Math.Max(0.0, reader.TotalTime.TotalSeconds - 0.02));
             reader.CurrentTime = TimeSpan.FromSeconds(clampedSeconds);
         }
         catch (Exception ex) when (IsPlaybackException(ex))
@@ -265,9 +285,14 @@ public sealed class AudioPlaybackController : IDisposable
             pendingError = null;
 
         var oldPlayer = player;
+        var oldStoppedHandler = playerStoppedHandler;
         player = null;
+        playerStoppedHandler = null;
         var oldReader = reader;
         reader = null;
+
+        if (oldPlayer is not null && oldStoppedHandler is not null)
+            oldPlayer.PlaybackStopped -= oldStoppedHandler;
 
         // 停止・解放の失敗で、呼び出し側が処理中の例外を上書きしない。
         try

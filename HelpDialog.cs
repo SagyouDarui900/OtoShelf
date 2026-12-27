@@ -39,6 +39,18 @@ internal sealed class HelpDialog : Form
         Controls.Add(buttonPanel);
         AcceptButton = closeButton;
         text.SelectionStart = 0;
+        textFont = text.Font;
+    }
+
+    private readonly Font textFont;
+
+    protected override void Dispose(bool disposing)
+    {
+        var formFont = disposing ? Font : null;
+        var controlTextFont = disposing ? textFont : null;
+        base.Dispose(disposing);
+        controlTextFont?.Dispose();
+        formFont?.Dispose();
     }
 
     private const string HelpText =

@@ -372,13 +372,8 @@ public static class CharacterAnalytics
         {
             if (string.IsNullOrWhiteSpace(entry.SourceAudioPath))
                 return false;
-            if (!string.Equals(
-                    Path.GetFullPath(entry.SourceAudioPath),
-                    Path.GetFullPath(filter.SourceAudioPath),
-                    StringComparison.OrdinalIgnoreCase))
-            {
+            if (!AudioPaths.Same(entry.SourceAudioPath, filter.SourceAudioPath))
                 return false;
-            }
         }
 
         if (!string.IsNullOrWhiteSpace(filter.VowelFilter)

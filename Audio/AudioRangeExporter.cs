@@ -65,8 +65,15 @@ public static class AudioRangeExporter
         }
         finally
         {
-            if (File.Exists(temporaryPath))
-                File.Delete(temporaryPath);
+            try
+            {
+                if (File.Exists(temporaryPath))
+                    File.Delete(temporaryPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Write("clip-export-cleanup", ex, $"一時ファイルを削除できませんでした: {temporaryPath}");
+            }
         }
     }
 
@@ -108,8 +115,8 @@ public static class AudioRangeExporter
                 WaveFormatEncoding.Pcm,
                 sampleRate,
                 channels,
-                sampleRate * channels * bytesPerSample,
-                channels * bytesPerSample,
+                checked(sampleRate * channels * bytesPerSample),
+                checked(channels * bytesPerSample),
                 outputBits);
         var samplesRemaining = checked(clipFrames * channels);
         // ステレオでは131,072バイト級のLOH割り当てになるため、プールから借りる。
@@ -134,10 +141,14 @@ public static class AudioRangeExporter
                     throw new EndOfStreamException("音声の終端が指定範囲より前に到達しました。");
                 }
 
+                if (samplesRead % channels != 0)
+                    throw new InvalidDataException("音声のデコード結果が不完全なフレームで終わっています。");
+
                 for (var i = 0; i < samplesRead; i++)
                 {
                     var gain = ComputeFadeGain(frameIndex + i / channels, clipFrames, fadeFrames);
-                    var sample = gain >= 1.0 ? sampleBuffer[i] : (float)(sampleBuffer[i] * gain);
+                    var raw = float.IsFinite(sampleBuffer[i]) ? sampleBuffer[i] : 0f;
+                    var sample = gain >= 1.0 ? raw : (float)(raw * gain);
                     WriteSample(byteBuffer, i * bytesPerSample, sample, outputBits);
                 }
 
@@ -169,7 +180,9 @@ public static class AudioRangeExporter
                 break;
             }
             case 32:
-                BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(offset, sizeof(float)), sample);
+                BinaryPrimitives.WriteSingleLittleEndian(
+                    buffer.AsSpan(offset, sizeof(float)),
+                    float.IsFinite(sample) ? sample : 0f);
                 break;
             default:
             {

@@ -511,6 +511,8 @@ public sealed class ProjectSession : IDisposable
     {
         if (position < 0 || position >= LyricUnits.Count)
             return;
+        if (pitchMidi is { } value && !double.IsFinite(value))
+            return;
 
         var source = FindSourceByPath(LyricSequenceAudioPath);
         if (source is not null)

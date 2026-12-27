@@ -176,7 +176,6 @@ public sealed class PhonemeEntry
             return;
         }
 
-        searchCacheValid = true;
         searchCachePronunciation = Pronunciation;
         searchCacheConsonant = Consonant;
         searchCacheNextConsonant = NextConsonant;
@@ -191,5 +190,6 @@ public sealed class PhonemeEntry
         isDevoiceableConsonant = JapaneseMoraParser.IsDevoiceableConsonant(Consonant);
         nasalAllophone = JapaneseMoraParser.GetMoraicNasalAllophone(NextConsonant);
         nasalAllophoneLabel = JapaneseMoraParser.FormatNasalAllophoneLabel(nasalAllophone);
+        searchCacheValid = true;
     }
 }

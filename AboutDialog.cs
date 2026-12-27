@@ -95,7 +95,7 @@ internal sealed class AboutDialog : Form
             VisitedLinkColor = Color.FromArgb(150, 185, 240),
             Margin = new Padding(0, 10, 0, 10)
         };
-        link.LinkClicked += (_, _) => OpenUrl(RepositoryUrl);
+        link.LinkClicked += (_, _) => OpenUrl(this, RepositoryUrl);
 
         var buttons = new FlowLayoutPanel
         {
@@ -107,7 +107,7 @@ internal sealed class AboutDialog : Form
         UiControlHelpers.StyleButton(closeButton, primary: true);
         var issuesButton = new Button { Text = "問題を報告", AutoSize = true };
         UiControlHelpers.StyleButton(issuesButton);
-        issuesButton.Click += (_, _) => OpenUrl(ErrorReporting.RepositoryIssuesUrl);
+        issuesButton.Click += (_, _) => OpenUrl(this, ErrorReporting.RepositoryIssuesUrl);
         buttons.Controls.Add(closeButton);
         buttons.Controls.Add(issuesButton);
 
@@ -118,6 +118,21 @@ internal sealed class AboutDialog : Form
         layout.Controls.Add(buttons, 0, 4);
         Controls.Add(layout);
         AcceptButton = closeButton;
+        ownedFonts = [title.Font, licenseBox.Font, noticeBox.Font];
+    }
+
+    private readonly Font[] ownedFonts;
+
+    protected override void Dispose(bool disposing)
+    {
+        var formFont = disposing ? Font : null;
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            foreach (var font in ownedFonts)
+                font.Dispose();
+            formFont?.Dispose();
+        }
     }
 
     private static void StyleTabButton(Button button, bool active)
@@ -172,7 +187,7 @@ internal sealed class AboutDialog : Form
         return fallback;
     }
 
-    private static void OpenUrl(string url)
+    private static void OpenUrl(IWin32Window? owner, string url)
     {
         try
         {
@@ -180,7 +195,7 @@ internal sealed class AboutDialog : Form
         }
         catch (Exception ex)
         {
-            ErrorReporting.ShowError(null, "ブラウザを開けませんでした", ex);
+            ErrorReporting.ShowError(owner, "ブラウザを開けませんでした", ex);
         }
     }
 

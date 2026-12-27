@@ -155,7 +155,7 @@ public static class AppSettingsStore
             var loaded = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
             if (string.IsNullOrWhiteSpace(loaded.WaveOutputPath))
                 loaded.WaveOutputPath = AppSettings.DefaultWaveOutputPath;
-            loaded.RecentProjectPaths = loaded.RecentProjectPaths
+        loaded.RecentProjectPaths = (loaded.RecentProjectPaths ?? [])
                 .Where(path => !string.IsNullOrWhiteSpace(path))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Take(AppSettings.MaxRecentProjects)
@@ -206,8 +206,15 @@ public static class AppSettingsStore
         }
         finally
         {
-            if (File.Exists(temporaryPath))
-                File.Delete(temporaryPath);
+            try
+            {
+                if (File.Exists(temporaryPath))
+                    File.Delete(temporaryPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Write("AppSettingsStore.Save", ex, $"一時ファイルを削除できませんでした: {temporaryPath}");
+            }
         }
     }
 }

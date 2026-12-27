@@ -134,10 +134,20 @@ public static class ProjectFileStore
         }
     }
 
-    private static string ResolveProjectPath(string path, string projectDirectory) =>
-        string.IsNullOrWhiteSpace(path)
-            ? string.Empty
-            : Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(projectDirectory, path));
+    private static string ResolveProjectPath(string path, string projectDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return string.Empty;
+
+        try
+        {
+            return Path.GetFullPath(Path.IsPathFullyQualified(path) ? path : Path.Combine(projectDirectory, path));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new InvalidDataException($"プロジェクト内のパスが不正です: {path}", ex);
+        }
+    }
 
     public static void Save(string path, string contents)
     {
@@ -181,10 +191,24 @@ public static class ProjectFileStore
         }
         finally
         {
-            if (File.Exists(temporaryPath))
-                File.Delete(temporaryPath);
-            if (File.Exists(temporaryBackupPath))
-                File.Delete(temporaryBackupPath);
+            try
+            {
+                if (File.Exists(temporaryPath))
+                    File.Delete(temporaryPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Write("ProjectFileStore.Save", ex, $"一時ファイルを削除できませんでした: {temporaryPath}");
+            }
+            try
+            {
+                if (File.Exists(temporaryBackupPath))
+                    File.Delete(temporaryBackupPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Write("ProjectFileStore.Save", ex, $"一時バックアップを削除できませんでした: {temporaryBackupPath}");
+            }
         }
     }
 }

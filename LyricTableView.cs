@@ -87,8 +87,17 @@ public sealed class LyricTableView : UserControl
         autoPlayTableBox.Checked = session.Settings.AutoPlayOnTableSelect;
         autoPlayTableBox.CheckedChanged += (_, _) =>
         {
+            if (suppressAutoPlaySettingsSave)
+                return;
             session.Settings.AutoPlayOnTableSelect = autoPlayTableBox.Checked;
-            AppSettingsStore.Save(session.Settings);
+            try
+            {
+                AppSettingsStore.Save(session.Settings);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                AppLog.Write("settings", ex, "行選択試聴設定を保存できませんでした");
+            }
         };
         filterRow1.Controls.Add(new Label { Text = "ファイル名", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(2, 7, 0, 0) });
         filterRow1.Controls.Add(fileNameSearch);
@@ -160,6 +169,11 @@ public sealed class LyricTableView : UserControl
         grid.ColumnWidthChanged += OnGridColumnWidthChanged;
         grid.ColumnHeaderMouseClick += OnGridColumnHeaderMouseClick;
         grid.CellMouseDown += OnGridCellMouseDown;
+        grid.CellLeave += (_, _) =>
+        {
+            if (!grid.IsCurrentCellInEditMode)
+                pendingGridEditBeforeState = null;
+        };
         grid.CellBeginEdit += (_, _) => pendingGridEditBeforeState ??= CaptureStateProvider?.Invoke();
         grid.CurrentCellDirtyStateChanged += (_, _) =>
         {
@@ -298,6 +312,11 @@ public sealed class LyricTableView : UserControl
     {
         if (disposing)
         {
+            if (grid.DataSource is IDisposable previousDataSource)
+            {
+                grid.DataSource = null;
+                previousDataSource.Dispose();
+            }
             filterDebounceTimer.Dispose();
             targetPitchToolTip.Dispose();
         }
@@ -305,7 +324,20 @@ public sealed class LyricTableView : UserControl
         base.Dispose(disposing);
     }
 
-    public void SetAutoPlayChecked(bool value) => autoPlayTableBox.Checked = value;
+    private bool suppressAutoPlaySettingsSave;
+
+    public void SetAutoPlayChecked(bool value)
+    {
+        suppressAutoPlaySettingsSave = true;
+        try
+        {
+            autoPlayTableBox.Checked = value;
+        }
+        finally
+        {
+            suppressAutoPlaySettingsSave = false;
+        }
+    }
 
     private readonly PreviewDataGridView grid = new() { Dock = DockStyle.Fill, AutoGenerateColumns = false, ReadOnly = true, AllowUserToAddRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None, RowHeadersVisible = false, AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None };
 
@@ -458,7 +490,8 @@ public sealed class LyricTableView : UserControl
         AddColumn("音程(ソート用)", string.Empty, 98, sortKey: "Midicent");
         AddColumn("長さ", nameof(PhonemeEntry.DurationSeconds), 62, sortKey: "Duration");
         columnBaseWidths.Add(170);
-        var waveColumn = new WaveformThumbnailColumn(_ => session.Wave)
+        var waveColumn = new WaveformThumbnailColumn(entry =>
+            AudioPaths.Same(entry.SourceAudioPath, session.ActiveAudioPath) ? session.Wave : null)
         {
             Width = 170,
             ReadOnly = true,
@@ -547,7 +580,9 @@ public sealed class LyricTableView : UserControl
         {
             if (!canSkipRebind)
             {
+                var previousDataSource = grid.DataSource as IDisposable;
                 grid.DataSource = new BindingSource { DataSource = rows };
+                previousDataSource?.Dispose();
                 lastBoundRowIds = rowIds;
                 lastBoundContentHash = contentHash;
             }
@@ -994,7 +1029,7 @@ public sealed class LyricTableView : UserControl
 
         targetPitchShownPosition = position;
         targetPitchShownValue = current;
-        if (current is { } pitch)
+        if (current is { } pitch && double.IsFinite(pitch))
             targetPitchBox.Value = Math.Clamp((decimal)Math.Round(pitch), targetPitchBox.Minimum, targetPitchBox.Maximum);
         UpdateTargetPitchNoteLabel();
     }
@@ -1105,7 +1140,7 @@ public sealed class LyricTableView : UserControl
         if (entry.UseCount < int.MaxValue)
             entry.UseCount++;
         var assignedPosition = session.LyricIndex;
-        session.LyricIndex++;
+        session.LyricIndex = session.FindNextUnassignedLyricPosition();
         session.CandidateEntries = null;
         ProjectDirty?.Invoke();
         LyricProgressRefreshRequested?.Invoke();

@@ -273,8 +273,8 @@ public static class AudioLibraryScanner
                 source.BitsPerSample = format.BitsPerSample;
                 source.Channels = format.Channels;
                 var expectedBlockAlign = format.Channels * (format.BitsPerSample / 8);
-                var supportedPcmFormat = format.Encoding == WaveFormatEncoding.Pcm
-                    && format.BitsPerSample is 8 or 16 or 24
+                var supportedFormat = ((format.Encoding == WaveFormatEncoding.Pcm && format.BitsPerSample is 8 or 16 or 24)
+                        || (format.Encoding == WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32))
                     && format.Channels is 1 or 2;
                 var headerIsValid = format.SampleRate > 0
                     && expectedBlockAlign > 0
@@ -282,10 +282,10 @@ public static class AudioLibraryScanner
                     && format.AverageBytesPerSecond == (long)format.SampleRate * expectedBlockAlign
                     && reader.Length > 0
                     && reader.Length % expectedBlockAlign == 0;
-                source.IsSupported = supportedPcmFormat && headerIsValid;
+                source.IsSupported = supportedFormat && headerIsValid;
                 source.StatusMessage = source.IsSupported.Value
                     ? "利用可能"
-                    : supportedPcmFormat ? "WAVヘッダー不正" : "非対応形式";
+                    : supportedFormat ? "WAVヘッダー不正" : "非対応形式";
             }
 
         }
@@ -303,9 +303,9 @@ public static class AudioFileReadRetry
 
     public static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(500);
 
-    /// <summary>再試行の対象になる例外か（使用中を示すI/Oエラーで、消滅ではない）。</summary>
+    /// <summary>再試行の対象になる例外か（使用中を示すI/Oエラーで、消滅や破損終端ではない）。</summary>
     public static bool IsRetryable(Exception exception) =>
-        exception is IOException and not (FileNotFoundException or DirectoryNotFoundException);
+        exception is IOException and not (FileNotFoundException or DirectoryNotFoundException or EndOfStreamException or PathTooLongException or DriveNotFoundException);
 
     public static T Execute<T>(
         Func<T> attempt,

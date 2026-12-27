@@ -193,7 +193,7 @@ public sealed class AudioPitchPreviewPanel : Control
         Point previousPoint = default;
         foreach (var point in pitchContour)
         {
-            if (point.FrequencyHz is < MinimumFrequencyHz or > MaximumFrequencyHz)
+            if (!(point.FrequencyHz is >= MinimumFrequencyHz and <= MaximumFrequencyHz))
             {
                 previous = null;
                 continue;
@@ -249,6 +249,13 @@ public sealed class AudioPitchPreviewPanel : Control
             return;
         isSeeking = false;
         Capture = false;
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture)
+            isSeeking = false;
     }
 
     private void RaiseSeekAt(int x, Rectangle plot)
@@ -307,8 +314,10 @@ public sealed class AudioPitchPreviewPanel : Control
         DrawWaveform(e.Graphics, plot);
         DrawPitchContour(e.Graphics);
         DrawPlaybackSeekOverlay(e.Graphics, plot);
-        e.Graphics.DrawString("振幅波形 (クリックでシーク)", Font, LegendBrush, plot.Left, 5);
-        e.Graphics.DrawString("F0 (推定ピッチ)", Font, PitchLegendBrush, plot.Left + 172, 5);
+        const string waveLegend = "振幅波形 (クリックでシーク)";
+        e.Graphics.DrawString(waveLegend, Font, LegendBrush, plot.Left, 5);
+        var waveLegendWidth = TextRenderer.MeasureText(waveLegend, Font).Width;
+        e.Graphics.DrawString("F0 (推定ピッチ)", Font, PitchLegendBrush, plot.Left + waveLegendWidth + 16, 5);
         var timeText = playbackPositionSeconds is { } pos
             ? $"{pos:0.0}s / {wave.DurationSeconds:0.0}s"
             : $"0 - {wave.DurationSeconds:0.0}s";

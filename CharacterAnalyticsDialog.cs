@@ -82,6 +82,13 @@ public sealed class CharacterAnalyticsDialog : Form
         RefreshAnalytics();
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        var formFont = disposing ? Font : null;
+        base.Dispose(disposing);
+        formFont?.Dispose();
+    }
+
     /// <summary>
     /// 要約ラベルの高さをUIフォントサイズへ連動させる。基準値はフォント9pt時の
     /// 従来値（比較なし44、比較あり62）で、倍率（フォントサイズ / 9）を掛ける。
@@ -159,7 +166,7 @@ public sealed class CharacterAnalyticsDialog : Form
 
         StyleButton(openComparisonButton, active: false);
         StyleButton(clearComparisonButton, active: false);
-        openComparisonButton.Click += (_, _) => OpenComparisonProject();
+        openComparisonButton.Click += (_, _) => _ = OpenComparisonProjectAsync();
         clearComparisonButton.Click += (_, _) => ClearComparisonProject();
 
         filterBar.Controls.Add(pitchTabButton);
@@ -305,7 +312,7 @@ public sealed class CharacterAnalyticsDialog : Form
         StyleButton(durationTabButton, active: !showPitch);
     }
 
-    private void OpenComparisonProject()
+    private async Task OpenComparisonProjectAsync()
     {
         using var dialog = new OpenFileDialog
         {
@@ -315,16 +322,31 @@ public sealed class CharacterAnalyticsDialog : Form
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
 
+        openComparisonButton.Enabled = false;
+        UseWaitCursor = true;
         ProjectLoadResult loadResult;
         try
         {
-            loadResult = ProjectFileStore.Load(dialog.FileName);
+            var selectedFile = dialog.FileName;
+            loadResult = await BackgroundWork.RunAsync(_ => ProjectFileStore.Load(selectedFile));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException or ArgumentException)
         {
-            ErrorReporting.ShowError(this, "比較プロジェクトを読み込めませんでした", ex, "読み込みエラー");
+            if (!IsDisposed)
+                ErrorReporting.ShowError(this, "比較プロジェクトを読み込めませんでした", ex, "読み込みエラー");
             return;
         }
+        finally
+        {
+            if (!IsDisposed)
+            {
+                UseWaitCursor = false;
+                openComparisonButton.Enabled = true;
+            }
+        }
+
+        if (IsDisposed)
+            return;
 
         // 比較側は読み取り専用として保持し、保存しない。
         comparisonProject = loadResult.Project;

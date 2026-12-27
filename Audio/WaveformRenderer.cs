@@ -124,8 +124,12 @@ internal static class WaveformRenderer
             var maximum = 0f;
             for (var index = from; index < to; index++)
             {
-                minimum = Math.Min(minimum, peaks[index].Minimum);
-                maximum = Math.Max(maximum, peaks[index].Maximum);
+                var peakMin = peaks[index].Minimum;
+                var peakMax = peaks[index].Maximum;
+                if (float.IsFinite(peakMin))
+                    minimum = Math.Min(minimum, peakMin);
+                if (float.IsFinite(peakMax))
+                    maximum = Math.Max(maximum, peakMax);
             }
 
             var xPosition = bounds.Left + x;
@@ -139,14 +143,18 @@ internal static class WaveformRenderer
         try
         {
             graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            SharedPath.Reset();
-            SharedPath.AddPolygon(polygonPoints);
-            graphics.FillPath(GetBrush(fillColor), SharedPath);
             if (bounds.Width > 1)
             {
+                SharedPath.Reset();
+                SharedPath.AddPolygon(polygonPoints);
+                graphics.FillPath(GetBrush(fillColor), SharedPath);
                 var outline = GetPen(outlineColor);
                 graphics.DrawLines(outline, upperPoints);
                 graphics.DrawLines(outline, lowerPoints);
+            }
+            else
+            {
+                graphics.DrawLine(GetPen(outlineColor), upperPoints[0], lowerPoints[0]);
             }
         }
         finally

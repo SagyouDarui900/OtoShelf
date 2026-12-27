@@ -15,6 +15,7 @@ public sealed class AudioLibraryWatcherService : IDisposable
     private readonly List<string> watchedFolders = [];
     private readonly Control marshaler = new();
     private CancellationTokenSource? scanCancellation;
+    private int watchingGeneration;
     private bool disposed;
 
     public AudioLibraryWatcherService()
@@ -46,7 +47,11 @@ public sealed class AudioLibraryWatcherService : IDisposable
         DisposeWatchers();
 
         var errors = new List<string>();
-        foreach (var folder in folders.Distinct(StringComparer.OrdinalIgnoreCase))
+        var normalizedFolders = folders
+            .Where(folder => !string.IsNullOrWhiteSpace(folder))
+            .Select(folder => Path.TrimEndingDirectorySeparator(AudioPaths.Normalize(folder)))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var folder in normalizedFolders)
         {
             if (!Directory.Exists(folder))
                 continue;
@@ -144,23 +149,42 @@ public sealed class AudioLibraryWatcherService : IDisposable
     private void OnWatcherError(object sender, ErrorEventArgs e)
     {
         var exception = e.GetException();
+        var generation = Volatile.Read(ref watchingGeneration);
         AppLog.Write("watcher", exception, "素材フォルダーの変更監視でエラーが発生しました");
-        UiControlHelpers.PostToUi(marshaler, () => WatcherError?.Invoke("素材フォルダーの変更監視でエラーが発生しました。再スキャンします。"));
+        UiControlHelpers.PostToUi(marshaler, () =>
+        {
+            if (disposed || generation != Volatile.Read(ref watchingGeneration))
+                return;
+            WatcherError?.Invoke("素材フォルダーの変更監視でエラーが発生しました。再スキャンします。");
+        });
         ScheduleRefresh();
     }
 
-    private void ScheduleRefresh() => UiControlHelpers.PostToUi(marshaler, () =>
+    private void ScheduleRefresh()
     {
-        if (disposed)
-            return;
-        debounceTimer.Stop();
-        debounceTimer.Start();
-    });
+        var generation = Volatile.Read(ref watchingGeneration);
+        UiControlHelpers.PostToUi(marshaler, () =>
+        {
+            if (disposed || generation != Volatile.Read(ref watchingGeneration))
+                return;
+            debounceTimer.Stop();
+            debounceTimer.Start();
+        });
+    }
 
     private void DisposeWatchers()
     {
+        Interlocked.Increment(ref watchingGeneration);
         foreach (var watcher in watchers)
+        {
+            watcher.EnableRaisingEvents = false;
+            watcher.Created -= OnFileChanged;
+            watcher.Changed -= OnFileChanged;
+            watcher.Deleted -= OnFileChanged;
+            watcher.Renamed -= OnRenamed;
+            watcher.Error -= OnWatcherError;
             watcher.Dispose();
+        }
         watchers.Clear();
         watchedFolders.Clear();
     }

@@ -426,7 +426,21 @@ internal sealed class PlaybackCoordinator : IDisposable
             entry.Label,
             WaveformTimelineLayout.FormatNoteName(entry));
         var exportOptions = ClipExportOptions.FromSettings(session.Settings);
-        var signature = $"{entry.SourceAudioPath}|{entry.StartSeconds:R}|{entry.EndSeconds:R}|{session.Settings.ClipMarginMilliseconds}|{exportOptions.NormalizedFadeMilliseconds}|{exportOptions.SnapToZeroCrossing}|{exportOptions.NormalizedOutputBits}|{outputRoot}|{projectFolder}|{sequenceIndex}";
+        var signature = string.Join('\0',
+            entry.SourceAudioPath,
+            entry.FileName,
+            entry.Pronunciation,
+            entry.Label,
+            request.NoteName,
+            entry.StartSeconds.ToString("R"),
+            entry.EndSeconds.ToString("R"),
+            session.Settings.ClipMarginMilliseconds,
+            exportOptions.NormalizedFadeMilliseconds,
+            exportOptions.SnapToZeroCrossing,
+            exportOptions.NormalizedOutputBits,
+            outputRoot,
+            projectFolder ?? string.Empty,
+            sequenceIndex);
         return new PhonemeClipSnapshot(
             entry.Id,
             request,
@@ -487,11 +501,14 @@ internal sealed class PlaybackCoordinator : IDisposable
             return;
         }
 
-        entry.ExportedAudioPath = result.ClipPath;
-        session.IsDirty = true;
-        updateWindowTitle();
+        if (!string.Equals(entry.ExportedAudioPath, result.ClipPath, StringComparison.OrdinalIgnoreCase))
+        {
+            entry.ExportedAudioPath = result.ClipPath;
+            session.IsDirty = true;
+            updateWindowTitle();
+        }
         if (!string.IsNullOrWhiteSpace(result.PreviousClipPath)
-            && !string.Equals(Path.GetFullPath(result.PreviousClipPath), Path.GetFullPath(result.ClipPath), StringComparison.OrdinalIgnoreCase))
+            && !AudioPaths.Same(result.PreviousClipPath, result.ClipPath))
         {
             CleanupOldClipSafely(result.PreviousClipPath, snapshot.OutputRoot);
         }

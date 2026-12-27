@@ -199,7 +199,14 @@ public sealed class AudioCutView : UserControl
         UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "Del", () => ApplyQuickLyricReplacement(string.Empty));
         lyricHeader.Controls.Add(lyricQuickButtons);
         lyricInputBox.TextChanged += (_, _) => OnLyricInputChanged();
-        lyricInputBox.Leave += (_, _) => CommitPendingLyricEdit();
+        lyricInputBox.Leave += (_, _) =>
+        {
+            hasSavedLyricSelection = true;
+            savedLyricSelectionStart = lyricInputBox.SelectionStart;
+            savedLyricSelectionLength = lyricInputBox.SelectionLength;
+            CommitPendingLyricEdit();
+        };
+        lyricInputBox.Enter += (_, _) => hasSavedLyricSelection = false;
         lyricPanel.Controls.Add(lyricInputBox);
         lyricPanel.Controls.Add(lyricHeader);
 
@@ -539,6 +546,12 @@ public sealed class AudioCutView : UserControl
 
     private bool hasPendingLyricEdit;
 
+    private bool hasSavedLyricSelection;
+
+    private int savedLyricSelectionStart;
+
+    private int savedLyricSelectionLength;
+
     private bool cueBoxModifiedByUser;
 
     private bool suppressCueBoxChange;
@@ -583,28 +596,21 @@ public sealed class AudioCutView : UserControl
         var currentText = lyricInputBox.Text;
         string updatedText;
 
-        if (lyricInputBox.Focused && lyricInputBox.SelectionLength > 0)
+        var useBoxSelection = lyricInputBox.Focused || hasSavedLyricSelection;
+        var selStart = Math.Clamp(lyricInputBox.Focused ? lyricInputBox.SelectionStart : savedLyricSelectionStart, 0, currentText.Length);
+        var selLength = Math.Clamp(lyricInputBox.Focused ? lyricInputBox.SelectionLength : savedLyricSelectionLength, 0, currentText.Length - selStart);
+        hasSavedLyricSelection = false;
+
+        if (useBoxSelection && selLength > 0)
         {
-            var start = lyricInputBox.SelectionStart;
-            updatedText = currentText.Remove(start, lyricInputBox.SelectionLength).Insert(start, replacement);
+            updatedText = currentText.Remove(selStart, selLength).Insert(selStart, replacement);
         }
-        else if (lyricInputBox.Focused && currentText.Length > 0)
+        else if (useBoxSelection && currentText.Length > 0)
         {
-            var caret = lyricInputBox.SelectionStart;
-            if (replacement.Length == 0)
-            {
-                if (caret > 0)
-                    updatedText = currentText.Remove(caret - 1, 1);
-                else if (caret < currentText.Length)
-                    updatedText = currentText.Remove(caret, 1);
-                else
-                    return;
-            }
-            else
-            {
-                var replaceIndex = caret < currentText.Length ? caret : caret - 1;
-                updatedText = currentText.Remove(replaceIndex, 1).Insert(replaceIndex, replacement);
-            }
+            var (elemStart, elemLength) = FindTextElementSpan(currentText, selStart, preferPrevious: replacement.Length == 0 && selStart > 0);
+            if (elemLength == 0)
+                return;
+            updatedText = currentText.Remove(elemStart, elemLength).Insert(elemStart, replacement);
         }
         else
         {
@@ -630,6 +636,29 @@ public sealed class AudioCutView : UserControl
         StatusMessage?.Invoke(replacement.Length == 0
             ? "歌詞の該当文字を削除しました。"
             : $"歌詞を「{replacement}」へ更新しました。");
+    }
+
+    private static (int Start, int Length) FindTextElementSpan(string text, int caret, bool preferPrevious)
+    {
+        if (text.Length == 0)
+            return (0, 0);
+
+        var enumerator = StringInfo.GetTextElementEnumerator(text);
+        var lastStart = 0;
+        var lastLength = 0;
+        while (enumerator.MoveNext())
+        {
+            var elemStart = enumerator.ElementIndex;
+            var elemLength = enumerator.GetTextElement().Length;
+            if (preferPrevious && elemStart + elemLength >= caret && elemStart < caret)
+                return (elemStart, elemLength);
+            if (!preferPrevious && elemStart <= caret && caret < elemStart + elemLength)
+                return (elemStart, elemLength);
+            lastStart = elemStart;
+            lastLength = elemLength;
+        }
+
+        return (lastStart, lastLength);
     }
 
     public void CommitPendingLyricEdit()

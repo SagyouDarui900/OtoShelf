@@ -35,7 +35,8 @@ public sealed class PhonemeClipService : IDisposable
     private readonly Dictionary<Guid, (string Signature, string ClipPath)> cache = [];
     private readonly object cacheLock = new();
     private readonly SemaphoreSlim generationGate = new(1, 1);
-    private bool disposed;
+    private long cacheEpoch;
+    private volatile bool disposed;
 
     public string? TryGetCachedClip(Guid entryId)
     {
@@ -50,17 +51,26 @@ public sealed class PhonemeClipService : IDisposable
     public void Remove(Guid entryId)
     {
         lock (cacheLock)
+        {
+            cacheEpoch++;
             cache.Remove(entryId);
+        }
     }
 
     public void Clear()
     {
         lock (cacheLock)
+        {
+            cacheEpoch++;
             cache.Clear();
+        }
     }
 
     public async Task<PhonemeClipResult> GenerateAsync(PhonemeClipSnapshot snapshot, CancellationToken cancellationToken)
     {
+        if (disposed)
+            return new PhonemeClipResult(null, null, null, FromCache: false);
+
         if (TryGetCachedClip(snapshot) is { } cachedPath)
             return new PhonemeClipResult(cachedPath, null, null, FromCache: true);
 
@@ -68,6 +78,9 @@ public sealed class PhonemeClipService : IDisposable
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (disposed)
+                return new PhonemeClipResult(null, null, null, FromCache: false);
+
             if (TryGetCachedClip(snapshot) is { } doubleCheckedPath)
                 return new PhonemeClipResult(doubleCheckedPath, null, null, FromCache: true);
 
@@ -91,6 +104,9 @@ public sealed class PhonemeClipService : IDisposable
     /// </summary>
     public PhonemeClipResult? GenerateSynchronously(PhonemeClipSnapshot snapshot)
     {
+        if (disposed)
+            return null;
+
         if (TryGetCachedClip(snapshot) is { } cachedPath)
             return new PhonemeClipResult(cachedPath, null, null, FromCache: true);
 
@@ -99,6 +115,9 @@ public sealed class PhonemeClipService : IDisposable
 
         try
         {
+            if (disposed)
+                return null;
+
             if (TryGetCachedClip(snapshot) is { } doubleCheckedPath)
                 return new PhonemeClipResult(doubleCheckedPath, null, null, FromCache: true);
 
@@ -113,8 +132,10 @@ public sealed class PhonemeClipService : IDisposable
     private PhonemeClipResult GenerateCore(PhonemeClipSnapshot snapshot, CancellationToken cancellationToken)
     {
         string? previousClipPath;
+        long startEpoch;
         lock (cacheLock)
         {
+            startEpoch = cacheEpoch;
             previousClipPath = cache.TryGetValue(snapshot.EntryId, out var previousCached)
                 ? previousCached.ClipPath
                 : snapshot.PreviousExportedAudioPath;
@@ -143,7 +164,10 @@ public sealed class PhonemeClipService : IDisposable
             return new PhonemeClipResult(null, null, null, FromCache: false);
 
         lock (cacheLock)
-            cache[snapshot.EntryId] = (snapshot.Signature, generatedPath);
+        {
+            if (!disposed && cacheEpoch == startEpoch)
+                cache[snapshot.EntryId] = (snapshot.Signature, generatedPath);
+        }
 
         return new PhonemeClipResult(generatedPath, previousClipPath, null, FromCache: false);
     }

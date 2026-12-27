@@ -195,14 +195,62 @@ public static class PhonemeClipGenerator
         }
 
         var deletedCount = 0;
-        foreach (var file in Directory.EnumerateFiles(projectRoot, "*.wav", SearchOption.AllDirectories))
+        var directories = new Stack<string>();
+        directories.Push(projectRoot);
+        while (directories.Count > 0)
         {
-            var fullFile = Path.GetFullPath(file);
-            if (expectedPaths.Contains(fullFile))
+            var currentDirectory = directories.Pop();
+            IEnumerable<string> files;
+            try
+            {
+                files = Directory.EnumerateFiles(currentDirectory, "*.wav");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Write("clip-cleanup", ex, $"フォルダーを列挙できませんでした: {currentDirectory}");
                 continue;
+            }
 
-            File.Delete(fullFile);
-            deletedCount++;
+            foreach (var file in files)
+            {
+                try
+                {
+                    if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                        continue;
+
+                    var fullFile = Path.GetFullPath(file);
+                    if (!IsSubPath(fullFile, fullRoot) || expectedPaths.Contains(fullFile))
+                        continue;
+
+                    File.Delete(fullFile);
+                    deletedCount++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                    AppLog.Write("clip-cleanup", ex, $"不要クリップの削除をスキップしました: {file}");
+                }
+            }
+
+            try
+            {
+                foreach (var childDirectory in Directory.EnumerateDirectories(currentDirectory))
+                {
+                    try
+                    {
+                        if ((File.GetAttributes(childDirectory) & FileAttributes.ReparsePoint) != 0)
+                            continue;
+                        directories.Push(childDirectory);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        AppLog.Write("clip-cleanup", ex, $"サブフォルダーを確認できませんでした: {childDirectory}");
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Write("clip-cleanup", ex, $"サブフォルダーを列挙できませんでした: {currentDirectory}");
+            }
         }
 
         PruneEmptyDirectories(projectRoot, fullRoot);
@@ -242,15 +290,22 @@ public static class PhonemeClipGenerator
         }
     }
 
+    private static readonly HashSet<char> InvalidSegmentChars = CreateInvalidSegmentChars();
+
+    private static HashSet<char> CreateInvalidSegmentChars()
+    {
+        var invalid = Path.GetInvalidFileNameChars().ToHashSet();
+        invalid.Add('/');
+        invalid.Add('\\');
+        return invalid;
+    }
+
     private static string SanitizeSegment(string? value, string fallback)
     {
         if (string.IsNullOrWhiteSpace(value))
             return fallback;
 
-        var invalid = Path.GetInvalidFileNameChars().ToHashSet();
-        invalid.Add('/');
-        invalid.Add('\\');
-        var sanitized = string.Concat(value.Trim().Select(ch => invalid.Contains(ch) ? '_' : ch));
+        var sanitized = string.Concat(value.Trim().Select(ch => InvalidSegmentChars.Contains(ch) ? '_' : ch));
         sanitized = sanitized.Trim().TrimEnd('.', ' ');
         if (string.IsNullOrWhiteSpace(sanitized) || sanitized.All(ch => ch == '.'))
             return fallback;

@@ -41,7 +41,8 @@ public static class AudioWaveformThumbnail
                 var frameMaximum = float.MinValue;
                 for (var channel = 0; channel < channelCount; channel++)
                 {
-                    var sample = buffer[frame * channelCount + channel];
+                    var rawSample = buffer[frame * channelCount + channel];
+                    var sample = float.IsFinite(rawSample) ? rawSample : 0f;
                     frameMinimum = Math.Min(frameMinimum, sample);
                     frameMaximum = Math.Max(frameMaximum, sample);
                 }

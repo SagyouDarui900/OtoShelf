@@ -140,9 +140,10 @@ internal sealed class AudioLibraryScanCoordinator
             {
                 session.IsDirty = true;
                 if (session.ActiveAudioPath is not null
-                    && autoRelink.PathRemap.TryGetValue(Path.GetFullPath(session.ActiveAudioPath), out var remappedActivePath))
+                    && autoRelink.PathRemap.TryGetValue(AudioPaths.Normalize(session.ActiveAudioPath), out var remappedActivePath))
                 {
                     session.ActiveAudioPath = remappedActivePath;
+                    callbacks.SetActiveLyricSequence(remappedActivePath);
                 }
             }
             listView.SetRelinkCandidateCounts(autoRelink.CandidateCounts);
@@ -217,12 +218,22 @@ internal sealed class AudioLibraryScanCoordinator
         WaveFile? lastLoadedWave = null;
         var addedFiles = 0;
 
+        var capturedProject = session.Project;
         foreach (var rawPath in droppedPaths)
         {
-            if (string.IsNullOrWhiteSpace(rawPath))
+            if (string.IsNullOrWhiteSpace(rawPath) || !ReferenceEquals(capturedProject, session.Project) || callbacks.IsDisposed())
                 continue;
 
-            var fullPath = Path.GetFullPath(rawPath);
+            string fullPath;
+            try
+            {
+                fullPath = Path.GetFullPath(rawPath);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                callbacks.SetStatus(ErrorReporting.StatusText($"ドロップされたパスが無効です: {rawPath}", ex));
+                continue;
+            }
             if (Directory.Exists(fullPath))
             {
                 if (!session.Project.AudioFolders.Any(folder => AudioPaths.Same(folder, fullPath)))
@@ -240,12 +251,14 @@ internal sealed class AudioLibraryScanCoordinator
                 try
                 {
                     var loadedWave = await BackgroundWork.RunWaveLoadAsync(fullPath);
+                    if (!ReferenceEquals(capturedProject, session.Project) || callbacks.IsDisposed())
+                        return;
                     if (RegisterOrUpdateAudioSource(fullPath, loadedWave))
                         addedFiles++;
                     lastLoadedFile = fullPath;
                     lastLoadedWave = loadedWave;
                 }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
                 {
                     callbacks.SetStatus(ErrorReporting.StatusText($"ドロップされた音声を読み込めませんでした: {Path.GetFileName(fullPath)}", ex));
                 }

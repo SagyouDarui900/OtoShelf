@@ -138,15 +138,14 @@ public sealed class DebouncedSaveCoordinator : IDisposable
             saveGate.Wait();
             try
             {
+                long generationToSave;
                 lock (stateLock)
                 {
                     // ゲート待ちの間に破棄された場合は書き込まない。
-                    if (disposed)
-                        return false;
+                    if (disposed || savedGeneration >= requestedGeneration)
+                        return !disposed;
+                    generationToSave = requestedGeneration;
                 }
-
-                if (!HasPendingSave)
-                    return true;
 
                 try
                 {
@@ -162,11 +161,11 @@ public sealed class DebouncedSaveCoordinator : IDisposable
 
                 lock (stateLock)
                 {
-                    savedGeneration = requestedGeneration;
+                    savedGeneration = generationToSave;
                     lastError = null;
                 }
                 SaveCompleted?.Invoke();
-                return true;
+                return savedGeneration >= requestedGeneration;
             }
             finally
             {
