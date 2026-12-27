@@ -403,7 +403,7 @@ public sealed class MainForm : Form
 
     private void OnFirstShown()
     {
-        if (startupLauncherShown || IsDisposed || !appSettings.ShowProjectLauncherOnStartup || projectPath is not null)
+        if (startupLauncherShown || IsDisposed || !Application.MessageLoop || !appSettings.ShowProjectLauncherOnStartup || projectPath is not null)
             return;
 
         startupLauncherShown = true;

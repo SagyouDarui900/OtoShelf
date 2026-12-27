@@ -74,17 +74,22 @@ public sealed class WaveformDisplayRecoveryTests
     public void ShowPageToAudioCutRebuildsTimelineEvenWithoutDirtyFlag()
     {
         var path = WriteTemporaryWaveFile(8.0);
+        var step = "init";
         try
         {
             RunSta(() =>
             {
+                step = "new-mainform";
                 using var form = new MainForm();
                 form.AutoScaleMode = AutoScaleMode.None;
                 var intendedClientSize = form.ClientSize;
+                step = "show";
                 form.Show();
+                step = "resize-layout";
                 form.ClientSize = intendedClientSize;
                 form.PerformLayout();
 
+                step = "reflect";
                 var session = (ProjectSession)typeof(MainForm)
                     .GetField("session", BindingFlags.NonPublic | BindingFlags.Instance)!
                     .GetValue(form)!;
@@ -92,6 +97,7 @@ public sealed class WaveformDisplayRecoveryTests
                     .GetField("cutView", BindingFlags.NonPublic | BindingFlags.Instance)!
                     .GetValue(form)!;
 
+                step = "load-wave";
                 var wave = WaveFile.Load(path);
                 session.Project.AudioSources.Add(new AudioSourceInfo
                 {
@@ -112,6 +118,7 @@ public sealed class WaveformDisplayRecoveryTests
                     PitchMidi = 69
                 };
                 session.Project.Phonemes.Add(first);
+                step = "refresh-timeline";
                 cutView.RefreshAudioCutTimeline(null);
 
                 var waveform = Descendants(form).OfType<WaveformPanel>().Single();
@@ -128,13 +135,19 @@ public sealed class WaveformDisplayRecoveryTests
                     PitchMidi = 71
                 });
 
+                step = "switch-to-lyric";
                 Descendants(form).OfType<Button>().Single(button => button.Text == "Lyric Table").PerformClick();
+                step = "switch-to-cut";
                 Descendants(form).OfType<Button>().Single(button => button.Text == "Audio Cut").PerformClick();
+                step = "perform-layout";
                 form.PerformLayout();
 
+                step = "assert";
                 Assert.Equal(2, waveform.CurrentLayout.Rows.Count);
                 Assert.Equal(2, CountDistinctBarEntries(waveform));
-            });
+                step = "dispose";
+            }, () => step);
+            step = "done";
         }
         finally
         {
@@ -202,7 +215,7 @@ public sealed class WaveformDisplayRecoveryTests
             .Distinct()
             .Count();
 
-    private static void RunSta(Action action)
+    private static void RunSta(Action action, Func<string>? stepProvider = null)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -218,7 +231,11 @@ public sealed class WaveformDisplayRecoveryTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
+        Assert.True(
+            thread.Join(TimeSpan.FromSeconds(30)),
+            stepProvider is null
+                ? "The STA test thread did not finish within 30 seconds."
+                : $"The STA test thread did not finish within 30 seconds (step={stepProvider()}).");
         Assert.Null(failure);
     }
 
