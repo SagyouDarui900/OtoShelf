@@ -108,7 +108,7 @@ internal static class UiControlHelpers
     /// <summary>描画更新（WM_SETREDRAW）を一時停止する。画面切替時のちらつき防止に使う。</summary>
     public static void SuspendDrawing(Control control)
     {
-        if (control.IsDisposed || !control.IsHandleCreated)
+        if (!Application.MessageLoop || control.IsDisposed || !control.IsHandleCreated)
             return;
         _ = SendMessage(control.Handle, WmSetRedraw, IntPtr.Zero, IntPtr.Zero);
     }
@@ -116,7 +116,7 @@ internal static class UiControlHelpers
     /// <summary>描画更新（WM_SETREDRAW）を再開し、1回だけ再描画する。</summary>
     public static void ResumeDrawing(Control control)
     {
-        if (control.IsDisposed || !control.IsHandleCreated)
+        if (!Application.MessageLoop || control.IsDisposed || !control.IsHandleCreated)
             return;
         _ = SendMessage(control.Handle, WmSetRedraw, new IntPtr(1), IntPtr.Zero);
         control.Invalidate(invalidateChildren: true);
