@@ -53,6 +53,8 @@ public sealed class MainForm : Form
 
     private bool startupLauncherShown;
 
+    private bool restartConfirmed;
+
     // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
     private CancellationTokenSource? audioLoadCancellation;
 
@@ -250,7 +252,9 @@ public sealed class MainForm : Form
             CleanupClipCache: playbackCoordinator.CleanupClipCacheNow,
             ShowUsageHelp: ShowUsageHelp,
             OpenIssuesPage: OpenIssuesPage,
-            ShowAbout: ShowAboutDialog));
+            ShowAbout: ShowAboutDialog,
+            RestartApp: RestartApp,
+            ExitApp: Close));
         var menu = mainMenu.Menu;
 
         var content = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
@@ -438,6 +442,23 @@ public sealed class MainForm : Form
             case ProjectLauncherAction.CreateNew:
                 CreateNewCharacter();
                 break;
+        }
+    }
+
+    private void RestartApp()
+    {
+        if (!ConfirmSaveChanges())
+            return;
+
+        restartConfirmed = true;
+        try
+        {
+            Application.Restart();
+        }
+        catch (Exception ex)
+        {
+            restartConfirmed = false;
+            ErrorReporting.ShowError(this, "アプリを再起動できませんでした", ex, "再起動エラー");
         }
     }
 
@@ -1037,6 +1058,14 @@ public sealed class MainForm : Form
             listView.Invalidate(true);
             lyricView.Invalidate(true);
             SetStatus("設定を保存しました。カラーテーマを完全に反映するにはアプリを再起動してください。");
+            var restartChoice = MessageBox.Show(
+                this,
+                "カラーテーマを完全に反映するにはアプリを再起動する必要があります。\n今すぐ再起動しますか？",
+                "再起動の確認",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (restartChoice == DialogResult.Yes)
+                RestartApp();
         }
         else
         {
@@ -1187,11 +1216,12 @@ public sealed class MainForm : Form
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
-        if (!ConfirmSaveChanges())
+        if (!restartConfirmed && !ConfirmSaveChanges())
         {
             e.Cancel = true;
             return;
         }
+        restartConfirmed = false;
 
         // 終了が確定した時点で自動保存を止める。保存確認で「いいえ」を選んだ後に
         // 背景保存が書き込む経路を、Dispose より前に閉じるためである。

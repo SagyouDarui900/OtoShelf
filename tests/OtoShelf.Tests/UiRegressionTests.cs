@@ -82,13 +82,15 @@ public sealed class UiRegressionTests
                         "プロジェクト選択メニュー…(&P)",
                         "新しいキャラクター(&N)", "音源を追加…(&A)", "プロジェクトを開く…(&O)",
                         "最近使ったプロジェクト(&R)", "音素DB形式JSONをインポート…(&I)",
-                        "プロジェクトを保存(&S)", "音素DB形式JSONで書き出し…(&E)", "選択範囲をWAV書き出し…(&W)"
+                        "プロジェクトを保存(&S)", "音素DB形式JSONで書き出し…(&E)", "選択範囲をWAV書き出し…(&W)",
+                        "アプリを再起動(&T)", "終了(&X)"
                     ],
                     Texts(file));
                 Assert.Equal("Ctrl+F", Find(file, "音源を追加…(&A)").ShortcutKeyDisplayString);
                 Assert.Equal("Ctrl+G", Find(file, "プロジェクトを開く…(&O)").ShortcutKeyDisplayString);
                 Assert.Equal("Ctrl+S", Find(file, "プロジェクトを保存(&S)").ShortcutKeyDisplayString);
-                Assert.Single(file.DropDownItems.OfType<ToolStripSeparator>());
+                Assert.Equal("Alt+F4", Find(file, "終了(&X)").ShortcutKeyDisplayString);
+                Assert.Equal(2, file.DropDownItems.OfType<ToolStripSeparator>().Count());
 
                 var edit = menu.Items.OfType<ToolStripMenuItem>().ElementAt(1);
                 Assert.Equal(

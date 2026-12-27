@@ -2,6 +2,13 @@
 
 OtoShelf の変更履歴です。形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に従い、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。各バージョンの節には、タグ付け時にリリース日を記入します。
 
+## [v0.1.5] - 2026-12-28
+
+### Added
+
+- 「ファイル」メニューに「アプリを再起動(&T)」と「終了(&X)（Alt+F4）」を追加した。
+- カラーテーマ変更時に、今すぐ再起動するかどうかの確認ダイアログを表示するようにした。
+
 ## [v0.1.4] - 2026-12-28
 
 ### Added

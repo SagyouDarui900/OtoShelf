@@ -21,7 +21,9 @@ internal sealed record MainMenuActions(
     Action CleanupClipCache,
     Action ShowUsageHelp,
     Action OpenIssuesPage,
-    Action ShowAbout);
+    Action ShowAbout,
+    Action RestartApp,
+    Action ExitApp);
 
 /// <summary>
 /// メインメニューの構築と、最近使ったプロジェクト項目の再構築を担う。
@@ -62,6 +64,9 @@ internal sealed class MainMenuBuilder
         file.DropDownItems.Add(new ToolStripMenuItem("プロジェクトを保存(&S)", null, (_, _) => actions.SaveProject()) { ShortcutKeyDisplayString = "Ctrl+S" });
         file.DropDownItems.Add(new ToolStripMenuItem("音素DB形式JSONで書き出し…(&E)", null, (_, _) => actions.ExportNativeProject()));
         file.DropDownItems.Add(new ToolStripMenuItem("選択範囲をWAV書き出し…(&W)", null, (_, _) => actions.ExportSelectedRange()));
+        file.DropDownItems.Add(new ToolStripSeparator());
+        file.DropDownItems.Add(new ToolStripMenuItem("アプリを再起動(&T)", null, (_, _) => actions.RestartApp()));
+        file.DropDownItems.Add(new ToolStripMenuItem("終了(&X)", null, (_, _) => actions.ExitApp()) { ShortcutKeyDisplayString = "Alt+F4" });
 
         var editMenu = new ToolStripMenuItem("編集(&E)");
         editMenu.DropDownItems.Add(new ToolStripMenuItem("元に戻す(&U)", null, (_, _) => actions.Undo()) { ShortcutKeyDisplayString = "Ctrl+Z" });
