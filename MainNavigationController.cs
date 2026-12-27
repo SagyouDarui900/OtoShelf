@@ -119,33 +119,39 @@ internal sealed class MainNavigationController : IDisposable
         activePageIndex = index;
         UpdateNavigationButtons();
 
+        // 切り替え中の途中描画（背景露出や空テーブル表示）を抑止する。
+        // 描画停止中に対象ページを更新し、先に新ページを表示してから旧ページを隠す。
+        UiControlHelpers.SuspendDrawing(workArea);
         workArea.SuspendLayout();
         try
         {
-            pages[0].Visible = index == 0;
-            pages[1].Visible = index == 1;
-            pages[2].Visible = index == 2;
+            if (index == 0)
+            {
+                callbacks.RefreshCutPage();
+            }
+            else if (index == 1)
+            {
+                callbacks.RefreshLyricPageIfNeeded();
+            }
+            else if (index == 2)
+            {
+                callbacks.RefreshListPageIfNeeded();
+            }
+
+            pages[index].Visible = true;
+            pages[index].BringToFront();
+            for (var i = 0; i < pages.Length; i++)
+            {
+                if (i != index && pages[i].Visible)
+                    pages[i].Visible = false;
+            }
+
+            callbacks.RefreshPlaybackPositionForPage(index);
         }
         finally
         {
             workArea.ResumeLayout(performLayout: true);
-        }
-
-        callbacks.RefreshPlaybackPositionForPage(index);
-
-        if (index == 0)
-        {
-            // 表示のたびにタイムラインを再構築し、再描画する。非表示中の変更と、
-            // 非表示中にレイアウトが空のまま確定した場合の両方へ対応する。
-            callbacks.RefreshCutPage();
-        }
-        else if (index == 1)
-        {
-            callbacks.RefreshLyricPageIfNeeded();
-        }
-        else if (index == 2)
-        {
-            callbacks.RefreshListPageIfNeeded();
+            UiControlHelpers.ResumeDrawing(workArea);
         }
     }
 

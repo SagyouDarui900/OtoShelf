@@ -100,6 +100,29 @@ internal static class UiControlHelpers
             ?.SetValue(control, true);
     }
 
+    private const int WmSetRedraw = 0x000B;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    /// <summary>描画更新（WM_SETREDRAW）を一時停止する。画面切替時のちらつき防止に使う。</summary>
+    public static void SuspendDrawing(Control control)
+    {
+        if (control.IsDisposed || !control.IsHandleCreated)
+            return;
+        _ = SendMessage(control.Handle, WmSetRedraw, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    /// <summary>描画更新（WM_SETREDRAW）を再開し、1回だけ再描画する。</summary>
+    public static void ResumeDrawing(Control control)
+    {
+        if (control.IsDisposed || !control.IsHandleCreated)
+            return;
+        _ = SendMessage(control.Handle, WmSetRedraw, new IntPtr(1), IntPtr.Zero);
+        control.Invalidate(invalidateChildren: true);
+        control.Update();
+    }
+
     public static void AddQuickLyricButton(Control parent, string text, Action action)
     {
         var button = new Button { Text = text, AutoSize = true, Margin = new Padding(3, 0, 0, 0) };

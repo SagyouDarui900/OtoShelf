@@ -42,6 +42,7 @@ public sealed class LyricTableView : UserControl
         this.session = session;
         Dock = DockStyle.Fill;
         BackColor = UiTheme.AppBackground;
+        DoubleBuffered = true;
         filterDebounceTimer.Tick += (_, _) =>
         {
             filterDebounceTimer.Stop();

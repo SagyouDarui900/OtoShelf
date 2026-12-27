@@ -260,6 +260,7 @@ public sealed class MainForm : Form
         var content = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
         var navigationPanel = navigation.BuildNavigationPanel();
         var work = workArea;
+        UiControlHelpers.EnableDoubleBuffering(work);
         work.Controls.Add(listView);
         work.Controls.Add(lyricView);
         work.Controls.Add(cutView);

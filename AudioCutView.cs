@@ -74,6 +74,7 @@ public sealed class AudioCutView : UserControl
         this.session = session;
         Dock = DockStyle.Fill;
         BackColor = UiTheme.AppBackground;
+        DoubleBuffered = true;
         kindBox.Items.AddRange(Enum.GetNames<VoiceUnitKind>());
         kindBox.SelectedItem = VoiceUnitKind.CV.ToString();
         BuildUi();

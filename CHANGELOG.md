@@ -2,6 +2,12 @@
 
 OtoShelf の変更履歴です。形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に従い、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。各バージョンの節には、タグ付け時にリリース日を記入します。
 
+## [v0.1.6] - 2026-12-28
+
+### Fixed
+
+- Audio Cut / Lyric Table / Audio List の画面切り替え時に発生していたちらつき（点滅）を抑止した。切り替え中に `WM_SETREDRAW` で途中描画を止め、更新済みページを先に表示してから旧ページを隠すようにし、作業領域と3画面でダブルバッファリングを有効化した。
+
 ## [v0.1.5] - 2026-12-28
 
 ### Added

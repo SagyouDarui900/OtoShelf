@@ -76,6 +76,7 @@ public sealed class AudioListView : UserControl
             UnregisterSelectedAudioFolder);
         Dock = DockStyle.Fill;
         BackColor = UiTheme.AppBackground;
+        DoubleBuffered = true;
         BuildUi();
         UiControlHelpers.EnableDoubleBuffering(audioListView);
         UiControlHelpers.EnableDoubleBuffering(folderTree.Tree);
