@@ -18,7 +18,10 @@ internal sealed record MainNavigationCallbacks(
     Action MarkProjectDirty,
     Action ApplyFilter,
     Action<string> SetStatus,
-    Action<bool> SetInternalDrag);
+    Action<bool> SetInternalDrag,
+    Func<string?>? CustomIconPathProvider = null,
+    Action? SetCustomIconRequested = null,
+    Action? ResetCustomIconRequested = null);
 
 /// <summary>
 /// 画面切り替えナビゲーションと WAV ドラッグ用バッジの制御。
@@ -34,6 +37,11 @@ internal sealed class MainNavigationController : IDisposable
 
     private Bitmap? navWaveImage;
     private Bitmap? navWaveImageDisabled;
+    private string? cachedCustomIconPath;
+    private Bitmap? customIconImage;
+    private Bitmap? customIconImageDisabled;
+
+    private readonly ContextMenuStrip navIconMenu = new();
 
     private readonly Label navFileLabel = new() { Text = "未選択", Dock = DockStyle.Top, Height = 24, TextAlign = ContentAlignment.MiddleCenter, ForeColor = UiTheme.TextMuted, BackColor = UiTheme.SurfacePanel, Font = UiTheme.CreateFont(-1f), AutoEllipsis = true, Cursor = Cursors.Hand };
 
@@ -78,6 +86,7 @@ internal sealed class MainNavigationController : IDisposable
         navFileLabel.MouseDown += OnNavIconMouseDown;
         navFileLabel.MouseMove += OnNavIconMouseMove;
         navFileLabel.MouseUp += (_, _) => navDragPending = false;
+        ConfigureNavIconContextMenu();
         lyricNavButton.Click += (_, _) => ShowPage(1);
         cutNavButton.Click += (_, _) => ShowPage(0);
         audioListNavButton.Click += (_, _) => ShowPage(2);
@@ -102,11 +111,35 @@ internal sealed class MainNavigationController : IDisposable
         return navigation;
     }
 
+    private void ConfigureNavIconContextMenu()
+    {
+        if (callbacks.SetCustomIconRequested is null && callbacks.ResetCustomIconRequested is null)
+            return;
+
+        var setIconItem = new ToolStripMenuItem("アイコン画像を設定…");
+        setIconItem.Click += (_, _) => callbacks.SetCustomIconRequested?.Invoke();
+        var resetIconItem = new ToolStripMenuItem("アイコン画像をリセット");
+        resetIconItem.Click += (_, _) => callbacks.ResetCustomIconRequested?.Invoke();
+        navIconMenu.Items.Add(setIconItem);
+        navIconMenu.Items.Add(resetIconItem);
+        navIconMenu.Opening += (_, _) =>
+        {
+            setIconItem.Enabled = callbacks.SetCustomIconRequested is not null;
+            resetIconItem.Enabled = callbacks.ResetCustomIconRequested is not null
+                && !string.IsNullOrWhiteSpace(callbacks.CustomIconPathProvider?.Invoke());
+        };
+        navIcon.ContextMenuStrip = navIconMenu;
+        navFileLabel.ContextMenuStrip = navIconMenu;
+    }
+
     public void Dispose()
     {
+        navIconMenu.Dispose();
         uiToolTip.Dispose();
         navWaveImage?.Dispose();
         navWaveImageDisabled?.Dispose();
+        customIconImage?.Dispose();
+        customIconImageDisabled?.Dispose();
         navFileLabel.Font.Dispose();
     }
 
@@ -164,29 +197,66 @@ internal sealed class MainNavigationController : IDisposable
 
     public void UpdateBadge()
     {
-        navWaveImage ??= NavWaveImageFactory.Create(enabled: true);
-        navWaveImageDisabled ??= NavWaveImageFactory.Create(enabled: false);
+        EnsureBadgeImages();
 
+        var activeEnabled = customIconImage ?? navWaveImage!;
+        var activeDisabled = customIconImageDisabled ?? navWaveImageDisabled!;
         var path = callbacks.NavDragFilePath();
         if (string.IsNullOrWhiteSpace(path))
         {
-            if (!ReferenceEquals(navIcon.Image, navWaveImageDisabled))
-                navIcon.Image = navWaveImageDisabled;
+            if (!ReferenceEquals(navIcon.Image, activeDisabled))
+                navIcon.Image = activeDisabled;
             if (!string.Equals(navFileLabel.Text, "未選択", StringComparison.Ordinal))
                 navFileLabel.Text = "未選択";
-            uiToolTip.SetToolTip(navIcon, "切り出し済みまたは開いている音声をDAWへドラッグできます");
+            uiToolTip.SetToolTip(navIcon, "切り出し済みまたは開いている音声をDAWへドラッグできます（右クリックでアイコン画像を設定）");
             uiToolTip.SetToolTip(navFileLabel, string.Empty);
             return;
         }
 
         var fileName = Path.GetFileName(path);
-        if (!ReferenceEquals(navIcon.Image, navWaveImage))
-            navIcon.Image = navWaveImage;
+        if (!ReferenceEquals(navIcon.Image, activeEnabled))
+            navIcon.Image = activeEnabled;
         if (!string.Equals(navFileLabel.Text, fileName, StringComparison.Ordinal))
             navFileLabel.Text = fileName;
-        var tip = $"DAWへドラッグ＆ドロップ: {fileName}";
+        var tip = $"DAWへドラッグ＆ドロップ: {fileName}（右クリックでアイコン画像を設定）";
         uiToolTip.SetToolTip(navIcon, tip);
         uiToolTip.SetToolTip(navFileLabel, tip);
+    }
+
+    private void EnsureBadgeImages()
+    {
+        navWaveImage ??= NavWaveImageFactory.Create(enabled: true);
+        navWaveImageDisabled ??= NavWaveImageFactory.Create(enabled: false);
+
+        var iconPath = callbacks.CustomIconPathProvider?.Invoke();
+        if (string.Equals(cachedCustomIconPath, iconPath, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        cachedCustomIconPath = iconPath;
+        var oldCustomEnabled = customIconImage;
+        var oldCustomDisabled = customIconImageDisabled;
+        customIconImage = null;
+        customIconImageDisabled = null;
+
+        if (!string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath))
+        {
+            try
+            {
+                using var loaded = WicImageLoader.LoadBitmap(iconPath);
+                customIconImage = NavWaveImageFactory.CreateFromImage(loaded, enabled: true);
+                customIconImageDisabled = NavWaveImageFactory.CreateFromImage(loaded, enabled: false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
+            {
+                AppLog.Write("nav-custom-icon", ex, iconPath);
+            }
+        }
+
+        // 先に参照を切り替えるため破棄は後で行う。
+        if (ReferenceEquals(navIcon.Image, oldCustomEnabled) || ReferenceEquals(navIcon.Image, oldCustomDisabled))
+            navIcon.Image = null;
+        oldCustomEnabled?.Dispose();
+        oldCustomDisabled?.Dispose();
     }
 
     public void ApplyDimensions(Panel? statusPanel)
@@ -208,16 +278,23 @@ internal sealed class MainNavigationController : IDisposable
             layout.Height + UiTheme.ScaleDimension(6, UiTheme.BaseFontSize));
     }
 
-    /// <summary>フォント変更時にナビ画像を作り直す。旧ビットマップは差し替え後に破棄する。</summary>
+    /// <summary>フォントやテーマ変更時にナビ画像を作り直す。旧ビットマップは差し替え後に破棄する。</summary>
     public void RegenerateImages()
     {
         var oldEnabled = navWaveImage;
         var oldDisabled = navWaveImageDisabled;
+        var oldCustomEnabled = customIconImage;
+        var oldCustomDisabled = customIconImageDisabled;
         navWaveImage = NavWaveImageFactory.Create(enabled: true);
         navWaveImageDisabled = NavWaveImageFactory.Create(enabled: false);
+        customIconImage = null;
+        customIconImageDisabled = null;
+        cachedCustomIconPath = null;
         UpdateBadge();
         oldEnabled?.Dispose();
         oldDisabled?.Dispose();
+        oldCustomEnabled?.Dispose();
+        oldCustomDisabled?.Dispose();
     }
 
     private void OnNavIconMouseDown(object? sender, MouseEventArgs e)

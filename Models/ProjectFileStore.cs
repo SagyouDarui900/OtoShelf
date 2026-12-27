@@ -76,6 +76,8 @@ public static class ProjectFileStore
 
         if (!string.IsNullOrWhiteSpace(loaded.AudioFilePath))
             loaded.AudioFilePath = ResolveProjectPath(loaded.AudioFilePath, projectDirectory);
+        if (!string.IsNullOrWhiteSpace(loaded.IconImagePath))
+            loaded.IconImagePath = ResolveProjectPath(loaded.IconImagePath, projectDirectory);
         foreach (var source in loaded.AudioSources)
         {
             if (string.IsNullOrWhiteSpace(source.ResolvedPath))

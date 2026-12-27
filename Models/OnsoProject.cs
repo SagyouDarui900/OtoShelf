@@ -7,6 +7,8 @@ public sealed class OnsoProject
     public string? NativeFormatVersion { get; set; }
     public string? NativeSourceJsonPath { get; set; }
     public string? AudioFilePath { get; set; }
+    /// <summary>ナビゲーション左上に表示するキャラクター/プロジェクトのアイコン画像パス（PNG/JPG/WebP等）。</summary>
+    public string? IconImagePath { get; set; }
     public string Lyrics { get; set; } = string.Empty;
     /// <summary>プロジェクト側歌詞に対するモーラ位置ごとの目標ピッチ（MIDIノート番号、null は未設定）。</summary>
     public List<double?> TargetPitches { get; set; } = [];

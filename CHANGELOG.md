@@ -2,6 +2,12 @@
 
 OtoShelf の変更履歴です。形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に従い、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。各バージョンの節には、タグ付け時にリリース日を記入します。
 
+## [v0.1.7] - 2026-12-28
+
+### Added
+
+- 左上ナビゲーションの `.wav` バッジを右クリックして、キャラクター/プロジェクトのアイコン画像（PNG / JPG / JPEG / WebP / BMP / GIF / TIFF）を設定・リセットできる機能を追加した。WebP は Windows Imaging Component (WIC) 経由でデコードし、設定した画像パスはプロジェクトに保存される。
+
 ## [v0.1.6] - 2026-12-28
 
 ### Fixed

@@ -27,7 +27,7 @@ jobs:
           if ($env:GITHUB_REF -like "refs/tags/v*") {
             $version = $env:GITHUB_REF_NAME.TrimStart("v")
           } else {
-            $version = "0.1.6-dev"
+            $version = "0.1.7-dev"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "zip=OtoShelf-v$version-win-x64.zip" >> $env:GITHUB_OUTPUT

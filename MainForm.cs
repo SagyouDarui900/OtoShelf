@@ -113,7 +113,10 @@ public sealed class MainForm : Form
                 MarkProjectDirty: MarkProjectDirty,
                 ApplyFilter: () => ApplyFilter(),
                 SetStatus: SetStatus,
-                SetInternalDrag: value => isInternalFileDrag = value));
+                SetInternalDrag: value => isInternalFileDrag = value,
+                CustomIconPathProvider: () => project.IconImagePath,
+                SetCustomIconRequested: SelectCustomIconImage,
+                ResetCustomIconRequested: ResetCustomIconImage));
         scanCoordinator = new AudioLibraryScanCoordinator(
             session,
             playbackCoordinator,
@@ -492,6 +495,42 @@ public sealed class MainForm : Form
         isDirty = false;
         ApplyFilter();
         SetStatus("新しいキャラクターのプロジェクトを作成しました。音源を追加してください。");
+    }
+
+    private void SelectCustomIconImage()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "アイコン画像を選択",
+            Filter = "画像ファイル (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff|すべてのファイル (*.*)|*.*"
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        try
+        {
+            var fullPath = Path.GetFullPath(dialog.FileName);
+            using var _ = WicImageLoader.LoadBitmap(fullPath);
+            project.IconImagePath = fullPath;
+            MarkProjectDirty();
+            navigation.RegenerateImages();
+            SetStatus($"アイコン画像を設定しました: {Path.GetFileName(fullPath)}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException or COMException)
+        {
+            ErrorReporting.ShowError(this, "アイコン画像を読み込めませんでした", ex, "画像エラー");
+        }
+    }
+
+    private void ResetCustomIconImage()
+    {
+        if (string.IsNullOrWhiteSpace(project.IconImagePath))
+            return;
+
+        project.IconImagePath = null;
+        MarkProjectDirty();
+        navigation.RegenerateImages();
+        SetStatus("アイコン画像を既定の波形表示に戻しました。");
     }
 
     private void UpdateNavWavBadge() => navigation.UpdateBadge();
