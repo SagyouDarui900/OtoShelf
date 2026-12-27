@@ -51,6 +51,8 @@ public sealed class MainForm : Form
 
     private bool pendingShiftRegister;
 
+    private bool startupLauncherShown;
+
     // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
     private CancellationTokenSource? audioLoadCancellation;
 
@@ -140,6 +142,7 @@ public sealed class MainForm : Form
         KeyDown += OnKeyDown;
         KeyUp += OnKeyUp;
         FormClosing += OnFormClosing;
+        Shown += (_, _) => OnFirstShown();
     }
 
     private void WireViews()
@@ -227,6 +230,7 @@ public sealed class MainForm : Form
         ForeColor = UiTheme.TextPrimary;
 
         mainMenu = new MainMenuBuilder(new MainMenuActions(
+            ShowProjectLauncher: () => RunObserved(ShowProjectLauncherAsync),
             CreateNewCharacter: CreateNewCharacter,
             OpenWave: () => RunObserved(OpenWaveAsync),
             OpenProject: () => RunObserved(OpenProjectAsync),
@@ -386,6 +390,54 @@ public sealed class MainForm : Form
         UpdateStatus();
         if (listView.PitchPreviewVisible)
             listView.ShowActiveAudioPitchPreview();
+    }
+
+    private void OnFirstShown()
+    {
+        if (startupLauncherShown || IsDisposed || !appSettings.ShowProjectLauncherOnStartup || projectPath is not null)
+            return;
+
+        startupLauncherShown = true;
+        UiControlHelpers.PostToUi(this, () => RunObserved(ShowProjectLauncherAsync));
+    }
+
+    private async Task ShowProjectLauncherAsync()
+    {
+        if (IsDisposed)
+            return;
+
+        using var dialog = new ProjectLauncherDialog(
+            appSettings.RecentProjectPaths,
+            appSettings.ShowProjectLauncherOnStartup);
+        var result = dialog.ShowDialog(this);
+        if (appSettings.ShowProjectLauncherOnStartup != dialog.ShowOnStartup)
+        {
+            appSettings.ShowProjectLauncherOnStartup = dialog.ShowOnStartup;
+            try
+            {
+                AppSettingsStore.Save(appSettings);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                AppLog.Write("settings", ex, "起動時メニュー設定を保存できませんでした");
+            }
+        }
+
+        if (result != DialogResult.OK)
+            return;
+
+        switch (dialog.SelectedAction)
+        {
+            case ProjectLauncherAction.OpenRecent when !string.IsNullOrWhiteSpace(dialog.SelectedProjectPath):
+                await OpenRecentProjectAsync(dialog.SelectedProjectPath);
+                break;
+            case ProjectLauncherAction.BrowseProject:
+                await OpenProjectAsync();
+                break;
+            case ProjectLauncherAction.CreateNew:
+                CreateNewCharacter();
+                break;
+        }
     }
 
     private void CreateNewCharacter()

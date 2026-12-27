@@ -2,6 +2,20 @@
 
 OtoShelf の変更履歴です。形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に従い、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。各バージョンの節には、タグ付け時にリリース日を記入します。
 
+## [v0.1.3] - 2026-12-28
+
+### Added
+
+- 起動時に最近使ったプロジェクト（キャラクター）の一覧からプロジェクトを開く・新規作成・別ファイルを開くことができる「プロジェクト選択メニュー」ダイアログ（`ProjectLauncherDialog`）を追加した。「ファイル → プロジェクト選択メニュー…」からもいつでも開ける。
+- 設定画面の「全般 / 音素登録」に「起動時にプロジェクト選択メニューを表示する」を追加した（既定: 有効）。
+
+### Changed
+
+- `WaveformRenderer` の描画バッファを幅ごとの小さなプール（最大8幅）に変更し、`WaveformPanel` と `WaveformThumbnailCell` の交互描画による配列再確保スラッシングを解消した。
+- `ProjectFileStore.Load` の JSON 二重パースおよび音素DB形式 JSON の二重ファイル読込を解消した。
+- `ProjectSession` / `ProjectFileService` / `NativeProjectExporter` / `AppSettingsStore` の `JsonSerializerOptions` を `static readonly` で共有化した。
+- `AudioListSplitterController` のスプリッター移動時の設定保存を 300ms デバウンス化し、ドラッグ中の同期書き込み負荷を軽減した（破棄時に保留分をフラッシュ）。
+
 ## [v0.1.2] - 2026-12-28
 
 ### Fixed

@@ -5,6 +5,7 @@ namespace OtoShelf;
 public sealed class SettingsDialog : Form
 {
     private readonly CheckBox autoSaveBox = new() { Text = "プロジェクトを自動的に保存する", AutoSize = true };
+    private readonly CheckBox showLauncherOnStartupBox = new() { Text = "起動時にプロジェクト選択メニューを表示する", AutoSize = true };
     private readonly CheckBox allCharsBox = new() { Text = "すべての文字を登録する（記号や漢字など）", AutoSize = true };
     private readonly CheckBox gridFirstOpenBox = new() { Text = "タブ切り替え時に表を生成した状態にする", AutoSize = true };
     private readonly CheckBox singleConsonantBox = new() { Text = "子音を1種類だけ表示する", AutoSize = true };
@@ -58,7 +59,7 @@ public sealed class SettingsDialog : Form
         for (var row = 0; row < layout.RowCount; row++)
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        layout.Controls.Add(CreateGroup("全般 / 音素登録", autoSaveBox, allCharsBox), 0, 0);
+        layout.Controls.Add(CreateGroup("全般 / 音素登録", autoSaveBox, showLauncherOnStartupBox, allCharsBox), 0, 0);
         layout.Controls.Add(CreateGroup("表 / 検索", gridFirstOpenBox, singleConsonantBox, writeAllDataBox, autoPlayTableBox), 0, 1);
         layout.Controls.Add(CreateDisplayGroup(), 0, 2);
 
@@ -254,6 +255,7 @@ public sealed class SettingsDialog : Form
     private void LoadFromSettings(AppSettings settings)
     {
         autoSaveBox.Checked = settings.AutoSaveProject;
+        showLauncherOnStartupBox.Checked = settings.ShowProjectLauncherOnStartup;
         allCharsBox.Checked = settings.RegisterAllCharacters;
         gridFirstOpenBox.Checked = settings.GenerateTableOnTabSwitch;
         singleConsonantBox.Checked = settings.ShowSingleConsonant;
@@ -272,6 +274,7 @@ public sealed class SettingsDialog : Form
     private void ApplyFromControls()
     {
         ResultSettings.AutoSaveProject = autoSaveBox.Checked;
+        ResultSettings.ShowProjectLauncherOnStartup = showLauncherOnStartupBox.Checked;
         ResultSettings.RegisterAllCharacters = allCharsBox.Checked;
         ResultSettings.GenerateTableOnTabSwitch = gridFirstOpenBox.Checked;
         ResultSettings.ShowSingleConsonant = singleConsonantBox.Checked;

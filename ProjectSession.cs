@@ -243,6 +243,8 @@ public sealed class ProjectSession : IDisposable
             .ConfigureAwait(false);
     }
 
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
+
     private (string Path, string Json) CaptureProjectSnapshot()
     {
         var targetPath = ProjectPath
@@ -260,7 +262,7 @@ public sealed class ProjectSession : IDisposable
         Project.Version = 2;
         if (string.IsNullOrWhiteSpace(Project.Name))
             Project.Name = Path.GetFileNameWithoutExtension(fullTargetPath);
-        var json = JsonSerializer.Serialize(Project, new JsonSerializerOptions { WriteIndented = true });
+        var json = JsonSerializer.Serialize(Project, IndentedJsonOptions);
         return (fullTargetPath, json);
     }
 

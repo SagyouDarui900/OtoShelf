@@ -10,6 +10,8 @@ namespace OtoShelf;
 /// </summary>
 internal static class ProjectFileService
 {
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
+
     /// <summary>保存先がインポート元の音素DB形式JSONそのものかどうか。</summary>
     public static bool IsNativeSourceOverwrite(OnsoProject project, string fullTargetPath) =>
         !string.IsNullOrWhiteSpace(project.NativeSourceJsonPath)
@@ -29,7 +31,7 @@ internal static class ProjectFileService
         project.Version = 2;
         if (string.IsNullOrWhiteSpace(project.Name))
             project.Name = Path.GetFileNameWithoutExtension(fullTargetPath);
-        var json = JsonSerializer.Serialize(project, new JsonSerializerOptions { WriteIndented = true });
+        var json = JsonSerializer.Serialize(project, IndentedJsonOptions);
         ProjectFileStore.Save(fullTargetPath, json);
     }
 }

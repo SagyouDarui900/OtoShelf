@@ -6,6 +6,7 @@ namespace OtoShelf.Models;
 public sealed class AppSettings
 {
     public bool AutoSaveProject { get; set; }
+    public bool ShowProjectLauncherOnStartup { get; set; } = true;
     public bool RegisterAllCharacters { get; set; }
     public bool GenerateTableOnTabSwitch { get; set; } = true;
     public bool ShowSingleConsonant { get; set; } = true;
@@ -92,6 +93,7 @@ public sealed class AppSettings
     public AppSettings Clone() => new()
     {
         AutoSaveProject = AutoSaveProject,
+        ShowProjectLauncherOnStartup = ShowProjectLauncherOnStartup,
         RegisterAllCharacters = RegisterAllCharacters,
         GenerateTableOnTabSwitch = GenerateTableOnTabSwitch,
         ShowSingleConsonant = ShowSingleConsonant,
@@ -171,6 +173,8 @@ public static class AppSettingsStore
         }
     }
 
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
+
     public static void Save(AppSettings settings, string? path = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -179,7 +183,7 @@ public static class AppSettingsStore
             ?? throw new ArgumentException("保存先フォルダーを判定できません。", nameof(path));
         Directory.CreateDirectory(directory);
 
-        var json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
+        var json = JsonSerializer.Serialize(settings, IndentedJsonOptions);
 
         // 一時ファイルへ書き切ってから置換する。書き込み途中で終了しても既存の設定は壊れない。
         var temporaryPath = Path.Combine(directory, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");

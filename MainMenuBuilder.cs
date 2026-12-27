@@ -2,6 +2,7 @@ namespace OtoShelf;
 
 /// <summary>メニュー項目の実行先。MainForm が実処理への委譲を渡す。</summary>
 internal sealed record MainMenuActions(
+    Action ShowProjectLauncher,
     Action CreateNewCharacter,
     Action OpenWave,
     Action OpenProject,
@@ -50,6 +51,7 @@ internal sealed class MainMenuBuilder
             ShowItemToolTips = true
         };
         var file = new ToolStripMenuItem("ファイル(&F)");
+        file.DropDownItems.Add(new ToolStripMenuItem("プロジェクト選択メニュー…(&P)", null, (_, _) => actions.ShowProjectLauncher()));
         file.DropDownItems.Add(new ToolStripMenuItem("新しいキャラクター(&N)", null, (_, _) => actions.CreateNewCharacter()));
         file.DropDownItems.Add(new ToolStripMenuItem("音源を追加…(&A)", null, (_, _) => actions.OpenWave()) { ShortcutKeyDisplayString = "Ctrl+F" });
         file.DropDownItems.Add(new ToolStripMenuItem("プロジェクトを開く…(&O)", null, (_, _) => actions.OpenProject()) { ShortcutKeyDisplayString = "Ctrl+G" });

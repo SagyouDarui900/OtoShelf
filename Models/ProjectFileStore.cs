@@ -24,17 +24,15 @@ public static class ProjectFileStore
         if (content.Span.StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }))
             content = content[3..];
 
-        using (var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 64 }))
-        {
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-                throw new InvalidDataException("プロジェクトファイルのルートはJSONオブジェクトである必要があります。");
+        using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 64 });
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("プロジェクトファイルのルートはJSONオブジェクトである必要があります。");
 
-            if (IsNativeProjectJson(root))
-                return new ProjectLoadResult(NativeProjectImporter.Import(fullPath), ImportedFromNativeJson: true);
-        }
+        if (IsNativeProjectJson(root))
+            return new ProjectLoadResult(NativeProjectImporter.Import(fullPath, root), ImportedFromNativeJson: true);
 
-        var loaded = JsonSerializer.Deserialize<OnsoProject>(content.Span)
+        var loaded = root.Deserialize<OnsoProject>()
             ?? throw new InvalidDataException("プロジェクトファイルが空です。");
         NormalizeLoadedProject(loaded, Path.GetDirectoryName(fullPath) ?? string.Empty);
         return new ProjectLoadResult(loaded, ImportedFromNativeJson: false);

@@ -22,7 +22,11 @@ public static class NativeProjectImporter
         if (jsonContent.Span.StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }))
             jsonContent = jsonContent[3..];
         using var document = JsonDocument.Parse(jsonContent, new JsonDocumentOptions { MaxDepth = 64 });
-        var root = document.RootElement;
+        return Import(fullJsonPath, document.RootElement);
+    }
+
+    internal static OnsoProject Import(string fullJsonPath, JsonElement root)
+    {
         if (root.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("音素DB形式のプロジェクトのルートはJSONオブジェクトである必要があります。");
 

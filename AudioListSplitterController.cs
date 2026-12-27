@@ -8,7 +8,7 @@ namespace OtoShelf;
 /// リサイズ時の再計算、プレビュー折りたたみ状態の適用を持つ。
 /// 比率計算そのものは AudioListSplitterLayout の純粋関数を使う。
 /// </summary>
-internal sealed class AudioListSplitterController
+internal sealed class AudioListSplitterController : IDisposable
 {
     private readonly ProjectSession session;
     private readonly Func<bool> isActivePage;
@@ -40,11 +40,38 @@ internal sealed class AudioListSplitterController
 
     private Button? togglePitchGraphButton;
 
+    private readonly System.Windows.Forms.Timer settingsSaveTimer = new() { Interval = 300 };
+
+    private bool settingsSavePending;
+
     public AudioListSplitterController(ProjectSession session, Func<bool> isActivePage, Action showPitchPreview)
     {
         this.session = session;
         this.isActivePage = isActivePage;
         this.showPitchPreview = showPitchPreview;
+        settingsSaveTimer.Tick += (_, _) => FlushPendingSettingsSave();
+    }
+
+    public void Dispose()
+    {
+        FlushPendingSettingsSave();
+        settingsSaveTimer.Dispose();
+    }
+
+    private void ScheduleSettingsSave()
+    {
+        settingsSavePending = true;
+        settingsSaveTimer.Stop();
+        settingsSaveTimer.Start();
+    }
+
+    private void FlushPendingSettingsSave()
+    {
+        settingsSaveTimer.Stop();
+        if (!settingsSavePending)
+            return;
+        settingsSavePending = false;
+        SaveSettingsSafely();
     }
 
     /// <summary>折りたたみ状態の適用で表示を切り替えるプレビュー側コントロールを接続する。</summary>
@@ -499,7 +526,7 @@ internal sealed class AudioListSplitterController
             return;
 
         RecordFolderDistance(outerSplitter.SplitterDistance, outerSplitter.Width);
-        SaveSettingsSafely();
+        ScheduleSettingsSave();
     }
 
     private void OnPreviewSplitterMoved(object? sender, SplitterEventArgs e)
@@ -509,7 +536,7 @@ internal sealed class AudioListSplitterController
             return;
 
         RecordPreviewDistance(innerSplitter.SplitterDistance, innerSplitter.Width);
-        SaveSettingsSafely();
+        ScheduleSettingsSave();
     }
 
     /// <summary>

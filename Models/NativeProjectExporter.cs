@@ -5,6 +5,8 @@ namespace OtoShelf.Models;
 
 public static class NativeProjectExporter
 {
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
+
     public static void Export(OnsoProject project, string destinationPath)
     {
         ArgumentNullException.ThrowIfNull(project);
@@ -32,7 +34,7 @@ public static class NativeProjectExporter
             SongData = songs
         };
 
-        var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
+        var json = JsonSerializer.Serialize(payload, IndentedJsonOptions);
         ProjectFileStore.Save(fullDestination, json);
     }
 

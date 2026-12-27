@@ -152,6 +152,7 @@ public sealed class AudioListView : UserControl
             toolTip.Dispose();
             audioListContextMenu.Dispose();
             folderTree.Dispose();
+            splitters.Dispose();
             waveformThumbnailPen.Dispose();
             waveformThumbnailCenterPen.Dispose();
         }

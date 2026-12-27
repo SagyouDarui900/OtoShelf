@@ -79,6 +79,7 @@ public sealed class UiRegressionTests
                 var file = menu.Items.OfType<ToolStripMenuItem>().ElementAt(0);
                 Assert.Equal(
                     [
+                        "プロジェクト選択メニュー…(&P)",
                         "新しいキャラクター(&N)", "音源を追加…(&A)", "プロジェクトを開く…(&O)",
                         "最近使ったプロジェクト(&R)", "音素DB形式JSONをインポート…(&I)",
                         "プロジェクトを保存(&S)", "音素DB形式JSONで書き出し…(&E)", "選択範囲をWAV書き出し…(&W)"

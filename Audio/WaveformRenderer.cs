@@ -10,10 +10,8 @@ internal static class WaveformRenderer
     private static readonly Dictionary<(Color Color, float Width), Pen> PenCache = new();
     private static readonly System.Drawing.Drawing2D.GraphicsPath SharedPath = new();
     private static readonly object DrawLock = new();
-    private static PointF[]? upperBuffer;
-    private static PointF[]? lowerBuffer;
-    private static PointF[]? polygonBuffer;
-    private static int bufferWidth;
+    private static readonly Dictionary<int, (PointF[] Upper, PointF[] Lower, PointF[] Polygon)> BufferPool = new();
+    private const int MaximumPooledWidths = 8;
 
     private static SolidBrush GetBrush(Color color)
     {
@@ -101,17 +99,17 @@ internal static class WaveformRenderer
         endIndex = Math.Clamp(endIndex, startIndex + 1, peaks.Count);
         var sampleCount = endIndex - startIndex;
         var centerY = bounds.Top + bounds.Height / 2f;
-        if (bufferWidth != bounds.Width || upperBuffer is null || lowerBuffer is null || polygonBuffer is null)
+        if (!BufferPool.TryGetValue(bounds.Width, out var buffers))
         {
-            upperBuffer = new PointF[bounds.Width];
-            lowerBuffer = new PointF[bounds.Width];
-            polygonBuffer = new PointF[bounds.Width * 2];
-            bufferWidth = bounds.Width;
+            if (BufferPool.Count >= MaximumPooledWidths)
+                BufferPool.Clear();
+            buffers = (new PointF[bounds.Width], new PointF[bounds.Width], new PointF[bounds.Width * 2]);
+            BufferPool[bounds.Width] = buffers;
         }
 
-        var upperPoints = upperBuffer;
-        var lowerPoints = lowerBuffer;
-        var polygonPoints = polygonBuffer;
+        var upperPoints = buffers.Upper;
+        var lowerPoints = buffers.Lower;
+        var polygonPoints = buffers.Polygon;
 
         for (var x = 0; x < bounds.Width; x++)
         {
