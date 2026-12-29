@@ -14,6 +14,21 @@ OtoShelf の変更履歴です。形式は [Keep a Changelog](https://keepachang
 - `ProjectLauncherDialog` の履歴存在確認を背景スレッド実行へ移し、切断ネットワークドライブ等によるUI停止を防いだ。見つからない履歴項目を選択した際は、削除前に確認ダイアログを表示するようにした。
 - カスタムアイコン設定時に読み込み済み `Bitmap` を `MainNavigationController.SetCustomIcon` へ渡し、二重デコードを解消した。
 - アプリ終了時に `AudioListSplitterController` の保留中設定保存を破棄して `MainForm.SaveWindowState()` に統合し、`settings.json` の二重保存を解消した。
+- 画面切り替え（`MainNavigationController.ShowPage`）で `Refresh*` を可視切替とレイアウト再開の後に戻し、`BringToFront()` を外した。CI で `ShowPageToAudioCutRebuildsTimelineEvenWithoutDirtyFlag` が 30 秒 STA タイムアウトで失敗していた問題を解消した。
+- `PhonemeClipGenerator.DeleteClipIfManaged` と `PruneEmptyDirectories` にシンボリックリンク・ジャンクション（ReparsePoint）のチェックを追加した。
+- `WicImageLoader` で寸法検証を EXIF 回転より先に実行するようにした。
+- `AudioLibraryWatcherService` と `AudioThumbnailCache` の `CancellationTokenSource` の破棄責務を整理した。`AudioThumbnailCache` を `IDisposable` 化した。
+- プロジェクト保存時のライブモデル一時書き換えをやめ、保存専用 DTO（`ProjectSaveDto`）でシリアライズするようにした。保存される JSON は変わらない。
+- CA2213 警告 111 件を整理した（`.editorconfig` での方針明文化と `#pragma` 抑制）。
+- `AppLog` のカテゴリ名を定数化した。ログ出力の文字列は変わらない。
+- ビルドワークフローに TRX ログとハングダンプ（mini）の artifact 保存を追加し、`actions/checkout`・`actions/setup-dotnet`・`actions/upload-artifact` を Node.js 24 対応のメジャーバージョンへ更新した。リリースワークフローの版数フォールバックを `OtoShelf.csproj` の `<Version>` から取得するようにした。
+- 保存 JSON 全体を比較するテストで、セッション側と expected 側の `PhonemeEntry.Id` が異なるランダムな Guid になる欠陥を直した。
+
+### Changed
+
+- WAV 読み込みにサンプル数上限（`MaximumSamples` 256M サンプル、FLAC と共通）を追加した。256M フレームを超える WAV は読み込めなくなる（48kHz ステレオ換算で約 89 分）。
+- 外部プロジェクトのアイコン画像が UNC パスまたは相対パスでプロジェクト外へ脱出する場合、自動読み込みをせず、ステータスバーに再設定を促す表示を出すようにした。ユーザー自身が選んだ絶対パス（非 UNC）のアイコンは従来どおり表示される。
+- `BackgroundWork` の同時実行枠を、ユーザー操作直結の Interactive 枠 2 と背景処理の Background 枠 2 に分離した。合計の上限は 3 から 4 になる。サムネイル生成とフォルダースキャンは Background 枠で実行される。
 
 ## [v0.1.7] - 2026-12-28
 

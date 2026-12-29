@@ -228,7 +228,10 @@ public sealed class ProjectFileServiceTests
             var session = new ProjectSession();
             session.Project.Name = "icon-test";
             session.Project.IconImagePath = iconPath;
-            session.Project.Phonemes.Add(new PhonemeEntry { Label = "あ", Pronunciation = "あ" });
+            // PhonemeEntry.Id は既定でランダムな Guid のため、expected 側と
+            // 同じ Id を使わないと保存 JSON 全体の比較が必ず失敗する。
+            var phonemeId = Guid.NewGuid();
+            session.Project.Phonemes.Add(new PhonemeEntry { Id = phonemeId, Label = "あ", Pronunciation = "あ" });
 
             var path = Path.Combine(directory.FullName, "project.json");
             ProjectFileService.SaveProjectFile(session, path);
@@ -245,7 +248,7 @@ public sealed class ProjectFileServiceTests
                 Version = 2,
                 Name = "icon-test",
                 IconImagePath = "icon.png",
-                Phonemes = { new PhonemeEntry { Label = "あ", Pronunciation = "あ" } }
+                Phonemes = { new PhonemeEntry { Id = phonemeId, Label = "あ", Pronunciation = "あ" } }
             };
             var expectedJson = JsonSerializer.Serialize(expected, new JsonSerializerOptions { WriteIndented = true });
             Assert.Equal(expectedJson, File.ReadAllText(path));
