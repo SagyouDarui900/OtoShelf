@@ -125,7 +125,7 @@ internal static class UiControlHelpers
 
     public static void AddQuickLyricButton(Control parent, string text, Action action)
     {
-        var button = new Button { Text = text, AutoSize = true, Margin = new Padding(3, 0, 0, 0) };
+        var button = new Button { Text = text, AutoSize = true, Margin = new Padding(2, 0, 0, 0) };
         StyleButton(button);
         // 記号中心の小ボタンであるため横余白だけ狭める。最小高さは StyleButton と共通である。
         button.Padding = new Padding(6, 4, 6, 4);
@@ -135,7 +135,7 @@ internal static class UiControlHelpers
 
     public static void AddButton(Control parent, string text, Action action, bool primary = false)
     {
-        var button = new Button { Text = text, AutoSize = true };
+        var button = new Button { Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(2, 1, 2, 1) };
         StyleButton(button, primary);
         button.Click += (_, _) => action();
         parent.Controls.Add(button);
@@ -308,7 +308,18 @@ internal static class UiControlHelpers
 
     public static void AddLabeledControl(Control parent, string text, Control control)
     {
-        parent.Controls.Add(new Label { Text = text, AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
+        control.Margin = new Padding(2, 0, 4, 0);
+        control.Anchor = AnchorStyles.Left;
+        parent.Controls.Add(new Label
+        {
+            Text = text,
+            AutoSize = true,
+            ForeColor = UiTheme.TextMuted,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(4, 0, 0, 0),
+            Padding = Padding.Empty,
+            TextAlign = ContentAlignment.MiddleLeft
+        });
         parent.Controls.Add(control);
     }
 }

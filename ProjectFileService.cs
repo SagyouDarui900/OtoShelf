@@ -31,7 +31,40 @@ internal static class ProjectFileService
         project.Version = 2;
         if (string.IsNullOrWhiteSpace(project.Name))
             project.Name = Path.GetFileNameWithoutExtension(fullTargetPath);
-        var json = JsonSerializer.Serialize(project, IndentedJsonOptions);
+        var projectDirectory = Path.GetDirectoryName(fullTargetPath);
+        var originalIconPath = project.IconImagePath;
+        if (!string.IsNullOrWhiteSpace(originalIconPath) && !string.IsNullOrWhiteSpace(projectDirectory))
+            project.IconImagePath = ToRelativePathIfInside(originalIconPath, projectDirectory);
+
+        string json;
+        try
+        {
+            json = JsonSerializer.Serialize(project, IndentedJsonOptions);
+        }
+        finally
+        {
+            project.IconImagePath = originalIconPath;
+        }
         ProjectFileStore.Save(fullTargetPath, json);
+    }
+
+    private static string ToRelativePathIfInside(string path, string baseDirectory)
+    {
+        if (!Path.IsPathFullyQualified(path))
+            return path;
+
+        try
+        {
+            var fullPath = Path.GetFullPath(path);
+            var fullBase = Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDirectory)) + Path.DirectorySeparatorChar;
+            if (fullPath.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase))
+                return Path.GetRelativePath(baseDirectory, fullPath);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            // 相対化できない場合は元の絶対パスのまま保存する。
+        }
+
+        return path;
     }
 }

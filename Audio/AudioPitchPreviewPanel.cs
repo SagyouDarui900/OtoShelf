@@ -16,7 +16,7 @@ public sealed class AudioPitchPreviewPanel : Control
     private Pen gridPen = new(UiTheme.PitchGridLineColor);
     private SolidBrush labelBrush = new(UiTheme.PitchAxisLabelColor);
     private Pen wavePen = new(UiTheme.WaveformLineFaintColor);
-    private Pen pitchPen = new(UiTheme.PitchCurveColor, 2f);
+    private Pen pitchPen = CreatePitchPen();
     private SolidBrush playedBrush = new(UiTheme.PlayedOverlayColor);
     private Pen cursorPen = new(UiTheme.PlaybackCursorColor, 2f);
     private SolidBrush cursorBrush = new(UiTheme.PlaybackCursorColor);
@@ -34,7 +34,7 @@ public sealed class AudioPitchPreviewPanel : Control
         gridPen = new Pen(UiTheme.PitchGridLineColor);
         labelBrush = new SolidBrush(UiTheme.PitchAxisLabelColor);
         wavePen = new Pen(UiTheme.WaveformLineFaintColor);
-        pitchPen = new Pen(UiTheme.PitchCurveColor, 2f);
+        pitchPen = CreatePitchPen();
         playedBrush = new SolidBrush(UiTheme.PlayedOverlayColor);
         cursorPen = new Pen(UiTheme.PlaybackCursorColor, 2f);
         cursorBrush = new SolidBrush(UiTheme.PlaybackCursorColor);
@@ -42,6 +42,13 @@ public sealed class AudioPitchPreviewPanel : Control
         pitchLegendBrush = new SolidBrush(UiTheme.PitchCurveColor);
         emptyBrush = new SolidBrush(UiTheme.PitchEmptyTextColor);
     }
+
+    private static Pen CreatePitchPen() => new(UiTheme.PitchCurveColor, 2f)
+    {
+        StartCap = System.Drawing.Drawing2D.LineCap.Round,
+        EndCap = System.Drawing.Drawing2D.LineCap.Round,
+        LineJoin = System.Drawing.Drawing2D.LineJoin.Round
+    };
 
     private void DisposeThemeBrushes()
     {
@@ -356,6 +363,7 @@ public sealed class AudioPitchPreviewPanel : Control
             e.Graphics.DrawLine(gridPen, plot.Left, gridYs[i], plot.Right, gridYs[i]);
             e.Graphics.DrawString(gridLabels[i], Font, labelBrush, 4, gridYs[i] - Font.Height / 2f);
         }
+        e.Graphics.DrawRectangle(gridPen, plot);
 
         DrawWaveform(e.Graphics, plot);
         DrawPitchContour(e.Graphics);
@@ -389,8 +397,17 @@ public sealed class AudioPitchPreviewPanel : Control
 
     private void DrawPitchContour(Graphics graphics)
     {
-        foreach (var segment in pitchSegments)
-            graphics.DrawLine(pitchPen, segment.From, segment.To);
+        var previousMode = graphics.SmoothingMode;
+        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        try
+        {
+            foreach (var segment in pitchSegments)
+                graphics.DrawLine(pitchPen, segment.From, segment.To);
+        }
+        finally
+        {
+            graphics.SmoothingMode = previousMode;
+        }
     }
 
     private void DrawPlaybackSeekOverlay(Graphics graphics, Rectangle plot)

@@ -41,10 +41,10 @@ internal static class UiTheme
     /// <summary>フォーカス時の枠色。通常の枠色より明るく（または鮮やかに）し、対比を強める。</summary>
     public static Color FocusBorderColor { get; private set; } = Color.FromArgb(150, 200, 255);
 
-    public static Color GridBackground { get; private set; } = Color.FromArgb(16, 18, 34);
-    public static Color GridAlternateRow { get; private set; } = Color.FromArgb(22, 24, 42);
-    public static Color GridHeaderBackground { get; private set; } = Color.FromArgb(40, 42, 58);
-    public static Color GridLine { get; private set; } = Color.FromArgb(54, 57, 78);
+    public static Color GridBackground { get; private set; } = Color.FromArgb(24, 26, 36);
+    public static Color GridAlternateRow { get; private set; } = Color.FromArgb(32, 35, 48);
+    public static Color GridHeaderBackground { get; private set; } = Color.FromArgb(44, 47, 62);
+    public static Color GridLine { get; private set; } = Color.FromArgb(52, 56, 72);
     public static Color SelectionBackground { get; private set; } = Color.FromArgb(58, 78, 120);
 
     /// <summary>フォーカスを失ったコントロールの選択背景色。操作対象でないことを色で示す。</summary>
@@ -157,10 +157,10 @@ internal static class UiTheme
         NavAccentColor = PrimaryButtonBorder;
         FocusBorderColor = Color.FromArgb(150, 200, 255);
 
-        GridBackground = Color.FromArgb(16, 18, 34);
-        GridAlternateRow = Color.FromArgb(22, 24, 42);
-        GridHeaderBackground = Color.FromArgb(40, 42, 58);
-        GridLine = Color.FromArgb(54, 57, 78);
+        GridBackground = Color.FromArgb(24, 26, 36);
+        GridAlternateRow = Color.FromArgb(32, 35, 48);
+        GridHeaderBackground = Color.FromArgb(44, 47, 62);
+        GridLine = Color.FromArgb(52, 56, 72);
         SelectionBackground = Color.FromArgb(58, 78, 120);
         InactiveSelectionBackground = Color.FromArgb(46, 48, 66);
 
@@ -246,14 +246,14 @@ internal static class UiTheme
         NavAccentColor = Color.FromArgb(255, 140, 0);
         FocusBorderColor = Color.FromArgb(255, 128, 0);
 
-        GridBackground = Color.FromArgb(255, 255, 255);
-        GridAlternateRow = Color.FromArgb(250, 247, 242);
-        GridHeaderBackground = Color.FromArgb(242, 238, 232);
-        GridLine = Color.FromArgb(222, 216, 206);
+        GridBackground = Color.FromArgb(252, 250, 246);
+        GridAlternateRow = Color.FromArgb(244, 239, 231);
+        GridHeaderBackground = Color.FromArgb(236, 229, 218);
+        GridLine = Color.FromArgb(216, 208, 196);
         SelectionBackground = Color.FromArgb(255, 222, 173);
         InactiveSelectionBackground = Color.FromArgb(236, 231, 223);
 
-        TextPrimary = Color.FromArgb(26, 23, 20);
+        TextPrimary = Color.FromArgb(34, 30, 26);
         TextMuted = Color.FromArgb(106, 98, 90);
 
         WaveformLineColor = Color.FromArgb(255, 140, 0);

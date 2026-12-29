@@ -115,7 +115,48 @@ public static class PitchEstimator
                 points.Add(new PitchPoint((frameStart + frameLength / 2d) / pitchSampleRate, frequency.Value));
         }
 
-        return points;
+        return SmoothContourOutliers(points);
+    }
+
+    /// <summary>
+    /// 隣接フレーム（150ms以内）が連続している区間で、孤立した1フレームの
+    /// オクターブ跳び・ノイズを3点中央値フィルタで抑止する。
+    /// 無声区間をまたぐ点や先頭・末尾の点はそのまま保持する。
+    /// </summary>
+    internal static IReadOnlyList<PitchPoint> SmoothContourOutliers(IReadOnlyList<PitchPoint> rawPoints)
+    {
+        if (rawPoints.Count < 3)
+            return rawPoints;
+
+        const double maxNeighborGapSeconds = 0.15;
+        var smoothed = new List<PitchPoint>(rawPoints.Count) { rawPoints[0] };
+        for (var i = 1; i < rawPoints.Count - 1; i++)
+        {
+            var prev = rawPoints[i - 1];
+            var current = rawPoints[i];
+            var next = rawPoints[i + 1];
+            if (current.TimeSeconds - prev.TimeSeconds <= maxNeighborGapSeconds
+                && next.TimeSeconds - current.TimeSeconds <= maxNeighborGapSeconds)
+            {
+                var medianHz = MedianOfThree(prev.FrequencyHz, current.FrequencyHz, next.FrequencyHz);
+                smoothed.Add(current with { FrequencyHz = medianHz });
+            }
+            else
+            {
+                smoothed.Add(current);
+            }
+        }
+
+        smoothed.Add(rawPoints[^1]);
+        return smoothed;
+    }
+
+    private static double MedianOfThree(double a, double b, double c)
+    {
+        if (a > b) (a, b) = (b, a);
+        if (b > c) (b, c) = (c, b);
+        if (a > b) (a, b) = (b, a);
+        return b;
     }
 
     private static double? Median(List<double> estimates)

@@ -92,6 +92,13 @@ public sealed class UiRegressionTests
                 Assert.Equal("Alt+F4", Find(file, "終了(&X)").ShortcutKeyDisplayString);
                 Assert.Equal(2, file.DropDownItems.OfType<ToolStripSeparator>().Count());
 
+                // 「最近使ったプロジェクト」を複数回作り直しても列挙変更例外が出ない。
+                var mainMenuField = typeof(MainForm).GetField("mainMenu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                Assert.NotNull(mainMenuField);
+                var builder = Assert.IsType<MainMenuBuilder>(mainMenuField!.GetValue(form));
+                builder.RebuildRecentProjectsMenu();
+                builder.RebuildRecentProjectsMenu();
+
                 var edit = menu.Items.OfType<ToolStripMenuItem>().ElementAt(1);
                 Assert.Equal(
                     ["元に戻す(&U)", "やり直し(&R)", "選択音素を更新(&E)", "選択音素を削除(&D)"],

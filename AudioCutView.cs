@@ -102,7 +102,7 @@ public sealed class AudioCutView : UserControl
     {
         var fontSize = Font.Size;
         if (lyricHeaderPanel is not null)
-            lyricHeaderPanel.Height = UiTheme.ScaleDimension(34, fontSize);
+            lyricHeaderPanel.MinimumSize = new Size(0, UiTheme.ScaleDimension(36, fontSize));
         audioFileLabel.Height = UiTheme.ScaleDimension(28, fontSize);
         audioFileLabel.Width = UiTheme.ScaleDimension(148, fontSize);
         // 入力欄幅もUIフォントサイズへ連動させる（基準値はフォント9pt時の従来値）。
@@ -127,9 +127,13 @@ public sealed class AudioCutView : UserControl
     private void ApplyZoomButtonSizes()
     {
         var width = UiTheme.ScaleDimension(28, Font.Size);
-        var height = UiTheme.ScaleDimension(23, Font.Size);
+        var height = UiTheme.ScaleDimension(24, Font.Size);
         foreach (var button in new[] { rowZoomOutButton, rowZoomInButton, amplitudeZoomOutButton, amplitudeZoomInButton })
         {
+            button.Padding = Padding.Empty;
+            button.TextAlign = ContentAlignment.MiddleCenter;
+            button.Anchor = AnchorStyles.Left;
+            button.Margin = new Padding(2, 0, 2, 0);
             button.MinimumSize = new Size(width, height);
             button.Size = new Size(width, height);
         }
@@ -148,7 +152,7 @@ public sealed class AudioCutView : UserControl
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
             BackColor = UiTheme.SurfacePanel,
-            Padding = new Padding(6, 4, 4, 3)
+            Padding = new Padding(4, 2, 4, 2)
         };
         UiControlHelpers.StyleInput(audioSourceSelector);
         audioSourceSelector.SelectedIndexChanged += (_, _) => SelectAudioSource();
@@ -163,20 +167,41 @@ public sealed class AudioCutView : UserControl
         rowZoomInButton.Click += (_, _) => waveform.ZoomIn();
         amplitudeZoomOutButton.Click += (_, _) => waveform.ZoomAmplitudeOut();
         amplitudeZoomInButton.Click += (_, _) => waveform.ZoomAmplitudeIn();
+        audioSourceSelector.Anchor = AnchorStyles.Left;
+        audioSourceSelector.Margin = new Padding(2, 0, 4, 0);
+        audioFileLabel.Anchor = AnchorStyles.Left;
+        audioFileLabel.Margin = new Padding(2, 0, 6, 0);
+        lyricProgress.Anchor = AnchorStyles.Left;
+        lyricProgress.Margin = new Padding(2, 0, 8, 0);
+        lyricProgress.Padding = Padding.Empty;
+        rowDurationLabel.Anchor = AnchorStyles.Left;
+        rowDurationLabel.Margin = new Padding(2, 0, 2, 0);
+        rowDurationLabel.Padding = Padding.Empty;
+        amplitudeLabel.Anchor = AnchorStyles.Left;
+        amplitudeLabel.Margin = new Padding(2, 0, 2, 0);
+        amplitudeLabel.Padding = Padding.Empty;
         header.Controls.Add(audioSourceSelector);
         header.Controls.Add(audioFileLabel);
         header.Controls.Add(lyricProgress);
-        header.Controls.Add(new Label { Text = "横ズーム", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(10, 6, 2, 0) });
+        header.Controls.Add(new Label { Text = "横ズーム", AutoSize = true, ForeColor = UiTheme.TextMuted, Anchor = AnchorStyles.Left, Margin = new Padding(6, 0, 2, 0), Padding = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft });
         header.Controls.Add(rowZoomOutButton);
         header.Controls.Add(rowDurationLabel);
         header.Controls.Add(rowZoomInButton);
-        header.Controls.Add(new Label { Text = "振幅", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(10, 6, 2, 0) });
+        header.Controls.Add(new Label { Text = "振幅", AutoSize = true, ForeColor = UiTheme.TextMuted, Anchor = AnchorStyles.Left, Margin = new Padding(8, 0, 2, 0), Padding = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft });
         header.Controls.Add(amplitudeZoomOutButton);
         header.Controls.Add(amplitudeLabel);
         header.Controls.Add(amplitudeZoomInButton);
 
-        var lyricPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.SurfacePanel, Padding = new Padding(6, 3, 6, 3) };
-        var lyricHeader = new Panel { Dock = DockStyle.Top, Height = UiTheme.ScaleDimension(34, Font.Size), BackColor = UiTheme.SurfacePanel };
+        var lyricPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.SurfacePanel, Padding = new Padding(4, 2, 4, 2) };
+        var lyricHeader = new Panel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(0, UiTheme.ScaleDimension(36, Font.Size)),
+            Padding = new Padding(0, 0, 0, 4),
+            BackColor = UiTheme.SurfacePanel
+        };
         lyricHeaderPanel = lyricHeader;
         lyricHeader.Controls.Add(new Label
         {
@@ -189,9 +214,10 @@ public sealed class AudioCutView : UserControl
         {
             Dock = DockStyle.Right,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = false,
             BackColor = UiTheme.SurfacePanel,
-            Padding = Padding.Empty
+            Padding = new Padding(0, 2, 0, 2)
         };
         UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "+ 息", OnQuickBreathClicked);
         UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "→ わ", () => ApplyQuickLyricReplacement("わ"));
@@ -218,7 +244,8 @@ public sealed class AudioCutView : UserControl
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
             BackColor = UiTheme.SurfacePanel,
-            Padding = new Padding(4, 3, 4, 3)
+            Padding = new Padding(2, 2, 2, 2),
+            Margin = Padding.Empty
         };
         UiControlHelpers.AddButton(cutToolbar, "再生 (Space)", () => PlayRequested?.Invoke());
         UiControlHelpers.AddButton(cutToolbar, "登録 (Shift)", AddPhoneme, primary: true);
@@ -305,7 +332,9 @@ public sealed class AudioCutView : UserControl
 
         applyCutSplitterLayout = ApplyCutSplitterLayout;
         cutSplitContainer.SizeChanged += (_, _) => ApplyCutSplitterLayout();
+        cutSplitContainer.HandleCreated += (_, _) => UiControlHelpers.PostToUi(cutSplitContainer, ApplyCutSplitterLayout);
         cutToolbar.SizeChanged += (_, _) => ApplyCutSplitterLayout();
+        lyricHeader.SizeChanged += (_, _) => ApplyCutSplitterLayout();
         cutSplitContainer.SplitterMoved += (_, _) =>
         {
             if (!splitterInitialized || suppressSplitterMoved)

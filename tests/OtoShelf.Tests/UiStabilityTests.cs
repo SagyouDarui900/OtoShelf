@@ -285,9 +285,15 @@ public sealed class UiStabilityTests
                 var tabbable = TabbableInOrder(host).ToList();
                 int IndexOf(string accessibleName) =>
                     tabbable.FindIndex(control => control.AccessibleName == accessibleName);
-                Assert.True(IndexOf("ファイル名で絞り込み") >= 0);
-                Assert.True(IndexOf("ファイル名で絞り込み") < IndexOf("フリー検索"));
+                Assert.True(IndexOf("フリー検索") >= 0);
                 Assert.True(IndexOf("フリー検索") < IndexOf("音素一覧"));
+
+                // 詳細条件を開くと、詳細絞り込み欄がフリー検索と音素一覧の間のタブ順になる。
+                Descendants(host).OfType<Button>().Single(button => button.Text == "詳細条件 ▾").PerformClick();
+                tabbable = TabbableInOrder(host).ToList();
+                Assert.True(IndexOf("ファイル名で絞り込み") >= 0);
+                Assert.True(IndexOf("フリー検索") < IndexOf("ファイル名で絞り込み"));
+                Assert.True(IndexOf("ファイル名で絞り込み") < IndexOf("音素一覧"));
 
                 foreach (var button in Descendants(host).OfType<Button>())
                     Assert.False(string.IsNullOrWhiteSpace(button.AccessibleName), $"button '{button.Text}' has no AccessibleName");

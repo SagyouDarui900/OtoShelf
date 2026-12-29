@@ -57,23 +57,23 @@ public sealed class LyricTableDisplayTests
             var sortPitchColumn = Column(grid, "音程(ソート用)");
             var favoriteColumn = Column(grid, "お気に入り");
 
-            // フォント9pt相当では基準幅（150 / 98 / 72）。
+            // フォント9pt相当では基準幅（150 / 112 / 84）。
             Assert.Equal(150, fileNameColumn.Width);
-            Assert.Equal(98, sortPitchColumn.Width);
-            Assert.Equal(72, favoriteColumn.Width);
+            Assert.Equal(112, sortPitchColumn.Width);
+            Assert.Equal(84, favoriteColumn.Width);
 
-            // フォント14pt: 150*14/9 = 233.33 → 233、98*14/9 = 152.44 → 152、72*14/9 = 112。
+            // フォント14pt: 150*14/9 = 233.33 → 233、112*14/9 = 174.22 → 174、84*14/9 = 130.67 → 131。
             setup.View.Font = new Font(setup.View.Font.FontFamily, 14f);
             Assert.Equal(233, fileNameColumn.Width);
-            Assert.Equal(152, sortPitchColumn.Width);
-            Assert.Equal(112, favoriteColumn.Width);
+            Assert.Equal(174, sortPitchColumn.Width);
+            Assert.Equal(131, favoriteColumn.Width);
 
             // 手で変えた列幅はフォント変更で上書きされない。
             fileNameColumn.Width = 300;
             setup.View.Font = new Font(setup.View.Font.FontFamily, 9f);
             Assert.Equal(300, fileNameColumn.Width);
-            Assert.Equal(98, sortPitchColumn.Width);
-            Assert.Equal(72, favoriteColumn.Width);
+            Assert.Equal(112, sortPitchColumn.Width);
+            Assert.Equal(84, favoriteColumn.Width);
             host.Hide();
         });
     }

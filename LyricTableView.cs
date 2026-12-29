@@ -62,10 +62,33 @@ public sealed class LyricTableView : UserControl
             ColumnCount = 1,
             RowCount = 2,
             BackColor = UiTheme.SurfacePanel,
-            Padding = new Padding(6, 4, 6, 4)
+            Padding = new Padding(4, 2, 4, 2)
         };
-        var filterRow1 = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = UiTheme.SurfacePanel };
-        var filterRow2 = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = UiTheme.SurfacePanel };
+        var primaryFilterRow = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 3,
+            RowCount = 1,
+            BackColor = UiTheme.SurfacePanel,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        primaryFilterRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        primaryFilterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        primaryFilterRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        primaryFilterRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var primaryActions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            WrapContents = false,
+            BackColor = UiTheme.SurfacePanel,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        var advancedFilterRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = UiTheme.SurfacePanel, Margin = Padding.Empty, Visible = false };
         UiControlHelpers.StyleInput(fileNameSearch);
         UiControlHelpers.StyleInput(vowelSearch);
         UiControlHelpers.StyleInput(consonantSearch);
@@ -100,42 +123,53 @@ public sealed class LyricTableView : UserControl
                 AppLog.Write("settings", ex, "行選択試聴設定を保存できませんでした");
             }
         };
-        filterRow1.Controls.Add(new Label { Text = "ファイル名", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(2, 7, 0, 0) });
-        filterRow1.Controls.Add(fileNameSearch);
-        filterRow1.Controls.Add(new Label { Text = "母音", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
-        filterRow1.Controls.Add(vowelSearch);
-        filterRow1.Controls.Add(new Label { Text = "子音", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
-        filterRow1.Controls.Add(consonantSearch);
-        filterRow1.Controls.Add(new Label { Text = "前の母音", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
-        filterRow1.Controls.Add(prevVowelSearch);
-        filterRow1.Controls.Add(new Label { Text = "次の子音", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
-        filterRow1.Controls.Add(nextConsonantSearch);
-        filterRow1.Controls.Add(new Label { Text = "属性", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) });
-        filterRow1.Controls.Add(phoneticAttributeBox);
-        filterRow1.Controls.Add(exactBox);
-        filterRow1.Controls.Add(autoPlayTableBox);
+        searchBox.Dock = DockStyle.Fill;
+        searchBox.Margin = new Padding(4, 3, 4, 2);
+        primaryFilterRow.Controls.Add(new Label { Text = "検索 (|| でOR)", AutoSize = true, ForeColor = UiTheme.TextMuted, Anchor = AnchorStyles.Left, Margin = new Padding(2, 0, 2, 0) }, 0, 0);
+        primaryFilterRow.Controls.Add(searchBox, 1, 0);
+        UiControlHelpers.AddButton(primaryActions, "検索", () => RequestFilterImmediate(true), primary: true);
+        UiControlHelpers.AddButton(primaryActions, "クリア", ClearFilters);
+        UiControlHelpers.AddButton(primaryActions, "現在モーラ候補", ShowMoraCandidates);
+        UiControlHelpers.AddButton(primaryActions, "選択候補を割当", UseSelectedCandidate);
+        var toggleAdvancedButton = new Button { Text = "詳細条件 ▾", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
+        UiControlHelpers.StyleButton(toggleAdvancedButton);
+        toggleAdvancedButton.Click += (_, _) =>
+        {
+            advancedFilterRow.Visible = !advancedFilterRow.Visible;
+            toggleAdvancedButton.Text = advancedFilterRow.Visible ? "詳細条件 ▴" : "詳細条件 ▾";
+        };
+        primaryActions.Controls.Add(toggleAdvancedButton);
+        primaryFilterRow.Controls.Add(primaryActions, 2, 0);
 
-        filterRow2.Controls.Add(new Label { Text = "フリー検索 (|| でOR)", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(2, 7, 0, 0) });
-        filterRow2.Controls.Add(searchBox);
-        UiControlHelpers.AddButton(filterRow2, "検索", () => RequestFilterImmediate(true), primary: true);
-        UiControlHelpers.AddButton(filterRow2, "クリア", ClearFilters);
-        UiControlHelpers.AddButton(filterRow2, "現在モーラ候補", ShowMoraCandidates);
-        UiControlHelpers.AddButton(filterRow2, "選択候補を割当", UseSelectedCandidate);
-        UiControlHelpers.AddButton(filterRow2, "候補解除", ClearCandidateFilter);
-        var targetPitchLabel = new Label { Text = "目標ピッチ", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(6, 7, 0, 0) };
-        filterRow2.Controls.Add(targetPitchLabel);
+        advancedFilterRow.Controls.Add(new Label { Text = "ファイル名", AutoSize = true, ForeColor = UiTheme.TextMuted, Margin = Padding.Empty, Padding = new Padding(2, 5, 0, 0) });
+        advancedFilterRow.Controls.Add(fileNameSearch);
+        advancedFilterRow.Controls.Add(new Label { Text = "母音", AutoSize = true, ForeColor = UiTheme.TextMuted, Margin = Padding.Empty, Padding = new Padding(4, 5, 0, 0) });
+        advancedFilterRow.Controls.Add(vowelSearch);
+        advancedFilterRow.Controls.Add(new Label { Text = "子音", AutoSize = true, ForeColor = UiTheme.TextMuted, Margin = Padding.Empty, Padding = new Padding(4, 5, 0, 0) });
+        advancedFilterRow.Controls.Add(consonantSearch);
+        advancedFilterRow.Controls.Add(new Label { Text = "前母音", AutoSize = true, ForeColor = UiTheme.TextMuted, Margin = Padding.Empty, Padding = new Padding(4, 5, 0, 0) });
+        advancedFilterRow.Controls.Add(prevVowelSearch);
+        advancedFilterRow.Controls.Add(new Label { Text = "次子音", AutoSize = true, ForeColor = UiTheme.TextMuted, Margin = Padding.Empty, Padding = new Padding(4, 5, 0, 0) });
+        advancedFilterRow.Controls.Add(nextConsonantSearch);
+        advancedFilterRow.Controls.Add(new Label { Text = "属性", AutoSize = true, ForeColor = UiTheme.TextMuted, Margin = Padding.Empty, Padding = new Padding(4, 5, 0, 0) });
+        advancedFilterRow.Controls.Add(phoneticAttributeBox);
+        advancedFilterRow.Controls.Add(exactBox);
+        advancedFilterRow.Controls.Add(autoPlayTableBox);
+        UiControlHelpers.AddButton(advancedFilterRow, "候補解除", ClearCandidateFilter);
+        var targetPitchLabel = new Label { Text = "目標ピッチ", AutoSize = true, ForeColor = UiTheme.TextMuted, Margin = Padding.Empty, Padding = new Padding(4, 5, 0, 0) };
+        advancedFilterRow.Controls.Add(targetPitchLabel);
         UiControlHelpers.StyleInput(targetPitchBox);
         const string targetPitchHint = "現在モーラを歌わせたい音程（MIDIノート番号36〜84）。設定すると、目標に近い音程の音素が候補の上位に置かれます。原曲のピッチや耳コピMIDIの音程と見比べて設定してください。";
         targetPitchToolTip.SetToolTip(targetPitchLabel, targetPitchHint);
         targetPitchToolTip.SetToolTip(targetPitchBox, targetPitchHint);
         targetPitchBox.ValueChanged += (_, _) => UpdateTargetPitchNoteLabel();
-        filterRow2.Controls.Add(targetPitchBox);
-        filterRow2.Controls.Add(targetPitchNoteLabel);
-        UiControlHelpers.AddButton(filterRow2, "ピッチ設定", ApplyTargetPitch);
-        UiControlHelpers.AddButton(filterRow2, "ピッチ解除", ClearTargetPitch);
-        UiControlHelpers.AddButton(filterRow2, "英語の読み", OpenEnglishReadingDialog);
-        filter.Controls.Add(filterRow1, 0, 0);
-        filter.Controls.Add(filterRow2, 0, 1);
+        advancedFilterRow.Controls.Add(targetPitchBox);
+        advancedFilterRow.Controls.Add(targetPitchNoteLabel);
+        UiControlHelpers.AddButton(advancedFilterRow, "ピッチ設定", ApplyTargetPitch);
+        UiControlHelpers.AddButton(advancedFilterRow, "ピッチ解除", ClearTargetPitch);
+        UiControlHelpers.AddButton(advancedFilterRow, "英語の読み", OpenEnglishReadingDialog);
+        filter.Controls.Add(primaryFilterRow, 0, 0);
+        filter.Controls.Add(advancedFilterRow, 0, 1);
 
         searchBox.TextChanged += (_, _) => RequestFilterDebounced();
         fileNameSearch.TextChanged += (_, _) => RequestFilterDebounced();
@@ -149,22 +183,30 @@ public sealed class LyricTableView : UserControl
         grid.ReadOnly = false;
         grid.EditMode = DataGridViewEditMode.EditOnEnter;
         grid.BorderStyle = BorderStyle.None;
+        grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
         grid.BackgroundColor = UiTheme.GridBackground;
         grid.ForeColor = UiTheme.TextPrimary;
         grid.DefaultCellStyle.BackColor = UiTheme.GridBackground;
         grid.DefaultCellStyle.ForeColor = UiTheme.TextPrimary;
+        grid.DefaultCellStyle.Padding = new Padding(4, 2, 4, 2);
         grid.DefaultCellStyle.SelectionBackColor = UiTheme.SelectionBackground;
         grid.DefaultCellStyle.SelectionForeColor = UiTheme.TextPrimary;
         grid.AlternatingRowsDefaultCellStyle.BackColor = UiTheme.GridAlternateRow;
         grid.AlternatingRowsDefaultCellStyle.ForeColor = UiTheme.TextPrimary;
+        grid.AlternatingRowsDefaultCellStyle.SelectionBackColor = UiTheme.SelectionBackground;
+        grid.AlternatingRowsDefaultCellStyle.SelectionForeColor = UiTheme.TextPrimary;
         grid.GridColor = UiTheme.GridLine;
         grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+        grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+        grid.ColumnHeadersHeight = Math.Max(28, Font.Height + 13);
         grid.ColumnHeadersDefaultCellStyle.BackColor = UiTheme.GridHeaderBackground;
         grid.ColumnHeadersDefaultCellStyle.ForeColor = UiTheme.TextPrimary;
+        grid.ColumnHeadersDefaultCellStyle.Padding = new Padding(4, 2, 4, 2);
         // 狭い列でヘッダー文字が折り返さないようにする。
         grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
         grid.EnableHeadersVisualStyles = false;
         grid.CellFormatting += OnGridCellFormatting;
+        grid.CellPainting += OnGridCellPainting;
         grid.CellToolTipTextNeeded += OnGridCellToolTipTextNeeded;
         grid.EditingControlShowing += OnGridEditingControlShowing;
         grid.ColumnWidthChanged += OnGridColumnWidthChanged;
@@ -200,7 +242,7 @@ public sealed class LyricTableView : UserControl
         UiControlHelpers.EnableDoubleBuffering(grid);
         Controls.Add(grid);
         Controls.Add(filter);
-        ApplyTabOrderAndAccessibleNames(filter, filterRow1, filterRow2);
+        ApplyTabOrderAndAccessibleNames(filter, primaryFilterRow, primaryActions, advancedFilterRow);
     }
 
     /// <summary>
@@ -209,13 +251,16 @@ public sealed class LyricTableView : UserControl
     /// </summary>
     private void ApplyTabOrderAndAccessibleNames(
         TableLayoutPanel filter,
-        FlowLayoutPanel filterRow1,
+        TableLayoutPanel filterRow1,
+        FlowLayoutPanel primaryActions,
         FlowLayoutPanel filterRow2)
     {
         filter.TabIndex = 0;
         grid.TabIndex = 1;
         filterRow1.TabIndex = 0;
         filterRow2.TabIndex = 1;
+        searchBox.TabIndex = 0;
+        primaryActions.TabIndex = 1;
 
         fileNameSearch.TabIndex = 0;
         vowelSearch.TabIndex = 1;
@@ -237,6 +282,14 @@ public sealed class LyricTableView : UserControl
         searchBox.AccessibleName = "フリー検索";
         targetPitchBox.AccessibleName = "目標ピッチ（MIDIノート番号）";
         grid.AccessibleName = "音素一覧";
+
+        var actionTabIndex = 0;
+        foreach (Control control in primaryActions.Controls)
+        {
+            control.TabIndex = actionTabIndex++;
+            if (control is Button button)
+                button.AccessibleName = button.Text;
+        }
 
         var row2TabIndex = 0;
         foreach (Control control in filterRow2.Controls)
@@ -342,27 +395,27 @@ public sealed class LyricTableView : UserControl
 
     private readonly PreviewDataGridView grid = new() { Dock = DockStyle.Fill, AutoGenerateColumns = false, ReadOnly = true, AllowUserToAddRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None, RowHeadersVisible = false, AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None };
 
-    private readonly TextBox searchBox = new() { Width = 260 };
+    private readonly TextBox searchBox = new() { Width = 200 };
 
-    private readonly TextBox fileNameSearch = new() { Width = 140 };
+    private readonly TextBox fileNameSearch = new() { Width = 110 };
 
-    private readonly TextBox vowelSearch = new() { Width = 72 };
+    private readonly TextBox vowelSearch = new() { Width = 56 };
 
-    private readonly TextBox consonantSearch = new() { Width = 72 };
+    private readonly TextBox consonantSearch = new() { Width = 56 };
 
-    private readonly TextBox prevVowelSearch = new() { Width = 72 };
+    private readonly TextBox prevVowelSearch = new() { Width = 56 };
 
-    private readonly TextBox nextConsonantSearch = new() { Width = 72 };
+    private readonly TextBox nextConsonantSearch = new() { Width = 56 };
 
     private readonly CheckBox autoPlayTableBox = new() { Text = "行選択で試聴", AutoSize = true };
 
-    private readonly ComboBox phoneticAttributeBox = new() { Width = 122, DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox phoneticAttributeBox = new() { Width = 114, DropDownStyle = ComboBoxStyle.DropDownList };
 
     private readonly CheckBox exactBox = new() { Text = "完全一致", AutoSize = true };
 
-    private readonly NumericUpDown targetPitchBox = new() { Minimum = 36, Maximum = 84, Value = 69, Increment = 1, Width = 64 };
+    private readonly NumericUpDown targetPitchBox = new() { Minimum = 36, Maximum = 84, Value = 69, Increment = 1, Width = 58 };
 
-    private readonly Label targetPitchNoteLabel = new() { Text = "未設定", AutoSize = true, ForeColor = UiTheme.TextMuted, Padding = new Padding(2, 7, 0, 0) };
+    private readonly Label targetPitchNoteLabel = new() { Text = "未設定", AutoSize = true, ForeColor = UiTheme.TextMuted, Margin = Padding.Empty, Padding = new Padding(2, 5, 0, 0) };
 
     private int targetPitchShownPosition = -1;
 
@@ -421,8 +474,8 @@ public sealed class LyricTableView : UserControl
         }
     }
 
-    /// <summary>行高さをフォント高さから算出する。既定フォント（高さ15）では従来の46になる。</summary>
-    internal static int ComputeGridRowHeight(int fontHeight) => Math.Max(30, fontHeight + 31);
+    /// <summary>行高さをフォント高さから算出する。既定フォント（高さ15）では見やすい28pxになる。</summary>
+    internal static int ComputeGridRowHeight(int fontHeight) => Math.Max(26, fontHeight + 13);
 
     internal const int MinScaledColumnWidth = UiTheme.MinScaledColumnWidth;
 
@@ -434,21 +487,22 @@ public sealed class LyricTableView : UserControl
     {
         base.OnFontChanged(e);
         grid.RowTemplate.Height = ComputeGridRowHeight(Font.Height);
+        grid.ColumnHeadersHeight = Math.Max(28, Font.Height + 13);
         ApplyColumnWidths(Font.Size);
         ApplyInputWidths(Font.Size);
     }
 
-    /// <summary>検索・目標ピッチ入力欄の幅をUIフォントサイズへ連動させる（基準値はフォント9pt時の従来値）。</summary>
+    /// <summary>検索・目標ピッチ入力欄の幅をUIフォントサイズへ連動させる。</summary>
     private void ApplyInputWidths(double fontSize)
     {
-        searchBox.Width = UiTheme.ScaleDimension(260, fontSize);
-        fileNameSearch.Width = UiTheme.ScaleDimension(140, fontSize);
-        vowelSearch.Width = UiTheme.ScaleDimension(72, fontSize);
-        consonantSearch.Width = UiTheme.ScaleDimension(72, fontSize);
-        prevVowelSearch.Width = UiTheme.ScaleDimension(72, fontSize);
-        nextConsonantSearch.Width = UiTheme.ScaleDimension(72, fontSize);
-        phoneticAttributeBox.Width = UiTheme.ScaleDimension(122, fontSize);
-        targetPitchBox.Width = UiTheme.ScaleDimension(64, fontSize);
+        searchBox.Width = UiTheme.ScaleDimension(200, fontSize);
+        fileNameSearch.Width = UiTheme.ScaleDimension(110, fontSize);
+        vowelSearch.Width = UiTheme.ScaleDimension(56, fontSize);
+        consonantSearch.Width = UiTheme.ScaleDimension(56, fontSize);
+        prevVowelSearch.Width = UiTheme.ScaleDimension(56, fontSize);
+        nextConsonantSearch.Width = UiTheme.ScaleDimension(56, fontSize);
+        phoneticAttributeBox.Width = UiTheme.ScaleDimension(114, fontSize);
+        targetPitchBox.Width = UiTheme.ScaleDimension(58, fontSize);
     }
 
     private void ApplyColumnWidths(double fontSize)
@@ -481,15 +535,15 @@ public sealed class LyricTableView : UserControl
     {
         grid.RowTemplate.Height = ComputeGridRowHeight(Font.Height);
         AddColumn("ファイル名", nameof(PhonemeEntry.FileName), 150, sortKey: "FileName");
-        AddColumn("番号", string.Empty, 54, sortKey: "SequenceNumber");
-        AddColumn("音程", string.Empty, 56, sortKey: "PitchName");
+        AddColumn("番号", string.Empty, 58, sortKey: "SequenceNumber", alignment: DataGridViewContentAlignment.MiddleCenter);
+        AddColumn("音程", string.Empty, 56, sortKey: "PitchName", alignment: DataGridViewContentAlignment.MiddleCenter);
         AddColumn("発音", nameof(PhonemeEntry.Pronunciation), 72, sortKey: "Pronunciation");
-        AddColumn("子音", nameof(PhonemeEntry.Consonant), 64, sortKey: "Consonant");
-        AddColumn("母音", nameof(PhonemeEntry.Vowel), 52, sortKey: "Vowel");
-        AddColumn("前の母音", nameof(PhonemeEntry.PreviousVowel), 70, sortKey: "PreviousVowel");
-        AddColumn("次の子音", nameof(PhonemeEntry.NextConsonant), 70, sortKey: "NextConsonant");
-        AddColumn("音程(ソート用)", string.Empty, 98, sortKey: "Midicent");
-        AddColumn("長さ", nameof(PhonemeEntry.DurationSeconds), 62, sortKey: "Duration");
+        AddColumn("子音", nameof(PhonemeEntry.Consonant), 64, sortKey: "Consonant", alignment: DataGridViewContentAlignment.MiddleCenter);
+        AddColumn("母音", nameof(PhonemeEntry.Vowel), 52, sortKey: "Vowel", alignment: DataGridViewContentAlignment.MiddleCenter);
+        AddColumn("前の母音", nameof(PhonemeEntry.PreviousVowel), 74, sortKey: "PreviousVowel", alignment: DataGridViewContentAlignment.MiddleCenter);
+        AddColumn("次の子音", nameof(PhonemeEntry.NextConsonant), 74, sortKey: "NextConsonant", alignment: DataGridViewContentAlignment.MiddleCenter);
+        AddColumn("音程(ソート用)", string.Empty, 112, sortKey: "Midicent", alignment: DataGridViewContentAlignment.MiddleRight);
+        AddColumn("長さ", nameof(PhonemeEntry.DurationSeconds), 68, sortKey: "Duration", alignment: DataGridViewContentAlignment.MiddleRight);
         columnBaseWidths.Add(170);
         var waveColumn = new WaveformThumbnailColumn(entry =>
             AudioPaths.Same(entry.SourceAudioPath, session.ActiveAudioPath) ? session.Wave : null)
@@ -499,27 +553,33 @@ public sealed class LyricTableView : UserControl
             SortMode = DataGridViewColumnSortMode.NotSortable
         };
         grid.Columns.Add(waveColumn);
-        columnBaseWidths.Add(72);
+        columnBaseWidths.Add(84);
         grid.Columns.Add(new DataGridViewCheckBoxColumn
         {
             HeaderText = "お気に入り",
             DataPropertyName = nameof(PhonemeEntry.IsFavorite),
-            Width = 72,
+            Width = 84,
             ReadOnly = false,
             Tag = "IsFavorite",
             SortMode = DataGridViewColumnSortMode.Programmatic
         });
-        AddColumn("使用回数", nameof(PhonemeEntry.UseCount), 68, sortKey: "UseCount", readOnly: false);
+        AddColumn("使用回数", nameof(PhonemeEntry.UseCount), 76, sortKey: "UseCount", readOnly: false, alignment: DataGridViewContentAlignment.MiddleRight);
         AddColumn("メモ", nameof(PhonemeEntry.Memo), 140, sortKey: "Memo", readOnly: false);
-        AddColumn("開始", nameof(PhonemeEntry.StartSeconds), 64, sortKey: "StartSeconds");
-        AddColumn("cue", nameof(PhonemeEntry.CueSeconds), 64, sortKey: "CueSeconds");
-        AddColumn("終了", nameof(PhonemeEntry.EndSeconds), 64, sortKey: "EndSeconds");
-        AddColumn("種別", nameof(PhonemeEntry.Kind), 56, sortKey: "Kind");
-        AddColumn("音声学", string.Empty, 76, sortKey: "PhoneticBadge");
+        AddColumn("開始", nameof(PhonemeEntry.StartSeconds), 76, sortKey: "StartSeconds", alignment: DataGridViewContentAlignment.MiddleRight);
+        AddColumn("cue", nameof(PhonemeEntry.CueSeconds), 76, sortKey: "CueSeconds", alignment: DataGridViewContentAlignment.MiddleRight);
+        AddColumn("終了", nameof(PhonemeEntry.EndSeconds), 76, sortKey: "EndSeconds", alignment: DataGridViewContentAlignment.MiddleRight);
+        AddColumn("種別", nameof(PhonemeEntry.Kind), 58, sortKey: "Kind", alignment: DataGridViewContentAlignment.MiddleCenter);
+        AddColumn("音声学", string.Empty, 76, sortKey: "PhoneticBadge", alignment: DataGridViewContentAlignment.MiddleCenter);
         ApplyColumnWidths(Font.Size);
     }
 
-    private void AddColumn(string header, string property, int width, string sortKey, bool readOnly = true)
+    private void AddColumn(
+        string header,
+        string property,
+        int width,
+        string sortKey,
+        bool readOnly = true,
+        DataGridViewContentAlignment alignment = DataGridViewContentAlignment.MiddleLeft)
     {
         columnBaseWidths.Add(width);
         var column = new DataGridViewTextBoxColumn
@@ -529,7 +589,8 @@ public sealed class LyricTableView : UserControl
             Width = width,
             ReadOnly = readOnly,
             Tag = sortKey,
-            SortMode = DataGridViewColumnSortMode.Programmatic
+            SortMode = DataGridViewColumnSortMode.Programmatic,
+            DefaultCellStyle = new DataGridViewCellStyle { Alignment = alignment }
         };
         grid.Columns.Add(column);
     }
@@ -726,6 +787,31 @@ public sealed class LyricTableView : UserControl
         }
 
         RequestFilterImmediate(true);
+    }
+
+    private void OnGridCellPainting(object? sender, DataGridViewCellPaintingEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.ColumnIndex < 0 || e.Graphics is null)
+            return;
+        if (grid.Columns[e.ColumnIndex] is not DataGridViewCheckBoxColumn)
+            return;
+
+        var selected = (e.State & DataGridViewElementStates.Selected) != 0;
+        var backColor = selected ? e.CellStyle!.SelectionBackColor : e.CellStyle!.BackColor;
+        using (var backgroundBrush = new SolidBrush(backColor))
+            e.Graphics.FillRectangle(backgroundBrush, e.CellBounds);
+        using (var borderPen = new Pen(grid.GridColor))
+            e.Graphics.DrawLine(borderPen, e.CellBounds.Left, e.CellBounds.Bottom - 1, e.CellBounds.Right - 1, e.CellBounds.Bottom - 1);
+
+        var isFavorite = e.Value is bool flag && flag;
+        TextRenderer.DrawText(
+            e.Graphics,
+            isFavorite ? "★" : "☆",
+            grid.Font,
+            e.CellBounds,
+            isFavorite ? UiTheme.PhonemeBarFavoriteBorderColor : UiTheme.TextMuted,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        e.Handled = true;
     }
 
     private void OnGridCellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)

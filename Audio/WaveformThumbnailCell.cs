@@ -67,7 +67,15 @@ public sealed class WaveformThumbnailCell : DataGridViewCell
         DataGridViewAdvancedBorderStyle advancedBorderStyle,
         DataGridViewPaintParts paintParts)
     {
-        base.Paint(graphics, clipBounds, cellBounds, rowIndex, cellState, value, formattedValue, errorText, cellStyle, advancedBorderStyle, paintParts & ~DataGridViewPaintParts.ContentForeground);
+        var selected = (cellState & DataGridViewElementStates.Selected) != 0;
+        var backColor = selected ? cellStyle.SelectionBackColor : cellStyle.BackColor;
+        using (var backgroundBrush = new SolidBrush(backColor))
+            graphics.FillRectangle(backgroundBrush, cellBounds);
+
+        var gridColor = DataGridView?.GridColor ?? UiTheme.GridLine;
+        using (var borderPen = new Pen(gridColor))
+            graphics.DrawLine(borderPen, cellBounds.Left, cellBounds.Bottom - 1, cellBounds.Right - 1, cellBounds.Bottom - 1);
+
         if (DataGridView?.Rows[rowIndex].DataBoundItem is not PhonemeEntry entry)
             return;
 
@@ -75,7 +83,8 @@ public sealed class WaveformThumbnailCell : DataGridViewCell
         if (wave is null || wave.DetailedPreviewPeaks.Count == 0 || wave.DurationSeconds <= 0)
             return;
 
-        var area = Rectangle.Inflate(cellBounds, -5, -8);
+        var verticalInset = Math.Min(4, Math.Max(1, cellBounds.Height / 6));
+        var area = Rectangle.Inflate(cellBounds, -5, -verticalInset);
         var peaks = wave.DetailedPreviewPeaks;
         var start = Math.Clamp((int)(entry.StartSeconds / wave.DurationSeconds * peaks.Count), 0, peaks.Count - 1);
         var end = Math.Clamp((int)(entry.EndSeconds / wave.DurationSeconds * peaks.Count), start + 1, peaks.Count);

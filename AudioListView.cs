@@ -194,8 +194,8 @@ public sealed class AudioListView : UserControl
             if (sourcePropertiesPanel.ColumnStyles.Count >= 1)
                 sourcePropertiesPanel.ColumnStyles[0].Width = UiTheme.ScaleDimension(72, fontSize);
         }
-        // 検索入力欄の幅もUIフォントサイズへ連動させる（基準150px）。
-        audioLibrarySearch.Width = UiTheme.ScaleDimension(150, fontSize);
+        // 検索入力欄の幅もUIフォントサイズへ連動させる（基準120px）。
+        audioLibrarySearch.Width = UiTheme.ScaleDimension(120, fontSize);
     }
 
     private void BuildUi()
@@ -548,13 +548,13 @@ public sealed class AudioListView : UserControl
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
             BackColor = UiTheme.SurfacePanel,
-            Padding = new Padding(4)
+            Padding = new Padding(2)
         };
-        var addFolderButton = new Button { Text = "フォルダー追加", AutoSize = true };
-        var rescanButton = new Button { Text = "再スキャン", AutoSize = true };
+        var addFolderButton = new Button { Text = "フォルダー追加", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
+        var rescanButton = new Button { Text = "再スキャン", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
         addFolderButton.Click += (_, _) => RegisterFolderRequested?.Invoke();
         rescanButton.Click += (_, _) => RescanRequested?.Invoke();
-        var unregisterFolderButton = new Button { Text = "フォルダー登録を解除", AutoSize = true };
+        var unregisterFolderButton = new Button { Text = "フォルダー登録を解除", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
         unregisterFolderButton.Click += (_, _) => UnregisterSelectedAudioFolder();
         UiControlHelpers.StyleButton(addFolderButton, primary: true);
         UiControlHelpers.StyleButton(rescanButton);
@@ -580,6 +580,17 @@ public sealed class AudioListView : UserControl
     private Panel BuildSourceListPanel()
     {
         var sourceListPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
+        var searchToolbarContainer = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = UiTheme.SurfacePanel,
+            Padding = Padding.Empty,
+            Margin = Padding.Empty
+        };
         var searchToolbar = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
@@ -587,22 +598,36 @@ public sealed class AudioListView : UserControl
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
             BackColor = UiTheme.SurfacePanel,
-            Padding = new Padding(4)
+            Padding = new Padding(2),
+            Margin = Padding.Empty
+        };
+        var moreToolbar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            BackColor = UiTheme.SurfacePanel,
+            Padding = new Padding(2, 0, 2, 2),
+            Margin = Padding.Empty,
+            Visible = false
         };
         searchToolbar.Controls.Add(new Label
         {
-            Text = "素材・音素検索",
+            Text = "検索",
             AutoSize = true,
             ForeColor = UiTheme.TextMuted,
-            Padding = new Padding(0, 6, 0, 0)
+            Margin = new Padding(2, 0, 2, 0),
+            Padding = new Padding(0, 5, 0, 0)
         });
         UiControlHelpers.StyleInput(audioLibrarySearch);
+        audioLibrarySearch.Margin = new Padding(2, 2, 2, 2);
         searchToolbar.Controls.Add(audioLibrarySearch);
-        var openPhonemeButton = new Button { Text = "一致音素を開く", AutoSize = true };
+        var openPhonemeButton = new Button { Text = "一致音素を開く", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
         UiControlHelpers.StyleButton(openPhonemeButton, primary: true);
         openPhonemeButton.Click += (_, _) => OpenMatchedPhoneme();
         searchToolbar.Controls.Add(openPhonemeButton);
-        var clearSearchButton = new Button { Text = "クリア", AutoSize = true };
+        var clearSearchButton = new Button { Text = "クリア", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
         UiControlHelpers.StyleButton(clearSearchButton);
         clearSearchButton.Click += (_, _) =>
         {
@@ -619,13 +644,26 @@ public sealed class AudioListView : UserControl
             RefreshAudioSourceList(session.ActiveAudioPath);
         };
         searchToolbar.Controls.Add(clearSearchButton);
-        audioListPlayButton = new Button { Text = "▶ 再生", AutoSize = true };
+        audioListPlayButton = new Button { Text = "▶ 再生", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
         UiControlHelpers.StyleButton(audioListPlayButton);
         audioListPlayButton.Click += (_, _) =>
         {
             PlayButtonClicked?.Invoke();
         };
         searchToolbar.Controls.Add(audioListPlayButton);
+        var toggleMoreButton = new Button { Text = "操作 ▾", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
+        UiControlHelpers.StyleButton(toggleMoreButton);
+        toggleMoreButton.Click += (_, _) =>
+        {
+            moreToolbar.Visible = !moreToolbar.Visible;
+            toggleMoreButton.Text = moreToolbar.Visible ? "操作 ▴" : "操作 ▾";
+        };
+        searchToolbar.Controls.Add(toggleMoreButton);
+
+        togglePreviewPaneButton = new Button { Text = "ピッチ詳細 ◀", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
+        UiControlHelpers.StyleButton(togglePreviewPaneButton);
+        togglePreviewPaneButton.Click += (_, _) => splitters.TogglePreviewPane();
+        searchToolbar.Controls.Add(togglePreviewPaneButton);
 
         audioListAutoPlayBox.ForeColor = UiTheme.TextPrimary;
         audioListLoopBox.ForeColor = UiTheme.TextPrimary;
@@ -636,36 +674,36 @@ public sealed class AudioListView : UserControl
         audioListAutoPlayBox.CheckedChanged += (_, _) => PersistAudioListPlaybackSettings();
         audioListLoopBox.CheckedChanged += (_, _) => PersistAudioListPlaybackSettings();
         audioListContinuousBox.CheckedChanged += (_, _) => PersistAudioListPlaybackSettings();
-        searchToolbar.Controls.Add(audioListAutoPlayBox);
-        searchToolbar.Controls.Add(audioListLoopBox);
-        searchToolbar.Controls.Add(audioListContinuousBox);
+        moreToolbar.Controls.Add(audioListAutoPlayBox);
+        moreToolbar.Controls.Add(audioListLoopBox);
+        moreToolbar.Controls.Add(audioListContinuousBox);
 
         // 音源単位の操作は一覧ペイン側へ置く（フォルダーペインはフォルダー操作のみ）。
-        var bookmarkButton = new Button { Text = "★ お気に入り", AutoSize = true };
+        var bookmarkButton = new Button { Text = "★ お気に入り", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
         bookmarkButton.Click += (_, _) => ToggleAudioBookmark();
         UiControlHelpers.StyleButton(bookmarkButton);
-        searchToolbar.Controls.Add(bookmarkButton);
-        var bulkEditButton = new Button { Text = "複数素材を編集", AutoSize = true };
+        moreToolbar.Controls.Add(bookmarkButton);
+        var bulkEditButton = new Button { Text = "複数素材を編集", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
         bulkEditButton.Click += (_, _) => EditSelectedSourcesInBulk();
         UiControlHelpers.StyleButton(bulkEditButton);
-        searchToolbar.Controls.Add(bulkEditButton);
-        var relinkButton = new Button { Text = "音源を再リンク", AutoSize = true };
+        moreToolbar.Controls.Add(bulkEditButton);
+        var relinkButton = new Button { Text = "音源を再リンク", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
         relinkButton.Click += (_, _) => RunObserved(RelinkSelectedAudioSourceAsync);
         UiControlHelpers.StyleButton(relinkButton);
-        searchToolbar.Controls.Add(relinkButton);
-        var removeSourceButton = new Button { Text = "音源を一覧から削除", AutoSize = true };
+        moreToolbar.Controls.Add(relinkButton);
+        var removeSourceButton = new Button { Text = "音源を一覧から削除", AutoSize = true, Margin = new Padding(2, 1, 2, 1) };
         removeSourceButton.Click += (_, _) => RemoveSelectedAudioSources();
         UiControlHelpers.StyleButton(removeSourceButton);
-        searchToolbar.Controls.Add(removeSourceButton);
+        moreToolbar.Controls.Add(removeSourceButton);
 
-        togglePreviewPaneButton = new Button { Text = "ピッチ詳細 ◀", AutoSize = true };
-        UiControlHelpers.StyleButton(togglePreviewPaneButton);
-        togglePreviewPaneButton.Click += (_, _) => splitters.TogglePreviewPane();
-        searchToolbar.Controls.Add(togglePreviewPaneButton);
+        searchToolbarContainer.Controls.Add(searchToolbar, 0, 0);
+        searchToolbarContainer.Controls.Add(moreToolbar, 0, 1);
         sourceListPanel.Controls.Add(audioListView);
-        sourceListPanel.Controls.Add(searchToolbar);
+        sourceListPanel.Controls.Add(searchToolbarContainer);
 
+        searchToolbarContainer.TabIndex = 0;
         searchToolbar.TabIndex = 0;
+        moreToolbar.TabIndex = 1;
         audioListView.TabIndex = 1;
         audioListView.AccessibleName = "素材一覧";
         audioLibrarySearch.TabIndex = 0;
