@@ -1,3 +1,4 @@
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
@@ -11,6 +12,8 @@ internal static class WicImageLoader
 {
     private const int MaximumDimension = 8192;
     private const long MaximumFileSizeBytes = 64L * 1024 * 1024;
+    /// <summary>プロジェクトへ埋め込むカスタムアイコン画像の最大辺（px）。</summary>
+    internal const int MaxCustomIconDimension = 128;
     private const int ExifOrientationPropertyId = 0x0112;
     private static readonly Guid WicImagingFactoryClsid = new("CACAF262-9370-4615-A13B-9F5539DA4C0A");
     private static readonly Guid WicPixelFormat32bppBgra = new("6FDDC324-4E03-4BFE-B185-3D77768DC90F");
@@ -57,6 +60,39 @@ internal static class WicImageLoader
         }
 
         return LoadWithWic(fullPath);
+    }
+
+    /// <summary>ビットマップを最大辺 MaxCustomIconDimension へ縮小する（アスペクト比維持、拡大はしない）。</summary>
+    internal static Bitmap ResizeToMaxDimension(Bitmap source, int maxDimension = MaxCustomIconDimension)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (maxDimension < 1)
+            throw new ArgumentOutOfRangeException(nameof(maxDimension));
+        var scale = Math.Min(1.0, (double)maxDimension / Math.Max(source.Width, source.Height));
+        var width = Math.Max(1, (int)Math.Round(source.Width * scale));
+        var height = Math.Max(1, (int)Math.Round(source.Height * scale));
+        var resized = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        try
+        {
+            using var graphics = Graphics.FromImage(resized);
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.DrawImage(source, 0, 0, width, height);
+            return resized;
+        }
+        catch
+        {
+            resized.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>ビットマップを PNG 形式で Base64 文字列にする。</summary>
+    internal static string EncodePngBase64(Bitmap source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        using var stream = new MemoryStream();
+        source.Save(stream, ImageFormat.Png);
+        return Convert.ToBase64String(stream.ToArray());
     }
 
     private static void ApplyExifOrientation(Image image)

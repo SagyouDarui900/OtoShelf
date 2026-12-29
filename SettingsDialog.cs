@@ -328,13 +328,18 @@ public sealed class SettingsDialog : Form
     {
         using var dialog = new FolderBrowserDialog
         {
-            Description = "切り出しWAVの出力先フォルダーを選択してください"
+            Description = "切り出しWAVの出力先フォルダーを選択してください",
+            InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(ResultSettings, DialogDirectoryKind.Export)
         };
         var resolved = ResultSettings.ResolveWaveOutputDirectory();
         if (Directory.Exists(resolved))
             dialog.SelectedPath = resolved;
         if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            // ResultSettings は OK 時に MainForm 側で保存されるため、ここでは記憶だけ更新する。
+            UiControlHelpers.RememberDialogDirectory(ResultSettings, DialogDirectoryKind.Export, dialog.SelectedPath);
             outputPathBox.Text = dialog.SelectedPath;
+        }
     }
 
     private static GroupBox CreateGroup(string title, params Control[] items)

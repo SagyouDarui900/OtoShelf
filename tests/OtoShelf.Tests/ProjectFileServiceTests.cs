@@ -198,6 +198,101 @@ public sealed class ProjectFileServiceTests
     }
 
     [Fact]
+    public void SaveProjectFileJsonRootKeysMatchModelKeys()
+    {
+        // OnsoProject を直接シリアライズした JSON のルートキー集合と、
+        // 保存した JSON のルートキー集合が一致する。OnsoProject にプロパティを追加して
+        // DTO への追加を忘れると、このテストが失敗して漏れを検出する。
+        // 注意: 保存 JSON 全体を比較する既存テスト
+        // （SaveProjectFileWritesSameJsonAsModelWithRelativeIconPathAndLeavesLiveModelUnchanged）も
+        // 同じ目的を果たしている。こちらはキー集合だけを直接比較する形式である。
+        var modelKeys = GetRootPropertyNames(JsonSerializer.Serialize(new OnsoProject()));
+        var directory = Directory.CreateDirectory(
+            Path.Combine(Path.GetTempPath(), "otoshelf-project-save-keys-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var session = new ProjectSession();
+            session.Project.Name = "key-test";
+            session.Project.IconImageBase64 = "aGVsbG8=";
+            var path = Path.Combine(directory.FullName, "project.json");
+            ProjectFileService.SaveProjectFile(session, path);
+
+            var savedKeys = GetRootPropertyNames(File.ReadAllText(path));
+            Assert.Equal(
+                modelKeys.OrderBy(key => key, StringComparer.Ordinal),
+                savedKeys.OrderBy(key => key, StringComparer.Ordinal));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SaveAndLoadKeepsEmbeddedCustomIconBase64AndDropsExternalPath()
+    {
+        var directory = Directory.CreateDirectory(
+            Path.Combine(Path.GetTempPath(), "otoshelf-project-save-base64-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var iconPath = Path.Combine(directory.FullName, "old-icon.png");
+            var session = new ProjectSession();
+            session.Project.Name = "icon-base64-test";
+            session.Project.IconImagePath = iconPath;
+            session.Project.IconImageBase64 = "aGVsbG8=";
+            var path = Path.Combine(directory.FullName, "project.json");
+            ProjectFileService.SaveProjectFile(session, path);
+
+            // 保存 JSON には IconImageBase64 が含まれ、IconImagePath は null になる。
+            using (var document = JsonDocument.Parse(File.ReadAllText(path)))
+            {
+                Assert.Equal("aGVsbG8=", document.RootElement.GetProperty("IconImageBase64").GetString());
+                Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("IconImagePath").ValueKind);
+            }
+
+            var loaded = ProjectFileStore.Load(path);
+            Assert.Equal("aGVsbG8=", loaded.Project.IconImageBase64);
+            Assert.True(string.IsNullOrEmpty(loaded.Project.IconImagePath));
+
+            // ライブモデルの IconImagePath は書き換わらない。
+            Assert.Equal(iconPath, session.Project.IconImagePath);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoadKeepsLegacyIconImagePathWithoutBase64()
+    {
+        // Base64 のない旧プロジェクト JSON は従来どおり IconImagePath で開ける。
+        var directory = Directory.CreateDirectory(
+            Path.Combine(Path.GetTempPath(), "otoshelf-project-icon-legacy-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var project = new OnsoProject { Name = "legacy", IconImagePath = "icon.png" };
+            var path = Path.Combine(directory.FullName, "project.json");
+            File.WriteAllText(path, JsonSerializer.Serialize(project));
+
+            var loaded = ProjectFileStore.Load(path);
+            Assert.Equal(Path.Combine(directory.FullName, "icon.png"), loaded.Project.IconImagePath);
+            Assert.Null(loaded.Project.IconImageBase64);
+            Assert.False(loaded.IconSkipped);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static List<string> GetRootPropertyNames(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.EnumerateObject().Select(property => property.Name).ToList();
+    }
+
+    [Fact]
     public void SaveProjectFileKeepsExistingName()
     {
         var directory = Directory.CreateDirectory(

@@ -177,7 +177,7 @@ public sealed class WicImageLoaderAndThemeTests
                 foreach (var page in pages)
                     workArea.Controls.Add(page);
 
-                string? iconPath = null;
+                string? iconData = null;
                 using var controller = new MainNavigationController(
                     workArea,
                     pages[0],
@@ -199,7 +199,7 @@ public sealed class WicImageLoaderAndThemeTests
                         ApplyFilter: () => { },
                         SetStatus: _ => { },
                         SetInternalDrag: _ => { },
-                        CustomIconPathProvider: () => iconPath));
+                        CustomIconDataProvider: () => iconData));
 
                 using var host = new Form();
                 var navPanel = controller.BuildNavigationPanel();
@@ -207,13 +207,17 @@ public sealed class WicImageLoaderAndThemeTests
                 host.Controls.Add(navPanel);
                 host.CreateControl();
 
-                iconPath = @"C:\dummy\icon.png";
+                // モデルを先に更新してから SetCustomIcon を呼ぶ（バグ A の修正順序）。
                 using (var loaded = new Bitmap(32, 32, PixelFormat.Format32bppArgb))
                 {
                     using (var graphics = Graphics.FromImage(loaded))
                         graphics.Clear(Color.Orange);
-                    controller.SetCustomIcon(iconPath, loaded);
+                    iconData = WicImageLoader.EncodePngBase64(loaded);
+                    controller.SetCustomIcon(
+                        MainNavigationController.ComputeCustomIconKey(iconData, null),
+                        loaded);
                 }
+                controller.UpdateBadge();
 
                 // 呼び出し元の Bitmap 破棄後も PictureBox.Image が有効に保持されている。
                 var picture = navPanel.Controls.OfType<PictureBox>().Single();
@@ -230,6 +234,40 @@ public sealed class WicImageLoaderAndThemeTests
         thread.Join();
         if (failure is not null)
             throw new InvalidOperationException("STA テストが失敗しました。", failure);
+    }
+
+    [Fact]
+    public void ResizeToMaxDimensionKeepsAspectAndCapsAt128()
+    {
+        using var wide = new Bitmap(256, 64, PixelFormat.Format32bppArgb);
+        using var resized = WicImageLoader.ResizeToMaxDimension(wide);
+        Assert.Equal(128, resized.Width);
+        Assert.Equal(32, resized.Height);
+
+        using var small = new Bitmap(48, 48, PixelFormat.Format32bppArgb);
+        using var kept = WicImageLoader.ResizeToMaxDimension(small);
+        Assert.Equal(48, kept.Width);
+        Assert.Equal(48, kept.Height);
+    }
+
+    [Fact]
+    public void EncodePngBase64ProducesDecodablePng()
+    {
+        using var source = new Bitmap(32, 32, PixelFormat.Format32bppArgb);
+        using (var graphics = Graphics.FromImage(source))
+            graphics.Clear(Color.Red);
+        var base64 = WicImageLoader.EncodePngBase64(source);
+
+        var bytes = Convert.FromBase64String(base64);
+        Assert.Equal(0x89, bytes[0]);
+        Assert.Equal((byte)'P', bytes[1]);
+        Assert.Equal((byte)'N', bytes[2]);
+        Assert.Equal((byte)'G', bytes[3]);
+        using var stream = new MemoryStream(bytes);
+        using var decoded = new Bitmap(stream);
+        Assert.Equal(32, decoded.Width);
+        Assert.Equal(32, decoded.Height);
+        Assert.Equal(Color.Red.ToArgb(), decoded.GetPixel(16, 16).ToArgb());
     }
 
     private static double RelativeLuminance(Color color)

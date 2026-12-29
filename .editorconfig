@@ -58,3 +58,8 @@ dotnet_diagnostic.CA2213.severity = none
 # 戻り値を MainForm が Controls ツリーへ追加し、MainForm の base.Dispose が破棄する。
 [MainNavigationController.cs]
 dotnet_diagnostic.CA2213.severity = none
+
+# WaveformPanel の scrollBar は Controls ツリーへ追加され、base.Dispose が破棄する。
+# cachedBadgeFont は親フォントへの借用参照であり、ファイル内の個別の #pragma で整理済みである。
+[Audio/WaveformPanel.cs]
+dotnet_diagnostic.CA2213.severity = none

@@ -83,8 +83,6 @@ public sealed class AudioCutView : UserControl
         UpdateZoomLabels();
     }
 
-    private Panel? lyricHeaderPanel;
-
     private Action? applyCutSplitterLayout;
 
     protected override void OnFontChanged(EventArgs e)
@@ -95,14 +93,14 @@ public sealed class AudioCutView : UserControl
 
     /// <summary>
     /// 固定寸法をUIフォントサイズへ連動させる。基準値はフォント9pt時の値
-    /// （歌詞ヘッダー高さ34、音声ファイルラベル高さ28・幅148）である。
-    /// 歌詞ヘッダーはクイックボタンの最小高さ（基準28px）が収まる高さにする。
+    /// （音声ファイルラベル高さ28・幅148）である。
+    /// 歌詞ヘッダーの高さは TableLayoutPanel の内容（クイックボタンの高さ）から
+    /// 自動で決まるため、MinimumSize は設定しない。MinimumSize は下限であり、
+    /// 従来の 36px は固定値ではなかったが、余裕 0 の寸法で見切れを招いていた。
     /// </summary>
     private void ApplyScaledDimensions()
     {
         var fontSize = Font.Size;
-        if (lyricHeaderPanel is not null)
-            lyricHeaderPanel.MinimumSize = new Size(0, UiTheme.ScaleDimension(36, fontSize));
         audioFileLabel.Height = UiTheme.ScaleDimension(28, fontSize);
         audioFileLabel.Width = UiTheme.ScaleDimension(148, fontSize);
         // 入力欄幅もUIフォントサイズへ連動させる（基準値はフォント9pt時の従来値）。
@@ -193,38 +191,46 @@ public sealed class AudioCutView : UserControl
         header.Controls.Add(amplitudeZoomInButton);
 
         var lyricPanel = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.SurfacePanel, Padding = new Padding(4, 2, 4, 2) };
-        var lyricHeader = new Panel
+        // Panel では Dock=Right の子の高さが親の AutoSize 高さへ寄与せず、
+        // クイックボタンの下端が切れていた。TableLayoutPanel（2 列 1 行）に変え、
+        // 行の高さを内容から自動で決めることでボタンの 4 辺を表示する。
+        var lyricHeader = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(0, UiTheme.ScaleDimension(36, Font.Size)),
-            Padding = new Padding(0, 0, 0, 4),
+            ColumnCount = 2,
+            RowCount = 1,
+            Padding = new Padding(0, 0, 0, 2),
             BackColor = UiTheme.SurfacePanel
         };
-        lyricHeaderPanel = lyricHeader;
+        lyricHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        lyricHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        lyricHeader.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         lyricHeader.Controls.Add(new Label
         {
             Text = "歌詞（ひらがな・カタカナ / 「息」「br」対応）",
             Dock = DockStyle.Fill,
             ForeColor = UiTheme.TextMuted,
             TextAlign = ContentAlignment.MiddleLeft
-        });
+        }, 0, 0);
         var lyricQuickButtons = new FlowLayoutPanel
         {
-            Dock = DockStyle.Right,
+            Dock = DockStyle.None,
+            Anchor = AnchorStyles.Right,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = false,
             BackColor = UiTheme.SurfacePanel,
-            Padding = new Padding(0, 2, 0, 2)
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
         };
         UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "+ 息", OnQuickBreathClicked);
         UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "→ わ", () => ApplyQuickLyricReplacement("わ"));
         UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "→ お", () => ApplyQuickLyricReplacement("お"));
         UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "→ を", () => ApplyQuickLyricReplacement("を"));
         UiControlHelpers.AddQuickLyricButton(lyricQuickButtons, "Del", () => ApplyQuickLyricReplacement(string.Empty));
-        lyricHeader.Controls.Add(lyricQuickButtons);
+        lyricHeader.Controls.Add(lyricQuickButtons, 1, 0);
         lyricInputBox.TextChanged += (_, _) => OnLyricInputChanged();
         lyricInputBox.Leave += (_, _) =>
         {
@@ -401,7 +407,7 @@ public sealed class AudioCutView : UserControl
     private void ApplyTabOrderAndAccessibleNames(
         FlowLayoutPanel header,
         Panel lyricPanel,
-        Panel lyricHeader,
+        TableLayoutPanel lyricHeader,
         FlowLayoutPanel lyricQuickButtons,
         Panel cutTopArea,
         FlowLayoutPanel cutToolbar,

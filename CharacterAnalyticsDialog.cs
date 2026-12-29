@@ -7,6 +7,7 @@ namespace OtoShelf;
 public sealed class CharacterAnalyticsDialog : Form
 {
     private readonly OnsoProject project;
+    private readonly AppSettings? settings;
     private readonly CheckBox favoritesOnlyBox = new() { Text = "★ お気に入りのみ（高品質候補）", AutoSize = true };
     private readonly ComboBox vowelBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
     private readonly ComboBox sourceBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
@@ -60,10 +61,11 @@ public sealed class CharacterAnalyticsDialog : Form
         long ComparisonFingerprint,
         bool HasComparison);
 
-    public CharacterAnalyticsDialog(OnsoProject project)
+    public CharacterAnalyticsDialog(OnsoProject project, AppSettings? settings = null)
     {
         ArgumentNullException.ThrowIfNull(project);
         this.project = project;
+        this.settings = settings;
 
         UiControlHelpers.ApplyAppIcon(this);
         Text = string.IsNullOrWhiteSpace(project.Name)
@@ -317,10 +319,15 @@ public sealed class CharacterAnalyticsDialog : Form
         using var dialog = new OpenFileDialog
         {
             Filter = "プロジェクトJSON (*.json)|*.json",
-            Title = "比較プロジェクトを開く（読み取り専用）"
+            Title = "比較プロジェクトを開く（読み取り専用）",
+            InitialDirectory = settings is null
+                ? null
+                : UiControlHelpers.GetDialogInitialDirectory(settings, DialogDirectoryKind.Project)
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
+        if (settings is not null)
+            UiControlHelpers.RememberDialogDirectoryAndSave(settings, DialogDirectoryKind.Project, dialog.FileName);
 
         openComparisonButton.Enabled = false;
         UseWaitCursor = true;

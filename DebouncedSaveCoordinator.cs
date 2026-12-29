@@ -85,6 +85,19 @@ public sealed class DebouncedSaveCoordinator : IDisposable
         }
     }
 
+    /// <summary>
+    /// 遅延キャンセルトークンを置き換え、新しいトークンを返す。旧トークンは Cancel だけし、破棄しない。
+    /// 旧トークンを待つ遅延タスクが残っている場合があり、破棄すると競合するためである。
+    /// WaitHandle を取得していないため、破棄しなくてもカーネルハンドルは作られない。
+    /// stateLock 保持中に呼ぶこと。
+    /// </summary>
+    private CancellationTokenSource ReplaceDelayCancellationLocked()
+    {
+        delayCancellation?.Cancel();
+        delayCancellation = new CancellationTokenSource();
+        return delayCancellation;
+    }
+
     /// <summary>保存を要求する。連続した要求は合流され、保存は1回だけ実行される。</summary>
     public void RequestSave()
     {
@@ -93,9 +106,7 @@ public sealed class DebouncedSaveCoordinator : IDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             requestedGeneration++;
-            delayCancellation?.Cancel();
-            delayCancellation = new CancellationTokenSource();
-            cancellation = delayCancellation;
+            cancellation = ReplaceDelayCancellationLocked();
         }
 
         _ = RunDebouncedSaveAsync(cancellation);
@@ -312,9 +323,7 @@ public sealed class DebouncedSaveCoordinator : IDisposable
         {
             if (disposed || savedGeneration >= requestedGeneration)
                 return;
-            delayCancellation?.Cancel();
-            delayCancellation = new CancellationTokenSource();
-            retry = delayCancellation;
+            retry = ReplaceDelayCancellationLocked();
         }
 
         _ = RunDebouncedSaveAsync(retry);

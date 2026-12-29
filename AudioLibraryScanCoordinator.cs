@@ -45,9 +45,14 @@ internal sealed class AudioLibraryScanCoordinator
 
     public async Task RegisterAudioFolderAsync()
     {
-        using var dialog = new FolderBrowserDialog { Description = "素材を含むフォルダーを選択してください" };
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = "素材を含むフォルダーを選択してください",
+            InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(session.Settings, DialogDirectoryKind.Audio)
+        };
         if (dialog.ShowDialog(owner) != DialogResult.OK)
             return;
+        UiControlHelpers.RememberDialogDirectoryAndSave(session.Settings, DialogDirectoryKind.Audio, dialog.SelectedPath);
 
         var root = Path.GetFullPath(dialog.SelectedPath);
         if (!session.Project.AudioFolders.Any(folder => AudioPaths.Same(folder, root)))

@@ -47,7 +47,7 @@ public sealed class MainForm : Form
     private readonly Label status = new() { AutoSize = true, Text = "プロジェクトを開くか、音源を追加してください（Ctrl+F）" };
 #pragma warning restore CA2213
 
-    private readonly UndoRedoHistory<EditorState> editHistory = new(30);
+    private readonly UndoRedoHistory<EditorState> editHistory = new(100);
 
     // CA2213: Dispose() 自体は呼ばないが、Dispose 内で DisposeFolderWatcher・Stop・DisposePlaybackAndClips を呼んでおり、PlaybackCoordinator.Dispose() と同じ解放を行っている。
 #pragma warning disable CA2213
@@ -127,6 +127,7 @@ public sealed class MainForm : Form
                 SetStatus: SetStatus,
                 SetInternalDrag: value => isInternalFileDrag = value,
                 CustomIconPathProvider: () => project.IconImagePath,
+                CustomIconDataProvider: () => project.IconImageBase64,
                 SetCustomIconRequested: SelectCustomIconImage,
                 ResetCustomIconRequested: ResetCustomIconImage));
         scanCoordinator = new AudioLibraryScanCoordinator(
@@ -258,6 +259,8 @@ public sealed class MainForm : Form
             SaveProject: SaveProject,
             ExportNativeProject: ExportNativeProject,
             ExportSelectedRange: ExportSelectedRange,
+            OpenProjectFolder: OpenProjectFolder,
+            CanOpenProjectFolder: CanOpenProjectFolder,
             Undo: Undo,
             Redo: Redo,
             EditSelected: EditSelected,
@@ -365,8 +368,13 @@ public sealed class MainForm : Form
 
     private async Task OpenWaveAsync()
     {
-        using var dialog = new OpenFileDialog { Filter = "歌唱音声 (*.wav;*.flac)|*.wav;*.flac|All files (*.*)|*.*" };
+        using var dialog = new OpenFileDialog
+        {
+            Filter = "歌唱音声 (*.wav;*.flac)|*.wav;*.flac|All files (*.*)|*.*",
+            InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(appSettings, DialogDirectoryKind.Audio)
+        };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        UiControlHelpers.RememberDialogDirectoryAndSave(appSettings, DialogDirectoryKind.Audio, dialog.FileName);
 
         var capturedProject = project;
         var generation = ++audioLoadGeneration;
@@ -514,22 +522,37 @@ public sealed class MainForm : Form
         using var dialog = new OpenFileDialog
         {
             Title = "アイコン画像を選択",
-            Filter = "画像ファイル (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff|すべてのファイル (*.*)|*.*"
+            Filter = "画像ファイル (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff|すべてのファイル (*.*)|*.*",
+            InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(appSettings, DialogDirectoryKind.Icon)
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
+        UiControlHelpers.RememberDialogDirectoryAndSave(appSettings, DialogDirectoryKind.Icon, dialog.FileName);
 
+        // バグ A の修正: モデルを先に更新してから SetCustomIcon を呼ぶ。
+        // 逆の順序では SetCustomIcon 直後の UpdateBadge が旧パスを見て渡した画像を破棄する。
+        var previousBase64 = project.IconImageBase64;
+        var previousPath = project.IconImagePath;
         try
         {
             var fullPath = Path.GetFullPath(dialog.FileName);
             using var loaded = WicImageLoader.LoadBitmap(fullPath);
-            navigation.SetCustomIcon(fullPath, loaded);
-            project.IconImagePath = fullPath;
+            using var resized = WicImageLoader.ResizeToMaxDimension(loaded);
+            var base64 = WicImageLoader.EncodePngBase64(resized);
+            project.IconImageBase64 = base64;
+            project.IconImagePath = null;
+            navigation.SetCustomIcon(
+                MainNavigationController.ComputeCustomIconKey(base64, null),
+                resized);
             MarkProjectDirty();
             SetStatus($"アイコン画像を設定しました: {Path.GetFileName(fullPath)}");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException or COMException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException or COMException or ExternalException)
         {
+            // 失敗時はモデルを旧値へ戻し、表示も旧アイコンへ戻す。
+            project.IconImageBase64 = previousBase64;
+            project.IconImagePath = previousPath;
+            navigation.UpdateBadge();
             AppLog.Write(AppLogCategories.CustomIconLoad, ex, dialog.FileName);
             var message = ex is COMException
                 ? "画像をデコードできませんでした。WebP の場合は Microsoft Store の「WebP 画像拡張機能」が導入されているか確認してください。"
@@ -540,9 +563,10 @@ public sealed class MainForm : Form
 
     private void ResetCustomIconImage()
     {
-        if (string.IsNullOrWhiteSpace(project.IconImagePath))
+        if (string.IsNullOrWhiteSpace(project.IconImageBase64) && string.IsNullOrWhiteSpace(project.IconImagePath))
             return;
 
+        project.IconImageBase64 = null;
         project.IconImagePath = null;
         MarkProjectDirty();
         navigation.RegenerateImages();
@@ -733,9 +757,14 @@ public sealed class MainForm : Form
 
     private async Task OpenProjectAsync()
     {
-        using var dialog = new OpenFileDialog { Filter = "OtoShelf プロジェクト / 音素DB形式JSON (*.json;*.bak)|*.json;*.bak|すべてのファイル (*.*)|*.*" };
+        using var dialog = new OpenFileDialog
+        {
+            Filter = "OtoShelf プロジェクト / 音素DB形式JSON (*.json;*.bak)|*.json;*.bak|すべてのファイル (*.*)|*.*",
+            InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(appSettings, DialogDirectoryKind.Project)
+        };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
+        UiControlHelpers.RememberDialogDirectoryAndSave(appSettings, DialogDirectoryKind.Project, dialog.FileName);
 
         await OpenProjectFromPathAsync(dialog.FileName);
     }
@@ -874,9 +903,14 @@ public sealed class MainForm : Form
 
     private async Task ImportNativeProjectAsync()
     {
-        using var dialog = new OpenFileDialog { Filter = "音素DB JSON (*.json)|*.json" };
+        using var dialog = new OpenFileDialog
+        {
+            Filter = "音素DB JSON (*.json)|*.json",
+            InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(appSettings, DialogDirectoryKind.Project)
+        };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
+        UiControlHelpers.RememberDialogDirectoryAndSave(appSettings, DialogDirectoryKind.Project, dialog.FileName);
 
         // プロジェクトを開く処理と同じゲートで排他制御し、読み込み・適用の途中で
         // 別のプロジェクト差し替えが割り込まないようにする。
@@ -1020,10 +1054,12 @@ public sealed class MainForm : Form
                 DefaultExt = "json",
                 FileName = string.IsNullOrWhiteSpace(project.Name)
                     ? "キャラクター.json"
-                    : FileNameSanitizer.Sanitize(project.Name) + ".json"
+                    : FileNameSanitizer.Sanitize(project.Name) + ".json",
+                InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(appSettings, DialogDirectoryKind.Project)
             };
             if (dialog.ShowDialog(this) != DialogResult.OK)
                 return false;
+            UiControlHelpers.RememberDialogDirectoryAndSave(appSettings, DialogDirectoryKind.Project, dialog.FileName);
             targetPath = dialog.FileName;
         }
 
@@ -1057,6 +1093,30 @@ public sealed class MainForm : Form
         }
     }
 
+    /// <summary>保存済みプロジェクトのフォルダーをエクスプローラーで開く。未保存の場合は状態表示で案内する。</summary>
+    private void OpenProjectFolder()
+    {
+        if (!CanOpenProjectFolder())
+        {
+            SetStatus("プロジェクトが保存されていないため、フォルダーを開けません。");
+            return;
+        }
+
+        try
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(projectPath!))!;
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{directory}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException)
+        {
+            ErrorReporting.ShowError(this, "フォルダーを開けませんでした", ex, "フォルダーを開くエラー");
+        }
+    }
+
+    private bool CanOpenProjectFolder() =>
+        !string.IsNullOrWhiteSpace(projectPath)
+        && Directory.Exists(Path.GetDirectoryName(projectPath) ?? string.Empty);
+
     private void ExportNativeProject()
     {
         cutView.CommitPendingLyricEdit();
@@ -1067,10 +1127,12 @@ public sealed class MainForm : Form
             AddExtension = true,
             FileName = string.IsNullOrWhiteSpace(project.Name)
                 ? "project_native.json"
-                : FileNameSanitizer.Sanitize(project.Name) + "_native.json"
+                : FileNameSanitizer.Sanitize(project.Name) + "_native.json",
+            InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(appSettings, DialogDirectoryKind.Export)
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
+        UiControlHelpers.RememberDialogDirectoryAndSave(appSettings, DialogDirectoryKind.Export, dialog.FileName);
 
         try
         {
@@ -1145,7 +1207,7 @@ public sealed class MainForm : Form
     private void OpenCharacterAnalyticsDialog()
     {
         cutView.CommitPendingLyricEdit();
-        using var dialog = new CharacterAnalyticsDialog(project);
+        using var dialog = new CharacterAnalyticsDialog(project, appSettings);
         dialog.ShowDialog(this);
     }
 
@@ -1319,6 +1381,7 @@ public sealed class MainForm : Form
             playbackCoordinator.CancelClipGeneration();
             playbackCoordinator.DisposePlaybackAndClips();
             navigation.Dispose();
+            mainMenu?.Dispose();
         }
 
         base.Dispose(disposing);
@@ -1509,10 +1572,12 @@ public sealed class MainForm : Form
             Filter = "WAVファイル (*.wav)|*.wav",
             DefaultExt = "wav",
             AddExtension = true,
-            FileName = baseName + ".wav"
+            FileName = baseName + ".wav",
+            InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(appSettings, DialogDirectoryKind.Export)
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
+        UiControlHelpers.RememberDialogDirectoryAndSave(appSettings, DialogDirectoryKind.Export, dialog.FileName);
 
         try
         {

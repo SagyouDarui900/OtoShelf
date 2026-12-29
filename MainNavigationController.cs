@@ -1,3 +1,7 @@
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using OtoShelf.Models;
 
 namespace OtoShelf;
@@ -20,6 +24,7 @@ internal sealed record MainNavigationCallbacks(
     Action<string> SetStatus,
     Action<bool> SetInternalDrag,
     Func<string?>? CustomIconPathProvider = null,
+    Func<string?>? CustomIconDataProvider = null,
     Action? SetCustomIconRequested = null,
     Action? ResetCustomIconRequested = null);
 
@@ -37,9 +42,31 @@ internal sealed class MainNavigationController : IDisposable
 
     private Bitmap? navWaveImage;
     private Bitmap? navWaveImageDisabled;
-    private string? cachedCustomIconPath;
+    private string? cachedCustomIconKey;
     private Bitmap? customIconImage;
     private Bitmap? customIconImageDisabled;
+
+    /// <summary>埋め込みアイコンデータ（Base64文字列）の長さ上限。破損・異常データへの安全策。</summary>
+    internal const int MaxCustomIconBase64Length = 512 * 1024;
+
+    /// <summary>
+    /// カスタムアイコンのキャッシュキー。Base64 埋め込みデータがある場合は
+    /// その SHA-256、なければアイコンパス、どちらもなければ null を返す。
+    /// パス由来のキーは大文字・小文字を正規化する（Windows のパスは大文字・小文字を
+    /// 区別しないため。旧コードは OrdinalIgnoreCase で比較していた）。
+    /// Base64 由来のキー（16 進ハッシュ）は Ordinal のままでよい。
+    /// </summary>
+    internal static string? ComputeCustomIconKey(string? base64Data, string? iconPath)
+    {
+        if (!string.IsNullOrWhiteSpace(base64Data))
+        {
+            var hash = SHA256.HashData(Encoding.UTF8.GetBytes(base64Data));
+            return "b64:" + Convert.ToHexString(hash);
+        }
+        if (!string.IsNullOrWhiteSpace(iconPath))
+            return "path:" + iconPath.ToUpperInvariant();
+        return null;
+    }
 
     private readonly ContextMenuStrip navIconMenu = new();
 
@@ -126,7 +153,8 @@ internal sealed class MainNavigationController : IDisposable
         {
             setIconItem.Enabled = callbacks.SetCustomIconRequested is not null;
             resetIconItem.Enabled = callbacks.ResetCustomIconRequested is not null
-                && !string.IsNullOrWhiteSpace(callbacks.CustomIconPathProvider?.Invoke());
+                && (!string.IsNullOrWhiteSpace(callbacks.CustomIconDataProvider?.Invoke())
+                    || !string.IsNullOrWhiteSpace(callbacks.CustomIconPathProvider?.Invoke()));
         };
         navIcon.ContextMenuStrip = navIconMenu;
         navFileLabel.ContextMenuStrip = navIconMenu;
@@ -228,28 +256,52 @@ internal sealed class MainNavigationController : IDisposable
         navWaveImage ??= NavWaveImageFactory.Create(enabled: true);
         navWaveImageDisabled ??= NavWaveImageFactory.Create(enabled: false);
 
+        // 優先順位: Base64 埋め込みデータ → IconImagePath（互換フォールバック）→ 既定の波形アイコン。
+        var iconData = callbacks.CustomIconDataProvider?.Invoke();
         var iconPath = callbacks.CustomIconPathProvider?.Invoke();
-        if (string.Equals(cachedCustomIconPath, iconPath, StringComparison.OrdinalIgnoreCase))
+        var iconKey = ComputeCustomIconKey(iconData, iconPath);
+        if (string.Equals(cachedCustomIconKey, iconKey, StringComparison.Ordinal))
             return;
 
-        cachedCustomIconPath = iconPath;
+        cachedCustomIconKey = iconKey;
         var oldCustomEnabled = customIconImage;
         var oldCustomDisabled = customIconImageDisabled;
         customIconImage = null;
         customIconImageDisabled = null;
 
-        if (!string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath))
+        Bitmap? loaded = null;
+        try
         {
-            try
+            if (!string.IsNullOrWhiteSpace(iconData))
+                loaded = DecodeCustomIconData(iconData);
+            else if (!string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath))
+                loaded = WicImageLoader.LoadBitmap(iconPath);
+            if (loaded is not null)
             {
-                using var loaded = WicImageLoader.LoadBitmap(iconPath);
-                customIconImage = NavWaveImageFactory.CreateFromImage(loaded, enabled: true);
-                customIconImageDisabled = NavWaveImageFactory.CreateFromImage(loaded, enabled: false);
+                var enabled = NavWaveImageFactory.CreateFromImage(loaded, enabled: true);
+                try
+                {
+                    customIconImageDisabled = NavWaveImageFactory.CreateFromImage(loaded, enabled: false);
+                }
+                catch
+                {
+                    enabled.Dispose();
+                    throw;
+                }
+                customIconImage = enabled;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
-            {
-                AppLog.Write(AppLogCategories.NavCustomIcon, ex, iconPath);
-            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException or COMException or FormatException or OutOfMemoryException or ExternalException)
+        {
+            AppLog.Write(AppLogCategories.NavCustomIcon, ex, iconPath ?? "embedded icon data");
+            customIconImage?.Dispose();
+            customIconImage = null;
+            customIconImageDisabled?.Dispose();
+            customIconImageDisabled = null;
+        }
+        finally
+        {
+            loaded?.Dispose();
         }
 
         // 先に参照を切り替えるため破棄は後で行う。
@@ -257,6 +309,28 @@ internal sealed class MainNavigationController : IDisposable
             navIcon.Image = null;
         oldCustomEnabled?.Dispose();
         oldCustomDisabled?.Dispose();
+    }
+
+    /// <summary>Base64 埋め込みアイコンデータをデコードする。長さ上限を超える場合や破損している場合は例外を投げる。</summary>
+    private static Bitmap DecodeCustomIconData(string base64Data)
+    {
+        if (base64Data.Length > MaxCustomIconBase64Length)
+            throw new InvalidDataException($"カスタムアイコンのデータが大きすぎます（上限 {MaxCustomIconBase64Length} 文字）。");
+        var bytes = Convert.FromBase64String(base64Data);
+        using var stream = new MemoryStream(bytes, writable: false);
+        using var source = Image.FromStream(stream, useEmbeddedColorManagement: true, validateImageData: true);
+        var copy = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
+        try
+        {
+            using var graphics = Graphics.FromImage(copy);
+            graphics.DrawImage(source, 0, 0, source.Width, source.Height);
+            return copy;
+        }
+        catch
+        {
+            copy.Dispose();
+            throw;
+        }
     }
 
     public void ApplyDimensions(Panel? statusPanel)
@@ -278,10 +352,15 @@ internal sealed class MainNavigationController : IDisposable
             layout.Height + UiTheme.ScaleDimension(6, UiTheme.BaseFontSize));
     }
 
-    /// <summary>読み込み済みビットマップからカスタムアイコンを設定し、二重デコードを避ける。</summary>
-    public void SetCustomIcon(string iconPath, Bitmap loadedBitmap)
+    /// <summary>
+    /// 読み込み済みビットマップからカスタムアイコンを設定し、二重デコードを避ける。
+    /// 呼び出し側は先にモデル（IconImageBase64 / IconImagePath）を更新し、
+    /// ComputeCustomIconKey で求めたキャッシュキーを渡すこと。そうしないと直後の
+    /// UpdateBadge でプロバイダーの値とキーが食い違い、渡した画像が破棄される。
+    /// 生成に失敗した場合はキャッシュキーと画像を触らず、呼び出し側へ例外を返す。
+    /// </summary>
+    public void SetCustomIcon(string? cacheKey, Bitmap loadedBitmap)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(iconPath);
         ArgumentNullException.ThrowIfNull(loadedBitmap);
 
         var newCustomEnabled = NavWaveImageFactory.CreateFromImage(loadedBitmap, enabled: true);
@@ -298,7 +377,7 @@ internal sealed class MainNavigationController : IDisposable
 
         var oldCustomEnabled = customIconImage;
         var oldCustomDisabled = customIconImageDisabled;
-        cachedCustomIconPath = iconPath;
+        cachedCustomIconKey = cacheKey;
         customIconImage = newCustomEnabled;
         customIconImageDisabled = newCustomDisabled;
         UpdateBadge();
@@ -317,7 +396,7 @@ internal sealed class MainNavigationController : IDisposable
         navWaveImageDisabled = NavWaveImageFactory.Create(enabled: false);
         customIconImage = null;
         customIconImageDisabled = null;
-        cachedCustomIconPath = null;
+        cachedCustomIconKey = null;
         UpdateBadge();
         oldEnabled?.Dispose();
         oldDisabled?.Dispose();

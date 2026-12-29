@@ -12,6 +12,8 @@ internal sealed record MainMenuActions(
     Action SaveProject,
     Action ExportNativeProject,
     Action ExportSelectedRange,
+    Action OpenProjectFolder,
+    Func<bool> CanOpenProjectFolder,
     Action Undo,
     Action Redo,
     Action EditSelected,
@@ -29,10 +31,12 @@ internal sealed record MainMenuActions(
 /// メインメニューの構築と、最近使ったプロジェクト項目の再構築を担う。
 /// 項目の文言・アクセスキー・ショートカット表示は従来の BuildUi と同一である。
 /// </summary>
-internal sealed class MainMenuBuilder
+internal sealed class MainMenuBuilder : IDisposable
 {
     private readonly MainMenuActions actions;
     private readonly ToolStripMenuItem recentProjectsMenu = new("最近使ったプロジェクト(&R)");
+    private readonly ToolStripMenuItem openProjectFolderItem = new("プロジェクトのフォルダーを開く(&F)");
+    private bool disposed;
 
     public MainMenuBuilder(MainMenuActions actions)
     {
@@ -41,6 +45,16 @@ internal sealed class MainMenuBuilder
     }
 
     public MenuStrip Menu { get; }
+
+    /// <summary>このビルダーが直接保持するメニュー項目を破棄する。メニュー本体は Controls ツリー経由で破棄される。</summary>
+    public void Dispose()
+    {
+        if (disposed)
+            return;
+        disposed = true;
+        recentProjectsMenu.Dispose();
+        openProjectFolderItem.Dispose();
+    }
 
     private MenuStrip BuildMenu()
     {
@@ -64,6 +78,9 @@ internal sealed class MainMenuBuilder
         file.DropDownItems.Add(new ToolStripMenuItem("プロジェクトを保存(&S)", null, (_, _) => actions.SaveProject()) { ShortcutKeyDisplayString = "Ctrl+S" });
         file.DropDownItems.Add(new ToolStripMenuItem("音素DB形式JSONで書き出し…(&E)", null, (_, _) => actions.ExportNativeProject()));
         file.DropDownItems.Add(new ToolStripMenuItem("選択範囲をWAV書き出し…(&W)", null, (_, _) => actions.ExportSelectedRange()));
+        openProjectFolderItem.Click += (_, _) => actions.OpenProjectFolder();
+        file.DropDownItems.Add(openProjectFolderItem);
+        file.DropDownOpening += (_, _) => openProjectFolderItem.Enabled = actions.CanOpenProjectFolder();
         file.DropDownItems.Add(new ToolStripSeparator());
         file.DropDownItems.Add(new ToolStripMenuItem("アプリを再起動(&T)", null, (_, _) => actions.RestartApp()));
         file.DropDownItems.Add(new ToolStripMenuItem("終了(&X)", null, (_, _) => actions.ExitApp()) { ShortcutKeyDisplayString = "Alt+F4" });

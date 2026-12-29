@@ -1,4 +1,5 @@
 using System.Text.Json;
+using OtoShelf;
 using OtoShelf.Models;
 
 namespace OtoShelf.Tests;
@@ -13,6 +14,54 @@ public sealed class AppSettingsTests
         Assert.Equal(AppSettings.DefaultWaveOutputPath, settings.WaveOutputPath);
         Assert.True(Path.IsPathRooted(settings.WaveOutputPath));
         Assert.EndsWith(Path.Combine("OtoShelf", "waves"), settings.WaveOutputPath);
+    }
+
+    [Fact]
+    public void RememberDialogDirectoryStoresExistingDirectoryAndIgnoresMissing()
+    {
+        var settings = new AppSettings();
+        var directory = Directory.CreateDirectory(
+            Path.Combine(Path.GetTempPath(), "otoshelf-dialog-dir-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var filePath = Path.Combine(directory.FullName, "song.wav");
+            Assert.True(UiControlHelpers.RememberDialogDirectory(settings, DialogDirectoryKind.Audio, filePath));
+            Assert.Equal(directory.FullName, settings.LastAudioDirectory);
+
+            // 同じフォルダーの再記憶は変化なし。
+            Assert.False(UiControlHelpers.RememberDialogDirectory(settings, DialogDirectoryKind.Audio, filePath));
+
+            // 存在しないフォルダーは記憶しない。
+            Assert.False(UiControlHelpers.RememberDialogDirectory(
+                settings, DialogDirectoryKind.Audio, Path.Combine(directory.FullName, "missing", "song.wav")));
+            Assert.Equal(directory.FullName, settings.LastAudioDirectory);
+
+            // 存在するフォルダーだけが InitialDirectory になる。
+            Assert.Equal(directory.FullName, UiControlHelpers.GetDialogInitialDirectory(settings, DialogDirectoryKind.Audio));
+            settings.LastAudioDirectory = Path.Combine(directory.FullName, "missing");
+            Assert.Null(UiControlHelpers.GetDialogInitialDirectory(settings, DialogDirectoryKind.Audio));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CloneCopiesLastDirectories()
+    {
+        var settings = new AppSettings
+        {
+            LastProjectDirectory = @"C:\p",
+            LastAudioDirectory = @"C:\a",
+            LastIconDirectory = @"C:\i",
+            LastExportDirectory = @"C:\e"
+        };
+        var clone = settings.Clone();
+        Assert.Equal(@"C:\p", clone.LastProjectDirectory);
+        Assert.Equal(@"C:\a", clone.LastAudioDirectory);
+        Assert.Equal(@"C:\i", clone.LastIconDirectory);
+        Assert.Equal(@"C:\e", clone.LastExportDirectory);
     }
 
     [Fact]

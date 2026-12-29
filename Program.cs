@@ -21,6 +21,7 @@ internal static class Program
             e.SetObserved();
         };
 
-        Application.Run(new MainForm());
+        using var mainForm = new MainForm();
+        Application.Run(mainForm);
     }
 }

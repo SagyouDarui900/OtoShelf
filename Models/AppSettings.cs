@@ -29,6 +29,11 @@ public sealed class AppSettings
     public bool LoopAudioListPlayback { get; set; }
     public bool ContinuousAudioListPlayback { get; set; }
     public List<string> RecentProjectPaths { get; set; } = [];
+    /// <summary>ファイルダイアログで最後に使ったフォルダー（用途別）。存在しないフォルダーは使わない。</summary>
+    public string? LastProjectDirectory { get; set; }
+    public string? LastAudioDirectory { get; set; }
+    public string? LastIconDirectory { get; set; }
+    public string? LastExportDirectory { get; set; }
     public int? WindowLeft { get; set; }
     public int? WindowTop { get; set; }
     public int? WindowWidth { get; set; }
@@ -113,6 +118,10 @@ public sealed class AppSettings
         LoopAudioListPlayback = LoopAudioListPlayback,
         ContinuousAudioListPlayback = ContinuousAudioListPlayback,
         RecentProjectPaths = [.. RecentProjectPaths],
+        LastProjectDirectory = LastProjectDirectory,
+        LastAudioDirectory = LastAudioDirectory,
+        LastIconDirectory = LastIconDirectory,
+        LastExportDirectory = LastExportDirectory,
         WindowLeft = WindowLeft,
         WindowTop = WindowTop,
         WindowWidth = WindowWidth,

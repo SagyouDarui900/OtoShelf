@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>OtoShelf</AssemblyName>
     <RootNamespace>OtoShelf</RootNamespace>
-    <Version>0.1.8</Version>
+    <Version>0.1.9</Version>
     <Product>OtoShelf</Product>
     <Company>🈂️行</Company>
     <Copyright>Copyright (c) 2026 🈂️行</Copyright>
@@ -15,6 +15,9 @@
     <ApplicationIcon>Assets\OtoShelf.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\OtoShelf.ico" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />

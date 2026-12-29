@@ -33,7 +33,10 @@ internal static class ProjectFileService
             project.Name = Path.GetFileNameWithoutExtension(fullTargetPath);
         var projectDirectory = Path.GetDirectoryName(fullTargetPath);
         var iconImagePath = project.IconImagePath;
-        if (!string.IsNullOrWhiteSpace(iconImagePath) && !string.IsNullOrWhiteSpace(projectDirectory))
+        // Base64 埋め込みアイコンがある場合は、外部パスを保存しない（プロジェクトJSON単体で完結させる）。
+        if (!string.IsNullOrWhiteSpace(project.IconImageBase64))
+            iconImagePath = null;
+        else if (!string.IsNullOrWhiteSpace(iconImagePath) && !string.IsNullOrWhiteSpace(projectDirectory))
             iconImagePath = ToRelativePathIfInside(iconImagePath, projectDirectory);
 
         // ライブモデルは書き換えず、保存用のコピーに相対パスを詰めてシリアライズする。
@@ -44,6 +47,7 @@ internal static class ProjectFileService
             project.NativeSourceJsonPath,
             project.AudioFilePath,
             iconImagePath,
+            project.IconImageBase64,
             project.Lyrics,
             project.TargetPitches,
             project.EnglishReadingOverrides,
@@ -79,8 +83,9 @@ internal static class ProjectFileService
     /// 保存専用 DTO。OnsoProject と同じプロパティを同じ順序・同じ型で並べ、
     /// 同じ JsonSerializerOptions でシリアライズするため、保存する JSON は
     /// ライブモデルを直接シリアライズした場合と同一になる。IconImagePath
-    /// だけ保存用の相対パスを入れる。OnsoProject にプロパティを追加したら、
-    /// ここにも同じ順序・同じ型で追加すること。追加を忘れると保存 JSON から漏れる。
+    /// だけ保存用の相対パスを入れ、Base64 埋め込みアイコンがある場合は null にする。
+    /// OnsoProject にプロパティを追加したら、ここにも同じ順序・同じ型で追加すること。
+    /// 追加を忘れると保存 JSON から漏れる。
     /// </summary>
     private sealed record ProjectSaveDto(
         int Version,
@@ -89,6 +94,7 @@ internal static class ProjectFileService
         string? NativeSourceJsonPath,
         string? AudioFilePath,
         string? IconImagePath,
+        string? IconImageBase64,
         string Lyrics,
         List<double?> TargetPitches,
         Dictionary<string, string> EnglishReadingOverrides,

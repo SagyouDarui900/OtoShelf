@@ -427,7 +427,14 @@ public sealed class AudioListView : UserControl
         var removeItem = new ToolStripMenuItem("音源を一覧から削除");
         removeItem.Click += (_, _) => RemoveSelectedAudioSources();
         audioListContextMenu.Items.Add(removeItem);
-        audioListContextMenu.Opening += (_, _) => removeItem.Enabled = audioListView.SelectedItems.Count > 0;
+        var openFolderItem = new ToolStripMenuItem("フォルダーを開く");
+        openFolderItem.Click += (_, _) => OpenSelectedSourceFolder();
+        audioListContextMenu.Items.Add(openFolderItem);
+        audioListContextMenu.Opening += (_, _) =>
+        {
+            removeItem.Enabled = audioListView.SelectedItems.Count > 0;
+            openFolderItem.Enabled = GetSelectedSourceForFolderOpen() is not null;
+        };
         audioListView.ContextMenuStrip = audioListContextMenu;
         audioListView.MouseDown += (_, e) =>
         {
@@ -442,6 +449,31 @@ public sealed class AudioListView : UserControl
                 item.Focused = true;
             }
         };
+    }
+
+    /// <summary>選択中の音源ファイルが存在する場合にその音源を返す。フォルダーを開く導線の有効化と実行で使う。</summary>
+    private AudioSourceInfo? GetSelectedSourceForFolderOpen()
+    {
+        if (audioListView.SelectedItems.Count == 0 || audioListView.SelectedItems[0].Tag is not AudioSourceInfo source)
+            return null;
+        return string.IsNullOrWhiteSpace(source.ResolvedPath) || !File.Exists(source.ResolvedPath) ? null : source;
+    }
+
+    /// <summary>選択中の音源ファイルをエクスプローラーで選択表示する。存在しない場合は何もしない。</summary>
+    private void OpenSelectedSourceFolder()
+    {
+        var source = GetSelectedSourceForFolderOpen();
+        if (source is null)
+            return;
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{Path.GetFullPath(source.ResolvedPath)}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException)
+        {
+            StatusMessage?.Invoke(ErrorReporting.StatusText("フォルダーを開けませんでした", ex));
+        }
     }
 
     /// <summary>
@@ -1586,10 +1618,12 @@ public sealed class AudioListView : UserControl
                 Filter = "対応音声ファイル (*.wav;*.flac)|*.wav;*.flac",
                 Title = "再リンク先の音声ファイルを選択",
                 FileName = source.FileName
-                    + (Path.GetExtension(source.ResolvedPath) is { Length: > 0 } extension ? extension : ".wav")
+                    + (Path.GetExtension(source.ResolvedPath) is { Length: > 0 } extension ? extension : ".wav"),
+                InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(session.Settings, DialogDirectoryKind.Audio)
             };
             if (dialog.ShowDialog(this) != DialogResult.OK)
                 return;
+            UiControlHelpers.RememberDialogDirectoryAndSave(session.Settings, DialogDirectoryKind.Audio, dialog.FileName);
             replacementPath = dialog.FileName;
         }
 

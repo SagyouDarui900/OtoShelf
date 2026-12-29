@@ -1,10 +1,23 @@
+using OtoShelf.Models;
+
 namespace OtoShelf;
+
+/// <summary>ファイルダイアログで記憶するフォルダーの用途。</summary>
+internal enum DialogDirectoryKind
+{
+    Project,
+    Audio,
+    Icon,
+    Export
+}
 
 /// <summary>各画面で共通するコントロール生成・装飾のヘルパー。</summary>
 internal static class UiControlHelpers
 {
     private static Icon? cachedAppIcon;
     private static bool appIconResolved;
+    // 埋め込み ICO から作った Icon は、元のストリームをアプリ終了まで保持する。
+    private static MemoryStream? embeddedAppIconStream;
 
     /// <summary>実行ファイルのアイコンをフォームへ設定する。取得できない場合は何もしない。</summary>
     public static void ApplyAppIcon(Form form)
@@ -12,19 +25,143 @@ internal static class UiControlHelpers
         if (!appIconResolved)
         {
             appIconResolved = true;
-            try
-            {
-                cachedAppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            }
-            catch (Exception ex)
-            {
-                AppLog.Write(AppLogCategories.UiControlHelpersApplyAppIcon, ex);
-                cachedAppIcon = null;
-            }
+            cachedAppIcon = LoadEmbeddedAppIcon() ?? LoadAssociatedAppIcon();
         }
 
         if (cachedAppIcon is not null)
             form.Icon = cachedAppIcon;
+    }
+
+    /// <summary>
+    /// 埋め込みリソース（OtoShelf.csproj の EmbeddedResource）からアイコンを読み込む。
+    /// ExtractAssociatedIcon は単一ファイル exe や PNG 圧縮フレームで汎用アイコンを
+    /// 返す場合があるため、埋め込みリソースを先に試す。
+    /// </summary>
+    private static Icon? LoadEmbeddedAppIcon()
+    {
+        try
+        {
+            using var stream = typeof(UiControlHelpers).Assembly.GetManifestResourceStream("OtoShelf.Assets.OtoShelf.ico");
+            if (stream is null)
+                return null;
+            embeddedAppIconStream = new MemoryStream();
+            stream.CopyTo(embeddedAppIconStream);
+            embeddedAppIconStream.Position = 0;
+            return new Icon(embeddedAppIconStream);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write(AppLogCategories.UiControlHelpersApplyAppIcon, ex);
+            embeddedAppIconStream?.Dispose();
+            embeddedAppIconStream = null;
+            return null;
+        }
+    }
+
+    private static Icon? LoadAssociatedAppIcon()
+    {
+        try
+        {
+            return Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write(AppLogCategories.UiControlHelpersApplyAppIcon, ex);
+            return null;
+        }
+    }
+
+    /// <summary>ファイルダイアログの InitialDirectory に使える、存在するフォルダーを返す。存在しない場合は null。</summary>
+    public static string? GetDialogInitialDirectory(AppSettings settings, DialogDirectoryKind kind)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var directory = kind switch
+        {
+            DialogDirectoryKind.Project => settings.LastProjectDirectory,
+            DialogDirectoryKind.Audio => settings.LastAudioDirectory,
+            DialogDirectoryKind.Icon => settings.LastIconDirectory,
+            DialogDirectoryKind.Export => settings.LastExportDirectory,
+            _ => null
+        };
+        return GetExistingDirectory(directory);
+    }
+
+    /// <summary>存在するフォルダーだけを返す。存在しない・空の場合は null。</summary>
+    internal static string? GetExistingDirectory(string? directory) =>
+        !string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory) ? directory : null;
+
+    /// <summary>
+    /// ダイアログで選んだパスからフォルダーを取り出し、用途別の記憶へ保存する。
+    /// 既に同じフォルダーが記憶されている場合は何もしない。保存に失敗してもログだけに留める。
+    /// </summary>
+    public static void RememberDialogDirectoryAndSave(AppSettings settings, DialogDirectoryKind kind, string? selectedPath)
+    {
+        if (!RememberDialogDirectory(settings, kind, selectedPath))
+            return;
+        SaveSettingsQuietly(settings);
+    }
+
+    /// <summary>ダイアログで選んだパスからフォルダーを取り出し、用途別の記憶へ保存する。値が変わった場合に true を返す。設定ファイルへの保存はしない。</summary>
+    internal static bool RememberDialogDirectory(AppSettings settings, DialogDirectoryKind kind, string? selectedPath)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (string.IsNullOrWhiteSpace(selectedPath))
+            return false;
+
+        string? directory;
+        try
+        {
+            var fullPath = Path.GetFullPath(selectedPath);
+            directory = Directory.Exists(fullPath) ? fullPath : Path.GetDirectoryName(fullPath);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+            return false;
+
+        var current = kind switch
+        {
+            DialogDirectoryKind.Project => settings.LastProjectDirectory,
+            DialogDirectoryKind.Audio => settings.LastAudioDirectory,
+            DialogDirectoryKind.Icon => settings.LastIconDirectory,
+            DialogDirectoryKind.Export => settings.LastExportDirectory,
+            _ => null
+        };
+        if (string.Equals(current, directory, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        switch (kind)
+        {
+            case DialogDirectoryKind.Project:
+                settings.LastProjectDirectory = directory;
+                break;
+            case DialogDirectoryKind.Audio:
+                settings.LastAudioDirectory = directory;
+                break;
+            case DialogDirectoryKind.Icon:
+                settings.LastIconDirectory = directory;
+                break;
+            case DialogDirectoryKind.Export:
+                settings.LastExportDirectory = directory;
+                break;
+        }
+        return true;
+    }
+
+    /// <summary>設定ファイルを保存する。失敗した場合はログだけに留め、呼び出し側へ例外を投げない。</summary>
+    internal static void SaveSettingsQuietly(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        try
+        {
+            AppSettingsStore.Save(settings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            AppLog.Write(AppLogCategories.AppSettingsStoreSave, ex);
+        }
     }
 
     /// <summary>
