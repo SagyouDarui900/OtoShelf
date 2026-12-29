@@ -72,7 +72,7 @@ public static class AudioRangeExporter
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                AppLog.Write("clip-export-cleanup", ex, $"一時ファイルを削除できませんでした: {temporaryPath}");
+                AppLog.Write(AppLogCategories.ClipExportCleanup, ex, $"一時ファイルを削除できませんでした: {temporaryPath}");
             }
         }
     }
@@ -343,7 +343,7 @@ public static class AudioRangeExporter
         catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or InvalidOperationException or COMException)
         {
             // FLAC 等の読み取り失敗はスナップ省略として扱い、書き出し自体は継続する。
-            AppLog.Write("clip-zero-crossing", ex);
+            AppLog.Write(AppLogCategories.ClipZeroCrossing, ex);
             return null;
         }
         finally

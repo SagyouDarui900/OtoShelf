@@ -182,7 +182,7 @@ internal sealed class AboutDialog : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            AppLog.Write("about", ex, $"{fileName} を読み込めませんでした");
+            AppLog.Write(AppLogCategories.About, ex, $"{fileName} を読み込めませんでした");
         }
         return fallback;
     }

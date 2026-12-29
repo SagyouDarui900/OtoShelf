@@ -83,7 +83,7 @@ public sealed class AudioPlaybackController : IDisposable
             catch (Exception ex) when (IsPlaybackException(ex))
             {
                 // 画面反映用の読み取り失敗で未処理例外にしない。終端判定はタイマー側が行う。
-                AppLog.Write("playback-position", ex);
+                AppLog.Write(AppLogCategories.PlaybackPosition, ex);
                 return null;
             }
         }
@@ -190,7 +190,7 @@ public sealed class AudioPlaybackController : IDisposable
         }
         catch (InvalidOperationException ex)
         {
-            AppLog.Write("playback-stop-post", ex);
+            AppLog.Write(AppLogCategories.PlaybackStopPost, ex);
         }
     }
 
@@ -301,7 +301,7 @@ public sealed class AudioPlaybackController : IDisposable
         }
         catch (Exception ex) when (IsPlaybackException(ex))
         {
-            AppLog.Write("playback-stop", ex);
+            AppLog.Write(AppLogCategories.PlaybackStop, ex);
         }
         try
         {
@@ -309,7 +309,7 @@ public sealed class AudioPlaybackController : IDisposable
         }
         catch (Exception ex) when (IsPlaybackException(ex))
         {
-            AppLog.Write("playback-stop", ex);
+            AppLog.Write(AppLogCategories.PlaybackStop, ex);
         }
         try
         {
@@ -317,7 +317,7 @@ public sealed class AudioPlaybackController : IDisposable
         }
         catch (Exception ex) when (IsPlaybackException(ex))
         {
-            AppLog.Write("playback-stop", ex);
+            AppLog.Write(AppLogCategories.PlaybackStop, ex);
         }
     }
 

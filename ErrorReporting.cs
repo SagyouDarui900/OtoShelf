@@ -41,14 +41,14 @@ internal static class ErrorReporting
     /// <summary>ステータスバー向けの短い文面を作り、例外をログへ記録する。</summary>
     public static string StatusText(string headline, Exception exception)
     {
-        AppLog.Write("error", exception, headline);
+        AppLog.Write(AppLogCategories.Error, exception, headline);
         return $"{headline}: {Describe(exception)}";
     }
 
     /// <summary>エラーダイアログを表示し、例外をログへ記録する。</summary>
     public static void ShowError(IWin32Window? owner, string headline, Exception exception, string title = "エラー", MessageBoxIcon icon = MessageBoxIcon.Error)
     {
-        AppLog.Write("error", exception, headline);
+        AppLog.Write(AppLogCategories.Error, exception, headline);
         var text =
             $"{headline}。\n{Describe(exception)}\n\n" +
             $"詳細はログに記録しました: {AppLog.CurrentLogPath}\n" +
@@ -59,7 +59,7 @@ internal static class ErrorReporting
     /// <summary>未処理例外のダイアログを表示する（Program のハンドラから使う）。</summary>
     public static void ShowUnhandledError(Exception exception, bool canContinue)
     {
-        AppLog.Write("unhandled", exception);
+        AppLog.Write(AppLogCategories.Unhandled, exception);
         var text =
             "予期しないエラーが発生しました。\n" +
             (canContinue

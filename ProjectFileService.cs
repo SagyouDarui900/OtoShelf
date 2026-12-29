@@ -32,19 +32,26 @@ internal static class ProjectFileService
         if (string.IsNullOrWhiteSpace(project.Name))
             project.Name = Path.GetFileNameWithoutExtension(fullTargetPath);
         var projectDirectory = Path.GetDirectoryName(fullTargetPath);
-        var originalIconPath = project.IconImagePath;
-        if (!string.IsNullOrWhiteSpace(originalIconPath) && !string.IsNullOrWhiteSpace(projectDirectory))
-            project.IconImagePath = ToRelativePathIfInside(originalIconPath, projectDirectory);
+        var iconImagePath = project.IconImagePath;
+        if (!string.IsNullOrWhiteSpace(iconImagePath) && !string.IsNullOrWhiteSpace(projectDirectory))
+            iconImagePath = ToRelativePathIfInside(iconImagePath, projectDirectory);
 
-        string json;
-        try
-        {
-            json = JsonSerializer.Serialize(project, IndentedJsonOptions);
-        }
-        finally
-        {
-            project.IconImagePath = originalIconPath;
-        }
+        // ライブモデルは書き換えず、保存用のコピーに相対パスを詰めてシリアライズする。
+        var dto = new ProjectSaveDto(
+            project.Version,
+            project.Name,
+            project.NativeFormatVersion,
+            project.NativeSourceJsonPath,
+            project.AudioFilePath,
+            iconImagePath,
+            project.Lyrics,
+            project.TargetPitches,
+            project.EnglishReadingOverrides,
+            project.Phonemes,
+            project.AudioSources,
+            project.AudioFolders,
+            project.LyricAssignments);
+        var json = JsonSerializer.Serialize(dto, IndentedJsonOptions);
         ProjectFileStore.Save(fullTargetPath, json);
     }
 
@@ -67,4 +74,26 @@ internal static class ProjectFileService
 
         return path;
     }
+
+    /// <summary>
+    /// 保存専用 DTO。OnsoProject と同じプロパティを同じ順序・同じ型で並べ、
+    /// 同じ JsonSerializerOptions でシリアライズするため、保存する JSON は
+    /// ライブモデルを直接シリアライズした場合と同一になる。IconImagePath
+    /// だけ保存用の相対パスを入れる。OnsoProject にプロパティを追加したら、
+    /// ここにも同じ順序・同じ型で追加すること。追加を忘れると保存 JSON から漏れる。
+    /// </summary>
+    private sealed record ProjectSaveDto(
+        int Version,
+        string Name,
+        string? NativeFormatVersion,
+        string? NativeSourceJsonPath,
+        string? AudioFilePath,
+        string? IconImagePath,
+        string Lyrics,
+        List<double?> TargetPitches,
+        Dictionary<string, string> EnglishReadingOverrides,
+        List<PhonemeEntry> Phonemes,
+        List<AudioSourceInfo> AudioSources,
+        List<string> AudioFolders,
+        List<LyricAssignment> LyricAssignments);
 }

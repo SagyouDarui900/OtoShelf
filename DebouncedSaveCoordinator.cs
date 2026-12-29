@@ -34,7 +34,10 @@ public sealed class DebouncedSaveCoordinator : IDisposable
     private readonly CancellationTokenSource lifetimeCancellation = new();
     private readonly object stateLock = new();
     // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
+    // CA2213: 上記の設計により Dispose しない。
+#pragma warning disable CA2213
     private CancellationTokenSource? delayCancellation;
+#pragma warning restore CA2213
     private long requestedGeneration;
     private long savedGeneration;
     private Exception? lastError;

@@ -15,9 +15,12 @@ namespace OtoShelf;
 public sealed class MainForm : Form
 {
     private readonly ProjectSession session = new();
+    // CA2213: Controls ツリーへ追加した子コントロールは親の base.Dispose が破棄するため、明示的な Dispose は不要である。
+#pragma warning disable CA2213
     private readonly AudioCutView cutView;
     private readonly LyricTableView lyricView;
     private readonly AudioListView listView;
+#pragma warning restore CA2213
 
     private OnsoProject project { get => session.Project; set => session.Project = value; }
     private string? projectPath { get => session.ProjectPath; set => session.ProjectPath = value; }
@@ -35,15 +38,21 @@ public sealed class MainForm : Form
 
     private MainMenuBuilder? mainMenu;
 
+    // CA2213: Controls ツリーへ追加した子コントロールは親の base.Dispose が破棄するため、明示的な Dispose は不要である。
+#pragma warning disable CA2213
     private readonly Panel workArea = new() { Dock = DockStyle.Fill, BackColor = UiTheme.AppBackground };
 
     private Panel? statusPanel;
 
     private readonly Label status = new() { AutoSize = true, Text = "プロジェクトを開くか、音源を追加してください（Ctrl+F）" };
+#pragma warning restore CA2213
 
     private readonly UndoRedoHistory<EditorState> editHistory = new(30);
 
+    // CA2213: Dispose() 自体は呼ばないが、Dispose 内で DisposeFolderWatcher・Stop・DisposePlaybackAndClips を呼んでおり、PlaybackCoordinator.Dispose() と同じ解放を行っている。
+#pragma warning disable CA2213
     private readonly PlaybackCoordinator playbackCoordinator;
+#pragma warning restore CA2213
 
     private readonly MainNavigationController navigation;
 
@@ -56,7 +65,10 @@ public sealed class MainForm : Form
     private bool restartConfirmed;
 
     // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
+    // CA2213: 上記の設計により Dispose しない。
+#pragma warning disable CA2213
     private CancellationTokenSource? audioLoadCancellation;
+#pragma warning restore CA2213
 
     private long audioLoadGeneration;
 
@@ -428,7 +440,7 @@ public sealed class MainForm : Form
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
             {
-                AppLog.Write("settings", ex, "起動時メニュー設定を保存できませんでした");
+                AppLog.Write(AppLogCategories.Settings, ex, "起動時メニュー設定を保存できませんでした");
             }
         }
 
@@ -518,7 +530,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException or COMException)
         {
-            AppLog.Write("custom-icon-load", ex, dialog.FileName);
+            AppLog.Write(AppLogCategories.CustomIconLoad, ex, dialog.FileName);
             var message = ex is COMException
                 ? "画像をデコードできませんでした。WebP の場合は Microsoft Store の「WebP 画像拡張機能」が導入されているか確認してください。"
                 : ErrorReporting.Describe(ex);
@@ -851,6 +863,8 @@ public sealed class MainForm : Form
                 : $"音声を読み込めませんでした。音素データは保持されています。{audioLoadError}");
         else if (loadResult.ImportedFromNativeJson)
             SetStatus($"音素DB形式JSONを読み込みました（{project.AudioSources.Count}音声 / {project.Phonemes.Count}音素）。元ファイルは変更しません。");
+        else if (loadResult.IconSkipped)
+            SetStatus("プロジェクトのアイコン画像を読み込めませんでした（UNCパスまたはプロジェクト外への相対パスのため）。アイコン画像を再設定してください。");
         else
             UpdateStatus();
         UpdateWindowTitle();
@@ -1198,7 +1212,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            AppLog.Write("settings", ex, "ウィンドウ状態を保存できませんでした");
+            AppLog.Write(AppLogCategories.Settings, ex, "ウィンドウ状態を保存できませんでした");
         }
     }
 
@@ -1211,7 +1225,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            AppLog.Write("settings", ex, "最近使ったプロジェクトを保存できませんでした");
+            AppLog.Write(AppLogCategories.Settings, ex, "最近使ったプロジェクトを保存できませんでした");
         }
     }
 
@@ -1236,7 +1250,7 @@ public sealed class MainForm : Form
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    AppLog.Write("settings", ex, "最近使ったプロジェクトを保存できませんでした");
+                    AppLog.Write(AppLogCategories.Settings, ex, "最近使ったプロジェクトを保存できませんでした");
                 }
                 SetStatus($"履歴から削除しました: {Path.GetFileName(path)}");
             }
@@ -1373,7 +1387,7 @@ public sealed class MainForm : Form
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
             SetStatus($"音声を読み込めませんでした。音素情報は保持されています。{ErrorReporting.Describe(ex)}");
-            AppLog.Write("audio-load", ex);
+            AppLog.Write(AppLogCategories.AudioLoad, ex);
             return new AudioLoadResult(false, false, ErrorReporting.Describe(ex), false);
         }
         if (preloadedWave is null && wave is not null && string.Equals(fullPath, activeAudioPath, StringComparison.OrdinalIgnoreCase))
@@ -1428,7 +1442,7 @@ public sealed class MainForm : Form
         {
             if (IsStale())
             {
-                AppLog.Write("audio-load", ex);
+                AppLog.Write(AppLogCategories.AudioLoad, ex);
                 return new AudioLoadResult(false, false, ErrorReporting.Describe(ex), true);
             }
 
@@ -1436,7 +1450,7 @@ public sealed class MainForm : Form
             cutView.ClearWave($"音声を読み込めません: {Path.GetFileName(fullPath)}");
             ApplyFilter();
             SetStatus($"音声を読み込めませんでした。音素情報は保持されています。{ErrorReporting.Describe(ex)}");
-            AppLog.Write("audio-load", ex);
+            AppLog.Write(AppLogCategories.AudioLoad, ex);
             afterLoad?.Invoke();
             return new AudioLoadResult(false, false, ErrorReporting.Describe(ex), false);
         }

@@ -141,7 +141,7 @@ public static class NativeProjectExporter
         }
         catch (ArgumentException ex)
         {
-            AppLog.Write("NativeProjectExporter.MakeRelativePath", ex);
+            AppLog.Write(AppLogCategories.NativeProjectExporterMakeRelativePath, ex);
             return path;
         }
     }

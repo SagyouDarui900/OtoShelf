@@ -153,38 +153,38 @@ internal sealed class MainNavigationController : IDisposable
         UpdateNavigationButtons();
 
         // 切り替え中の途中描画（背景露出や空テーブル表示）を抑止する。
-        // 描画停止中に対象ページを更新し、先に新ページを表示してから旧ページを隠す。
+        // 可視切替とレイアウト確定を描画停止中に終えてから、ページ固有の
+        // 再表示を行う。Refresh* を描画停止・レイアウト中断中に呼ぶと、
+        // 再バインドなどが止まることがあるため、ここでは呼ばない。
         UiControlHelpers.SuspendDrawing(workArea);
         workArea.SuspendLayout();
         try
         {
-            if (index == 0)
-            {
-                callbacks.RefreshCutPage();
-            }
-            else if (index == 1)
-            {
-                callbacks.RefreshLyricPageIfNeeded();
-            }
-            else if (index == 2)
-            {
-                callbacks.RefreshListPageIfNeeded();
-            }
-
             pages[index].Visible = true;
-            pages[index].BringToFront();
             for (var i = 0; i < pages.Length; i++)
             {
                 if (i != index && pages[i].Visible)
                     pages[i].Visible = false;
             }
-
-            callbacks.RefreshPlaybackPositionForPage(index);
         }
         finally
         {
             workArea.ResumeLayout(performLayout: true);
             UiControlHelpers.ResumeDrawing(workArea);
+        }
+
+        callbacks.RefreshPlaybackPositionForPage(index);
+        if (index == 0)
+        {
+            callbacks.RefreshCutPage();
+        }
+        else if (index == 1)
+        {
+            callbacks.RefreshLyricPageIfNeeded();
+        }
+        else if (index == 2)
+        {
+            callbacks.RefreshListPageIfNeeded();
         }
     }
 
@@ -248,7 +248,7 @@ internal sealed class MainNavigationController : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
             {
-                AppLog.Write("nav-custom-icon", ex, iconPath);
+                AppLog.Write(AppLogCategories.NavCustomIcon, ex, iconPath);
             }
         }
 

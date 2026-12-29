@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace OtoShelf.Models;
 
-public sealed record ProjectLoadResult(OnsoProject Project, bool ImportedFromNativeJson);
+public sealed record ProjectLoadResult(OnsoProject Project, bool ImportedFromNativeJson, bool IconSkipped = false);
 
 public static class ProjectFileStore
 {
@@ -34,8 +34,8 @@ public static class ProjectFileStore
 
         var loaded = root.Deserialize<OnsoProject>()
             ?? throw new InvalidDataException("プロジェクトファイルが空です。");
-        NormalizeLoadedProject(loaded, Path.GetDirectoryName(fullPath) ?? string.Empty);
-        return new ProjectLoadResult(loaded, ImportedFromNativeJson: false);
+        var iconSkipped = NormalizeLoadedProject(loaded, Path.GetDirectoryName(fullPath) ?? string.Empty);
+        return new ProjectLoadResult(loaded, ImportedFromNativeJson: false, IconSkipped: iconSkipped);
     }
 
     private static bool IsNativeProjectJson(JsonElement root)
@@ -46,8 +46,10 @@ public static class ProjectFileStore
         return root.TryGetProperty("Version", out var version) && version.ValueKind == JsonValueKind.String;
     }
 
-    private static void NormalizeLoadedProject(OnsoProject loaded, string projectDirectory)
+    // アイコン画像の読み込みをスキップしたかどうかを返す。スキップした場合は呼び出し側で画面に表示する。
+    private static bool NormalizeLoadedProject(OnsoProject loaded, string projectDirectory)
     {
+        var iconSkipped = false;
         loaded.Lyrics ??= string.Empty;
         loaded.Phonemes ??= [];
         loaded.AudioSources ??= [];
@@ -77,7 +79,11 @@ public static class ProjectFileStore
         if (!string.IsNullOrWhiteSpace(loaded.AudioFilePath))
             loaded.AudioFilePath = ResolveProjectPath(loaded.AudioFilePath, projectDirectory);
         if (!string.IsNullOrWhiteSpace(loaded.IconImagePath))
-            loaded.IconImagePath = ResolveProjectPath(loaded.IconImagePath, projectDirectory);
+        {
+            var resolvedIcon = ResolveProjectPath(loaded.IconImagePath, projectDirectory, ProjectPathKind.Icon);
+            iconSkipped = string.IsNullOrEmpty(resolvedIcon);
+            loaded.IconImagePath = resolvedIcon;
+        }
         foreach (var source in loaded.AudioSources)
         {
             if (string.IsNullOrWhiteSpace(source.ResolvedPath))
@@ -132,21 +138,71 @@ public static class ProjectFileStore
                 })
                 .ToList();
         }
+
+        return iconSkipped;
     }
 
-    private static string ResolveProjectPath(string path, string projectDirectory)
+    private enum ProjectPathKind
+    {
+        Other,
+        Icon
+    }
+
+    private static string ResolveProjectPath(string path, string projectDirectory, ProjectPathKind kind = ProjectPathKind.Other)
     {
         if (string.IsNullOrWhiteSpace(path))
             return string.Empty;
 
+        string fullPath;
         try
         {
-            return Path.GetFullPath(Path.IsPathFullyQualified(path) ? path : Path.Combine(projectDirectory, path));
+            fullPath = Path.GetFullPath(Path.IsPathFullyQualified(path) ? path : Path.Combine(projectDirectory, path));
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
             throw new InvalidDataException($"プロジェクト内のパスが不正です: {path}", ex);
         }
+
+        // 落とす対象は UNC パスと、相対パスで `..` によりプロジェクト外へ脱出するものに絞る。
+        // 絶対パス（非 UNC）はこのアプリ自身がユーザー選択を保存する形式であり、アイコンも
+        // 音声ファイルもプロジェクト外に置く正当な使い方があるため、そのまま残す。
+        var isUnc = IsUncPath(fullPath);
+        var isRelativeEscape = !isUnc && !Path.IsPathFullyQualified(path) && IsOutsideProjectDirectory(fullPath, projectDirectory);
+        if (!isUnc && !isRelativeEscape)
+            return fullPath;
+
+        var reason = isUnc ? "UNCパス" : "プロジェクトフォルダー外への相対パス";
+        if (kind == ProjectPathKind.Icon)
+        {
+            // アイコンは読み込み時に UI スレッドで自動的に読み込まれる
+            // (MainNavigationController.UpdateBadge -> EnsureBadgeImages -> WicImageLoader.LoadBitmap)。
+            // UNC パスではネットワークアクセスが発生しうるため、またプロジェクト外への
+            // 脱出パスでは意図しないファイルの読み込みにつながるため、アイコンとしては扱わない。
+            AppLog.Write(AppLogCategories.ProjectFileStoreLoad, null, $"アイコン画像の{reason}のため自動読み込みをスキップしました: {path}");
+            return string.Empty;
+        }
+
+        // 音声ファイルはユーザーが明示的に選んだもので、プロジェクト外に置く正当な
+        // 使い方があるため、解決方法は変えず警告だけを出す。
+        AppLog.Write(AppLogCategories.ProjectFileStoreLoad, null, $"プロジェクト内の{reason}を検出しました（パスはそのまま使います）: {path}");
+        return fullPath;
+    }
+
+    private static bool IsUncPath(string fullPath) =>
+        fullPath.StartsWith(@"\\", StringComparison.Ordinal);
+
+    private static bool IsOutsideProjectDirectory(string fullPath, string projectDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(projectDirectory))
+            return false;
+
+        var fullBase = Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectDirectory));
+        var fullCandidate = Path.TrimEndingDirectorySeparator(fullPath);
+        if (string.Equals(fullCandidate, fullBase, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var prefix = fullBase + Path.DirectorySeparatorChar;
+        return !fullCandidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 
     public static void Save(string path, string contents)
@@ -198,7 +254,7 @@ public static class ProjectFileStore
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                AppLog.Write("ProjectFileStore.Save", ex, $"一時ファイルを削除できませんでした: {temporaryPath}");
+                AppLog.Write(AppLogCategories.ProjectFileStoreSave, ex, $"一時ファイルを削除できませんでした: {temporaryPath}");
             }
             try
             {
@@ -207,7 +263,7 @@ public static class ProjectFileStore
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                AppLog.Write("ProjectFileStore.Save", ex, $"一時バックアップを削除できませんでした: {temporaryBackupPath}");
+                AppLog.Write(AppLogCategories.ProjectFileStoreSave, ex, $"一時バックアップを削除できませんでした: {temporaryBackupPath}");
             }
         }
     }

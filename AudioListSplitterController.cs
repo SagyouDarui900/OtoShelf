@@ -179,7 +179,7 @@ internal sealed class AudioListSplitterController : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
-            AppLog.Write("settings", ex, "スプリッター設定を保存できませんでした");
+            AppLog.Write(AppLogCategories.Settings, ex, "スプリッター設定を保存できませんでした");
         }
     }
 

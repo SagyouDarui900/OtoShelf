@@ -34,8 +34,8 @@ internal static class WicImageLoader
                 var bytes = File.ReadAllBytes(fullPath);
                 using var stream = new MemoryStream(bytes, writable: false);
                 using var source = Image.FromStream(stream, useEmbeddedColorManagement: true, validateImageData: true);
-                ApplyExifOrientation(source);
                 ValidateDimensions(source.Width, source.Height);
+                ApplyExifOrientation(source);
                 var copy = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
                 try
                 {
@@ -52,7 +52,7 @@ internal static class WicImageLoader
             catch (Exception ex) when (ex is ArgumentException or ExternalException or OutOfMemoryException)
             {
                 // GDI+ で開けない形式（拡張子偽装の WebP 等）は WIC で再試行する。
-                AppLog.Write("image-load-gdi", ex, $"WIC へフォールバックします: {fullPath}");
+                AppLog.Write(AppLogCategories.ImageLoadGdi, ex, $"WIC へフォールバックします: {fullPath}");
             }
         }
 
@@ -86,7 +86,7 @@ internal static class WicImageLoader
         }
         catch (Exception ex) when (ex is ArgumentException or ExternalException)
         {
-            AppLog.Write("image-exif-orientation", ex);
+            AppLog.Write(AppLogCategories.ImageExifOrientation, ex);
         }
     }
 

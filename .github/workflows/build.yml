@@ -8,9 +8,15 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
       - name: Test
-        run: dotnet test .\tests\OtoShelf.Tests\OtoShelf.Tests.csproj --configuration Release --nologo --blame-hang-timeout 300s
+        run: dotnet test .\tests\OtoShelf.Tests\OtoShelf.Tests.csproj --configuration Release --nologo --blame-hang-timeout 300s --blame-hang-dump-type mini --logger "trx;LogFileName=test-results.trx" --results-directory TestResults
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: TestResults

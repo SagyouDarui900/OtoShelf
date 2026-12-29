@@ -151,7 +151,7 @@ public sealed class AudioListView : UserControl
         if (disposing)
         {
             CancelAudioPitchPreview();
-            thumbnailCache.DisposeGeneration();
+            thumbnailCache.Dispose();
             audioSearchDebounceTimer.Dispose();
             toolTip.Dispose();
             audioListContextMenu.Dispose();
@@ -228,9 +228,12 @@ public sealed class AudioListView : UserControl
 
     private bool applyingColumnWidths;
 
+    // CA2213: Controls ツリーへ追加した子コントロールは親の base.Dispose が破棄するため、明示的な Dispose は不要である。
+#pragma warning disable CA2213
     private Panel? previewHeaderPanel;
 
     private TableLayoutPanel? sourcePropertiesPanel;
+#pragma warning restore CA2213
 
     /// <summary>列幅をUIフォントサイズへ連動させる。計算は UiTheme.ComputeScaledColumnWidth による。</summary>
     internal static int ComputeScaledColumnWidth(int baseWidth, double fontSize) =>
@@ -795,6 +798,8 @@ public sealed class AudioListView : UserControl
         return preview;
     }
 
+    // CA2213: Controls ツリーへ追加した子コントロールは親の base.Dispose が破棄するため、明示的な Dispose は不要である。
+#pragma warning disable CA2213
     private readonly ListView audioListView = new()
     {
         Dock = DockStyle.Fill,
@@ -811,17 +816,23 @@ public sealed class AudioListView : UserControl
     private readonly TextBox audioSourceTags = new() { Dock = DockStyle.Fill };
 
     private readonly TextBox audioSourceMemo = new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical };
+#pragma warning restore CA2213
 
     private readonly AudioFolderTreeController folderTree;
 
+    // CA2213: Controls ツリーへ追加した子コントロールは親の base.Dispose が破棄するため、明示的な Dispose は不要である。
+#pragma warning disable CA2213
     private readonly AudioPitchPreviewPanel audioPitchPreview = new() { Dock = DockStyle.Fill };
 
     private readonly Label audioPreviewTitle = new() { Dock = DockStyle.Fill, ForeColor = UiTheme.TextPrimary, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
 
     private readonly Label audioPreviewStatus = new() { Dock = DockStyle.Top, Height = 26, ForeColor = UiTheme.TextMuted, AutoEllipsis = true };
+#pragma warning restore CA2213
 
     private readonly AudioListSplitterController splitters;
 
+    // CA2213: Controls ツリーへ追加した子コントロールは親の base.Dispose が破棄するため、明示的な Dispose は不要である。
+#pragma warning disable CA2213
     private Panel? audioPreviewPane;
 
     private Button? togglePreviewPaneButton;
@@ -835,6 +846,7 @@ public sealed class AudioListView : UserControl
     private readonly CheckBox audioListLoopBox = new() { Text = "ループ", AutoSize = true };
 
     private readonly CheckBox audioListContinuousBox = new() { Text = "連続再生", AutoSize = true };
+#pragma warning restore CA2213
 
     private string? lastPreviewedAudioPath;
 
@@ -880,7 +892,7 @@ public sealed class AudioListView : UserControl
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            AppLog.Write("AudioListView.GetRelinkCandidateCount", ex);
+            AppLog.Write(AppLogCategories.AudioListViewGetRelinkCandidateCount, ex);
             key = path;
         }
 
@@ -888,7 +900,10 @@ public sealed class AudioListView : UserControl
     }
 
     // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
+    // CA2213: 上記の設計により Dispose しない。
+#pragma warning disable CA2213
     private CancellationTokenSource? pitchPreviewCancellation;
+#pragma warning restore CA2213
 
     private long pitchPreviewGeneration;
 
@@ -1279,7 +1294,7 @@ public sealed class AudioListView : UserControl
         var stillCurrent = false;
         try
         {
-            peaks = await BackgroundWork.RunThumbnailAsync(path, 128, token).ConfigureAwait(false);
+            peaks = await BackgroundWork.RunThumbnailAsync(path, 128, token, BackgroundWorkLane.Background).ConfigureAwait(false);
 
             try
             {
@@ -1304,7 +1319,7 @@ public sealed class AudioListView : UserControl
             }
             catch (Exception statEx) when (statEx is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                AppLog.Write("AudioListView.LoadAudioWaveformThumbnailAsync", statEx);
+                AppLog.Write(AppLogCategories.AudioListViewLoadAudioWaveformThumbnailAsync, statEx);
                 stillCurrent = false;
             }
         }
@@ -2196,7 +2211,7 @@ public sealed class AudioListView : UserControl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
-            AppLog.Write("settings", ex, "Audio List 再生設定を保存できませんでした");
+            AppLog.Write(AppLogCategories.Settings, ex, "Audio List 再生設定を保存できませんでした");
         }
     }
 

@@ -236,7 +236,7 @@ internal sealed class ProjectLauncherDialog : Form
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                AppLog.Write("ProjectLauncherDialog.Stat", ex, entry.Path);
+                AppLog.Write(AppLogCategories.ProjectLauncherDialogStat, ex, entry.Path);
                 return (entry.Item, Exists: false, UpdatedText: "—");
             }
         }).ToArray());

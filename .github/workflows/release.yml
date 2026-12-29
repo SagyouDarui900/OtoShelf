@@ -12,8 +12,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
 
@@ -27,7 +27,10 @@ jobs:
           if ($env:GITHUB_REF -like "refs/tags/v*") {
             $version = $env:GITHUB_REF_NAME.TrimStart("v")
           } else {
-            $version = "0.1.8-dev"
+            $csproj = [xml](Get-Content OtoShelf.csproj -Encoding utf8)
+            $baseVersion = $csproj.Project.PropertyGroup.Version | Select-Object -First 1
+            if (-not $baseVersion) { throw "OtoShelf.csproj に <Version> がありません。" }
+            $version = "$baseVersion-dev"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "zip=OtoShelf-v$version-win-x64.zip" >> $env:GITHUB_OUTPUT
@@ -87,7 +90,7 @@ jobs:
 
       - name: Upload artifact (manual run)
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: OtoShelf-win-x64
           path: |

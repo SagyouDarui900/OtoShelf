@@ -34,7 +34,10 @@ public sealed class PhonemeClipService : IDisposable
 {
     private readonly Dictionary<Guid, (string Signature, string ClipPath)> cache = [];
     private readonly object cacheLock = new();
+    // CA2213: AvailableWaitHandle を取得しておらず、実行中の GenerateAsync の Release と競合するため破棄しない（Dispose のコメントを参照）。
+#pragma warning disable CA2213
     private readonly SemaphoreSlim generationGate = new(1, 1);
+#pragma warning restore CA2213
     private long cacheEpoch;
     private volatile bool disposed;
 
@@ -156,7 +159,7 @@ public sealed class PhonemeClipService : IDisposable
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException or COMException)
         {
-            AppLog.Write("clip-generation", ex);
+            AppLog.Write(AppLogCategories.ClipGeneration, ex);
             return new PhonemeClipResult(null, null, ErrorReporting.Describe(ex), FromCache: false);
         }
 

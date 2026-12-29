@@ -238,7 +238,9 @@ public sealed class Optimization2Tests
         var results = await Task.WhenAll(tasks);
 
         Assert.Equal(12, results.Length);
-        Assert.True(maximum <= BackgroundWork.MaxConcurrent, $"同時実行数が上限を超えた: {maximum}");
+        // 既定レーンは Interactive のため、施行される上限は MaxInteractiveConcurrent である。
+        // MaxConcurrent は両レーン合計の参考値であり、ここでは使わない。
+        Assert.True(maximum <= BackgroundWork.MaxInteractiveConcurrent, $"同時実行数が上限を超えた: {maximum}");
         Assert.True(maximum >= 2, $"並行実行されていない: {maximum}");
         if (OperatingSystem.IsWindows())
             Assert.All(priorities, priority => Assert.Equal(ThreadPriority.BelowNormal, priority));

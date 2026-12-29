@@ -17,7 +17,7 @@ public sealed class WaveFile
     // 概要ピークへの集約が従来の全走査と一致するよう、8192の倍数に保つこと。
     private const int MaximumDetailedPreviewBins = 524_288;
     private const int MaximumFlacInitialCapacity = 16_777_216;
-    private const int MaximumFlacSamples = 256 * 1024 * 1024;
+    private const int MaximumSamples = 256 * 1024 * 1024;
 
     private WaveFile(short channels, int sampleRate, short bitsPerSample, float[] samples, CancellationToken cancellationToken = default)
     {
@@ -128,8 +128,10 @@ public sealed class WaveFile
         var frameSize = bytesPerSample * channels;
         if (blockAlign != frameSize || byteRate != (long)sampleRate * frameSize || dataLength == 0 || dataLength % frameSize != 0)
             throw new InvalidDataException("WAVのブロックサイズまたは音声データが不正です。");
-        var frameCount = (int)(dataLength / frameSize);
-        var samples = new float[frameCount];
+        var frameCount = dataLength / frameSize;
+        if (frameCount > MaximumSamples)
+            throw new InvalidDataException("WAV音声が長すぎるため読み込めません。");
+        var samples = new float[(int)frameCount];
         ConvertDataChunk(stream, dataOffset, dataLength, audioFormat, channels, bitsPerSample, bytesPerSample, frameSize, samples, cancellationToken);
 
         return new WaveFile(channels, sampleRate, bitsPerSample, samples, cancellationToken);
@@ -240,7 +242,7 @@ public sealed class WaveFile
                         throw new InvalidDataException("FLACのデコード結果が不完全な音声フレームで終わっています。");
 
                     var framesRead = samplesRead / channelCount;
-                    if (samples.Count + framesRead > MaximumFlacSamples)
+                    if (samples.Count + framesRead > MaximumSamples)
                         throw new InvalidDataException("FLAC音声が長すぎるため読み込めません。");
 
                     for (var index = 0; index < samplesRead; index += channelCount)

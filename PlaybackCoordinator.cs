@@ -25,7 +25,10 @@ internal sealed class PlaybackCoordinator : IDisposable
     private readonly PhonemeClipService clipService = new();
     private readonly AudioLibraryWatcherService libraryWatcher = new();
     // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
+    // CA2213: 上記の設計により Dispose しない。
+#pragma warning disable CA2213
     private CancellationTokenSource? clipGenerationCancellation;
+#pragma warning restore CA2213
     private int activePageIndex;
     private bool disposed;
 

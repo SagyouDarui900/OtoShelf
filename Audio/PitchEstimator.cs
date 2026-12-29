@@ -36,7 +36,11 @@ public static class PitchEstimator
 
     private static readonly ConcurrentDictionary<int, double[]> HannWindows = new();
 
-    public static double? EstimatePitchHz(WaveFile wave, double startSeconds, double endSeconds)
+    /// <summary>単区間の音程を推定する。キャンセルには対応しない呼び出し用の互換オーバーロード。</summary>
+    public static double? EstimatePitchHz(WaveFile wave, double startSeconds, double endSeconds) =>
+        EstimatePitchHz(wave, startSeconds, endSeconds, CancellationToken.None);
+
+    public static double? EstimatePitchHz(WaveFile wave, double startSeconds, double endSeconds, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(wave);
         if (!double.IsFinite(startSeconds) || !double.IsFinite(endSeconds) || startSeconds < 0 || endSeconds <= startSeconds)
@@ -63,6 +67,9 @@ public static class PitchEstimator
         using var buffers = new FrameBuffers(frameLength, maximumLag);
         foreach (var frameStart in frameStarts)
         {
+            // フレームは最大8件のため、フレーム単位での確認で十分に早く止まる。
+            // 1フレーム内の EstimateFrame は同期処理のため、途中でのキャンセルは次のフレーム境界まで待つ。
+            cancellationToken.ThrowIfCancellationRequested();
             var estimate = EstimateFrame(
                 wave.Samples,
                 firstSourceSample,

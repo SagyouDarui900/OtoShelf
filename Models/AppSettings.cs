@@ -170,7 +170,7 @@ public static class AppSettingsStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
-            AppLog.Write("AppSettingsStore.Load", ex);
+            AppLog.Write(AppLogCategories.AppSettingsStoreLoad, ex);
             return new AppSettings();
         }
     }
@@ -219,7 +219,7 @@ public static class AppSettingsStore
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                AppLog.Write("AppSettingsStore.Save", ex, $"一時ファイルを削除できませんでした: {temporaryPath}");
+                AppLog.Write(AppLogCategories.AppSettingsStoreSave, ex, $"一時ファイルを削除できませんでした: {temporaryPath}");
             }
         }
     }

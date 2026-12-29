@@ -13,11 +13,11 @@ internal static class Program
             if (e.ExceptionObject is Exception exception)
                 ErrorReporting.ShowUnhandledError(exception, canContinue: false);
             else
-                AppLog.Write("unhandled", null, e.ExceptionObject?.ToString());
+                AppLog.Write(AppLogCategories.Unhandled, null, e.ExceptionObject?.ToString());
         };
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
-            AppLog.Write("unobserved-task", e.Exception);
+            AppLog.Write(AppLogCategories.UnobservedTask, e.Exception);
             e.SetObserved();
         };
 

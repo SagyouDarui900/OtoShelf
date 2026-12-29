@@ -14,7 +14,12 @@ public sealed class AudioLibraryWatcherService : IDisposable
     private readonly List<FileSystemWatcher> watchers = [];
     private readonly List<string> watchedFolders = [];
     private readonly Control marshaler = new();
+    // トークンの WaitHandle を取得しないため Dispose は不要。破棄責務は呼び出し元が持つ
+    // EndScan にあり、実行中タスクとの競合を避け、Cancel のみ行う。
+    // CA2213: 上記の受け渡し設計により Dispose しない。
+#pragma warning disable CA2213
     private CancellationTokenSource? scanCancellation;
+#pragma warning restore CA2213
     private int watchingGeneration;
     private bool disposed;
 
@@ -74,7 +79,7 @@ public sealed class AudioLibraryWatcherService : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                AppLog.Write("AudioLibraryWatcherService.ConfigureWatchers", ex);
+                AppLog.Write(AppLogCategories.AudioLibraryWatcherServiceConfigureWatchers, ex);
                 errors.Add($"フォルダーを監視できません: {folder}（{ErrorReporting.Describe(ex)}）");
             }
         }
@@ -88,6 +93,13 @@ public sealed class AudioLibraryWatcherService : IDisposable
         DisposeWatchers();
     }
 
+    /// <summary>
+    /// 新しいスキャン用の CancellationTokenSource を返す。旧インスタンスは Cancel だけし、破棄しない。
+    /// 旧インスタンスの破棄責務は、それを受け取った呼び出し元が EndScan で行う。
+    /// 旧スキャンのタスクはまだ実行中でトークンを使っている場合があり、ここで破棄すると実行中の
+    /// タスクと競合するためである。唯一の呼び出し元は AudioLibraryScanCoordinator で、
+    /// EndScan を finally で必ず呼ぶ。
+    /// </summary>
     public CancellationTokenSource BeginScan()
     {
         scanCancellation?.Cancel();
@@ -99,6 +111,10 @@ public sealed class AudioLibraryWatcherService : IDisposable
     public bool IsCurrentScan(CancellationTokenSource cancellation) =>
         ReferenceEquals(scanCancellation, cancellation);
 
+    /// <summary>
+    /// BeginScan が返したインスタンスの破棄責務を持つ。スキャンタスクが終わった後
+    /// （呼び出し元の finally）に呼ぶこと。実行中のタスクがトークンを使っている間は破棄しない。
+    /// </summary>
     public void EndScan(CancellationTokenSource cancellation)
     {
         if (ReferenceEquals(scanCancellation, cancellation))
@@ -125,12 +141,12 @@ public sealed class AudioLibraryWatcherService : IDisposable
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
                 {
-                    AppLog.Write("AudioLibraryWatcherService.ScanAsync", ex);
+                    AppLog.Write(AppLogCategories.AudioLibraryWatcherServiceScanAsync, ex);
                     scans.Add(new AudioFolderScanResult([], [$"フォルダーをスキャンできません: {folder}（{ErrorReporting.Describe(ex)}）"]));
                 }
             }
             return (IReadOnlyList<AudioFolderScanResult>)scans;
-        }, cancellationToken);
+        }, cancellationToken, BackgroundWorkLane.Background);
     }
 
     private void OnFileChanged(object sender, FileSystemEventArgs e)
@@ -150,7 +166,7 @@ public sealed class AudioLibraryWatcherService : IDisposable
     {
         var exception = e.GetException();
         var generation = Volatile.Read(ref watchingGeneration);
-        AppLog.Write("watcher", exception, "素材フォルダーの変更監視でエラーが発生しました");
+        AppLog.Write(AppLogCategories.Watcher, exception, "素材フォルダーの変更監視でエラーが発生しました");
         UiControlHelpers.PostToUi(marshaler, () =>
         {
             if (disposed || generation != Volatile.Read(ref watchingGeneration))
@@ -197,8 +213,10 @@ public sealed class AudioLibraryWatcherService : IDisposable
         disposed = true;
         StopWatching();
         CancelScan();
-        // 実行中のスキャンタスクと競合しないよう、ここでは Dispose しない
-        // （完了側の EndScan で破棄される。WaitHandle は取得していない）。
+        // 現在のインスタンスはここでは Dispose しない。スキャンタスクがまだ実行中で
+        // トークンを使っている場合があり、破棄すると競合するためである。
+        // 破棄責務は呼び出し元が持つ EndScan にあり、呼び出し元の finally で破棄される。
+        // WaitHandle は取得していないため、Cancel のみの未破棄による実害は小さい。
         scanCancellation = null;
         debounceTimer.Dispose();
         marshaler.Dispose();

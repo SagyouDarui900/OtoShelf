@@ -10,7 +10,11 @@ namespace OtoShelf;
 /// 失敗キャッシュとの連携、ファイル状態、生成の保留管理を持つ。
 /// サムネイルの生成自体は呼び出し側がコールバックで接続する。
 /// </summary>
-internal sealed class AudioThumbnailCache
+/// <summary>
+/// 生成キャンセル用の CancellationTokenSource を所有するため IDisposable である。
+/// 破棄は AudioListView が行う（AudioListView.Dispose から Dispose を呼ぶ）。
+/// </summary>
+internal sealed class AudioThumbnailCache : IDisposable
 {
     public const int WaveformCapacity = 256;
 
@@ -32,10 +36,16 @@ internal sealed class AudioThumbnailCache
 
     private readonly HashSet<string> pendingStateRefreshes = new(StringComparer.OrdinalIgnoreCase);
 
-    // トークンの WaitHandle を取得しないため Dispose は不要。実行中タスクとの競合を避け、Cancel のみ行う。
+    // 生成キャンセル用の CancellationTokenSource。所有者はこのキャッシュである。
+    // トークンの使い方は ThrowIfCancellationRequested と BackgroundWork の
+    // Gate.WaitAsync（Cancel を先に発行すれば待機は解ける）のみで、WaitHandle の
+    // 取得や Register はない。そのため Cancel を先に発行した後の Dispose は、
+    // 実行中の生成タスクのトークン状態の読み取りを壊さない。
     private CancellationTokenSource? generationCancellation;
 
     private bool generationDisposed;
+
+    private bool disposed;
 
     private long generation;
 
@@ -53,18 +63,37 @@ internal sealed class AudioThumbnailCache
     public void CancelGeneration()
     {
         generation++;
-        generationCancellation?.Cancel();
+        // 旧インスタンスはここで破棄する。このキャッシュには旧インスタンスを破棄する
+        // 完了側の経路（AudioLibraryWatcherService の EndScan に相当するもの）がなく、
+        // 破棄しなければ世代が進むたびに未破棄のまま残る。Cancel を先に発行しているため、
+        // 旧トークンを持つ生成タスクは次の確認で止まり、Gate の待機も解ける。
+        // トークンの使い方は状態の読み取りのみのため、Dispose 後の読み取りも壊れない。
+        var previousCancellation = generationCancellation;
         generationCancellation = new CancellationTokenSource();
+        previousCancellation?.Cancel();
+        previousCancellation?.Dispose();
         pendingWaveforms.Clear();
     }
 
-    /// <summary>破棄時用。世代を進めて生成をキャンセルし、新しい保留を受け付けない。</summary>
+    /// <summary>破棄時用。世代を進めて生成をキャンセルし、新しい保留を受け付けない。Dispose と同じ処理である。</summary>
     public void DisposeGeneration()
     {
         generationDisposed = true;
         generation++;
-        generationCancellation?.Cancel();
+        var previousCancellation = generationCancellation;
         generationCancellation = null;
+        previousCancellation?.Cancel();
+        previousCancellation?.Dispose();
+    }
+
+    /// <summary>所有する CancellationTokenSource を破棄する。所有者（AudioListView）が呼ぶ。</summary>
+    public void Dispose()
+    {
+        if (disposed)
+            return;
+
+        disposed = true;
+        DisposeGeneration();
     }
 
     /// <summary>
@@ -139,7 +168,7 @@ internal sealed class AudioThumbnailCache
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            AppLog.Write("AudioListView.UpdateThumbnailFileState", ex);
+            AppLog.Write(AppLogCategories.AudioListViewUpdateThumbnailFileState, ex);
             fileStates[source.ResolvedPath] = new ThumbnailFileState(source.ResolvedPath, Exists: false, default, 0, StatFailed: true);
         }
     }

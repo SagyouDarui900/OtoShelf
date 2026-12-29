@@ -85,7 +85,10 @@ public sealed class WaveformPanel : Control
     private Size cachedBadgeSize;
     // 親（このコントロール）の Font への参照保持であり、所有しない。
     // 破棄せず、無効化時は null化のみ行う。
+    // CA2213: 上記のとおり借用参照のため破棄しない。
+#pragma warning disable CA2213
     private Font? cachedBadgeFont;
+#pragma warning restore CA2213
 
     private double lastDragLayoutStart = double.NaN;
     private double lastDragLayoutEnd = double.NaN;

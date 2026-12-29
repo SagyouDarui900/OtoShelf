@@ -120,7 +120,7 @@ public sealed class LyricTableView : UserControl
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
             {
-                AppLog.Write("settings", ex, "行選択試聴設定を保存できませんでした");
+                AppLog.Write(AppLogCategories.Settings, ex, "行選択試聴設定を保存できませんでした");
             }
         };
         searchBox.Dock = DockStyle.Fill;

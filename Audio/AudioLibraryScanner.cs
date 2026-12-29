@@ -86,7 +86,7 @@ public static class AudioLibraryScanner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                AppLog.Write("AudioLibraryScanner.Scan", ex);
+                AppLog.Write(AppLogCategories.AudioLibraryScannerScan, ex);
                 warnings.Add($"ファイルを列挙できません: {directory}（{ErrorReporting.Describe(ex)}）");
             }
 
@@ -102,7 +102,7 @@ public static class AudioLibraryScanner
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        AppLog.Write("AudioLibraryScanner.Scan", ex);
+                        AppLog.Write(AppLogCategories.AudioLibraryScannerScan, ex);
                         warnings.Add($"サブフォルダーを確認できません: {child}（{ErrorReporting.Describe(ex)}）");
                         continue;
                     }
@@ -111,7 +111,7 @@ public static class AudioLibraryScanner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                AppLog.Write("AudioLibraryScanner.Scan", ex);
+                AppLog.Write(AppLogCategories.AudioLibraryScannerScan, ex);
                 warnings.Add($"サブフォルダーを列挙できません: {directory}（{ErrorReporting.Describe(ex)}）");
             }
         }
@@ -139,7 +139,7 @@ public static class AudioLibraryScanner
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            AppLog.Write("AudioLibraryScanner.TryGetFileState", ex);
+            AppLog.Write(AppLogCategories.AudioLibraryScannerTryGetFileState, ex);
             statSucceeded = false;
         }
 

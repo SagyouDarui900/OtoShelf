@@ -272,7 +272,7 @@ internal sealed class AudioFolderTreeController : IDisposable
                 }
                 catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
                 {
-                    AppLog.Write("AudioListView.FolderCountContext", ex);
+                    AppLog.Write(AppLogCategories.AudioListViewFolderCountContext, ex);
                     full = folderTag;
                 }
 
@@ -317,7 +317,7 @@ internal sealed class AudioFolderTreeController : IDisposable
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {
-                AppLog.Write("AudioListView.BuildFolderCountContext", ex);
+                AppLog.Write(AppLogCategories.AudioListViewBuildFolderCountContext, ex);
                 paths[i] = raw;
             }
         }

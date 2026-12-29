@@ -18,7 +18,7 @@ internal static class UiControlHelpers
             }
             catch (Exception ex)
             {
-                AppLog.Write("UiControlHelpers.ApplyAppIcon", ex);
+                AppLog.Write(AppLogCategories.UiControlHelpersApplyAppIcon, ex);
                 cachedAppIcon = null;
             }
         }
@@ -45,7 +45,7 @@ internal static class UiControlHelpers
         }
         catch (InvalidOperationException ex)
         {
-            AppLog.Write("ui-post", ex, "UIスレッドへ処理を送れませんでした");
+            AppLog.Write(AppLogCategories.UiPost, ex, "UIスレッドへ処理を送れませんでした");
         }
     }
 

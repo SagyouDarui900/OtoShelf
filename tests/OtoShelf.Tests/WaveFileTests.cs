@@ -187,6 +187,47 @@ public sealed class WaveFileTests
     }
 
     [Fact]
+    public void RejectsWavExceedingMaximumSamples()
+    {
+        // 上限（256Mフレーム）を超える data チャンクをヘッダーで宣言する。
+        // 上限検査は音声データの読み込みより前に走るため、実データは不要で、
+        // SetLength で長さだけを伸ばしたファイルで検証できる。
+        const int sampleRate = 48000;
+        const long frameCount = 256L * 1024 * 1024 + 1;
+        var path = Path.Combine(Path.GetTempPath(), $"onsoDB-{Guid.NewGuid():N}.wav");
+        try
+        {
+            using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+            using (var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true))
+            {
+                // 8bit モノラルは 1 フレーム 1 バイト。riffSize はファイル長 - 8。
+                writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+                writer.Write((uint)(36 + frameCount));
+                writer.Write(Encoding.ASCII.GetBytes("WAVE"));
+                writer.Write(Encoding.ASCII.GetBytes("fmt "));
+                writer.Write(16u);
+                writer.Write((ushort)1);
+                writer.Write((ushort)1);
+                writer.Write(sampleRate);
+                writer.Write(sampleRate);
+                writer.Write((ushort)1);
+                writer.Write((ushort)8);
+                writer.Write(Encoding.ASCII.GetBytes("data"));
+                writer.Write((uint)frameCount);
+            }
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Write))
+                stream.SetLength(44 + frameCount);
+
+            Assert.Throws<InvalidDataException>(() => WaveFile.Load(path));
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void EstimatesPitchOf440HzTone()
     {
         const int sampleRate = 44100;

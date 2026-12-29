@@ -67,6 +67,9 @@ public sealed class WaveformThumbnailCell : DataGridViewCell
         DataGridViewAdvancedBorderStyle advancedBorderStyle,
         DataGridViewPaintParts paintParts)
     {
+        if (rowIndex < 0 || DataGridView is null || rowIndex >= DataGridView.Rows.Count)
+            return;
+
         var selected = (cellState & DataGridViewElementStates.Selected) != 0;
         var backColor = selected ? cellStyle.SelectionBackColor : cellStyle.BackColor;
         using (var backgroundBrush = new SolidBrush(backColor))

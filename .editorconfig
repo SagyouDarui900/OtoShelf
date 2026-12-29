@@ -23,3 +23,38 @@ indent_size = 2
 
 [*.md]
 trim_trailing_whitespace = false
+
+# CA2213 の方針: WinForms の子コントロールは Controls ツリーへ追加され、
+# 親フォーム・親コントロールの base.Dispose が破棄するため、明示的な Dispose は不要である。
+# アナライザーは Controls ツリーへの追加を追跡できないため、警告対象のフィールドが
+# 子コントロールだけのファイルでは CA2213 をファイル単位で抑制する。
+# この抑制は子コントロールだけが対象である。子コントロール以外の破棄可能フィールド
+# （CancellationTokenSource、SemaphoreSlim、借用したフォント参照など）を追加する場合は、
+# この抑制に頼らず、明示的な破棄か個別の抑制で整理すること。
+[AudioCutView.cs]
+dotnet_diagnostic.CA2213.severity = none
+
+[CharacterAnalyticsDialog.cs]
+dotnet_diagnostic.CA2213.severity = none
+
+[EnglishReadingDialog.cs]
+dotnet_diagnostic.CA2213.severity = none
+
+[LyricTableView.cs]
+dotnet_diagnostic.CA2213.severity = none
+
+[ProjectLauncherDialog.cs]
+dotnet_diagnostic.CA2213.severity = none
+
+[SettingsDialog.cs]
+dotnet_diagnostic.CA2213.severity = none
+
+# AudioListSplitterController の外側・内側 SplitContainer は、AudioListView が
+# Controls ツリーへ追加し、AudioListView の base.Dispose が破棄する。
+[AudioListSplitterController.cs]
+dotnet_diagnostic.CA2213.severity = none
+
+# MainNavigationController のナビゲーション用コントロールは、BuildNavigationPanel の
+# 戻り値を MainForm が Controls ツリーへ追加し、MainForm の base.Dispose が破棄する。
+[MainNavigationController.cs]
+dotnet_diagnostic.CA2213.severity = none

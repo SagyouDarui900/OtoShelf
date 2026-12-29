@@ -154,6 +154,12 @@ public static class PhonemeClipGenerator
         if (!File.Exists(fullClipPath))
             return false;
 
+        // シンボリックリンクやジャンクション自体は削除しない。File.Delete は
+        // リンク自体を削除しリンク先は削除しないため実害は小さいが、CleanupStaleProjectClips
+        // と同じ安全基準に揃える。ファイルが存在しない場合と同じく false を返す。
+        if ((File.GetAttributes(fullClipPath) & FileAttributes.ReparsePoint) != 0)
+            return false;
+
         File.Delete(fullClipPath);
         PruneEmptyDirectories(Path.GetDirectoryName(fullClipPath), fullRoot);
         return true;
@@ -207,7 +213,7 @@ public static class PhonemeClipGenerator
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                AppLog.Write("clip-cleanup", ex, $"フォルダーを列挙できませんでした: {currentDirectory}");
+                AppLog.Write(AppLogCategories.ClipCleanup, ex, $"フォルダーを列挙できませんでした: {currentDirectory}");
                 continue;
             }
 
@@ -227,7 +233,7 @@ public static class PhonemeClipGenerator
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
                 {
-                    AppLog.Write("clip-cleanup", ex, $"不要クリップの削除をスキップしました: {file}");
+                    AppLog.Write(AppLogCategories.ClipCleanup, ex, $"不要クリップの削除をスキップしました: {file}");
                 }
             }
 
@@ -243,13 +249,13 @@ public static class PhonemeClipGenerator
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        AppLog.Write("clip-cleanup", ex, $"サブフォルダーを確認できませんでした: {childDirectory}");
+                        AppLog.Write(AppLogCategories.ClipCleanup, ex, $"サブフォルダーを確認できませんでした: {childDirectory}");
                     }
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                AppLog.Write("clip-cleanup", ex, $"サブフォルダーを列挙できませんでした: {currentDirectory}");
+                AppLog.Write(AppLogCategories.ClipCleanup, ex, $"サブフォルダーを列挙できませんでした: {currentDirectory}");
             }
         }
 
@@ -283,6 +289,12 @@ public static class PhonemeClipGenerator
             }
 
             if (!Directory.Exists(fullDir) || Directory.EnumerateFileSystemEntries(fullDir).Any())
+                break;
+
+            // ジャンクションやシンボリックリンク自体は削除しない。Directory.Delete は
+            // 空のジャンクション自体を削除しリンク先は削除しないため実害は小さいが、
+            // DeleteClipIfManaged と同じ安全基準に揃える。
+            if ((File.GetAttributes(fullDir) & FileAttributes.ReparsePoint) != 0)
                 break;
 
             Directory.Delete(fullDir);
