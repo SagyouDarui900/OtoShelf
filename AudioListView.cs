@@ -310,11 +310,7 @@ public sealed class AudioListView : UserControl
                 UiTheme.TextPrimary,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         };
-        audioListView.DrawItem += (_, e) =>
-        {
-            if (audioListView.View != View.Details)
-                e.DrawDefault = true;
-        };
+        // DrawItem は扱わない。View は常に Details で、行の描画はすべて DrawSubItem が行う。
         audioListView.DrawSubItem += (_, e) =>
         {
             var isSelected = e.Item?.Selected == true;

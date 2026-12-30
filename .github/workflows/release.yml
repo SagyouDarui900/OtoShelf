@@ -18,7 +18,7 @@ jobs:
           dotnet-version: 8.0.x
 
       - name: Test
-        run: dotnet test .\tests\OtoShelf.Tests\OtoShelf.Tests.csproj --configuration Release --nologo --blame-hang-timeout 300s
+        run: dotnet test .\tests\OtoShelf.Tests\OtoShelf.Tests.csproj --configuration Release --nologo --blame-hang-timeout 300s --blame-hang-dump-type mini --logger "trx;LogFileName=test-results.trx" --results-directory TestResults
 
       - name: Determine version
         id: version
@@ -123,6 +123,15 @@ jobs:
           ZIP_FD_NAME: ${{ steps.version.outputs.zip_fd }}
         shell: pwsh
         run: |
-          gh release create $env:GITHUB_REF_NAME $env:ZIP_NAME $env:ZIP_FD_NAME `
-            --title "OtoShelf $env:GITHUB_REF_NAME" `
-            --notes-file release-notes.md
+          # タグを移動して再実行した場合、Release が既に存在すると
+          # gh release create は 422 already_exists で失敗する。
+          # 存在する場合は資産を上書きし、タイトルと注釈を更新する。
+          $null = gh release view $env:GITHUB_REF_NAME --json tagName --jq .tagName 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME $env:ZIP_NAME $env:ZIP_FD_NAME --clobber
+            gh release edit $env:GITHUB_REF_NAME --title "OtoShelf $env:GITHUB_REF_NAME" --notes-file release-notes.md
+          } else {
+            gh release create $env:GITHUB_REF_NAME $env:ZIP_NAME $env:ZIP_FD_NAME `
+              --title "OtoShelf $env:GITHUB_REF_NAME" `
+              --notes-file release-notes.md
+          }

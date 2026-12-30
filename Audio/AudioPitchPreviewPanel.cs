@@ -94,7 +94,11 @@ public sealed class AudioPitchPreviewPanel : Control
         SetStyle(ControlStyles.ResizeRedraw, true);
         BackColor = UiTheme.WaveformViewportBackground;
         ForeColor = UiTheme.TextPrimary;
-        MinimumSize = new Size(360, 180);
+        // プレビューペインの最小幅は 240（AudioListSplitterLayout.PreviewPaneMinSize）で、
+        // 親パネルには Padding 8 があるため、割り当て幅は 240−16＝224 になる。
+        // MinimumSize の幅を 224 にし、最小幅でも右端がはみ出さないようにする。
+        // 変更後の表示は Windows 実機での確認が必要。
+        MinimumSize = new Size(224, 180);
     }
 
     /// <summary>

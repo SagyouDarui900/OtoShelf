@@ -79,7 +79,7 @@ public sealed class AudioLibraryScanCoordinatorTests
     [Fact]
     public void RegisterOrUpdateAudioSourceAddsFirstSourceAndUpdatesMetadata()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             using var harness = CreateHarness();
             var session = harness.Session;
@@ -132,7 +132,7 @@ public sealed class AudioLibraryScanCoordinatorTests
     [Fact]
     public void RemovingActiveSourceClearsWaveAndActivePath()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             using var harness = CreateHarness();
             var session = harness.Session;
@@ -214,25 +214,6 @@ public sealed class AudioLibraryScanCoordinatorTests
         return bytes;
     }
 
-    private static void RunSta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
-    }
 
     private static async Task RunStaAsync(Func<Task> action)
     {

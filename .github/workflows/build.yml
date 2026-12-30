@@ -14,9 +14,17 @@ jobs:
           dotnet-version: 8.0.x
       - name: Test
         run: dotnet test .\tests\OtoShelf.Tests\OtoShelf.Tests.csproj --configuration Release --nologo --blame-hang-timeout 300s --blame-hang-dump-type mini --logger "trx;LogFileName=test-results.trx" --results-directory TestResults
+      - name: Test icon generator
+        run: |
+          python -m pip install --quiet pillow
+          python tools/test-make-icon.py
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: test-results
           path: TestResults
+          # TestResults は、テスト実行前にビルドが失敗すると存在しない。
+          # upload-artifact はその場合も既定 (warn) では警告だけでステップは失敗しない。
+          # ビルド失敗自体がシグナルになるため、既定を明示して維持する。
+          if-no-files-found: warn

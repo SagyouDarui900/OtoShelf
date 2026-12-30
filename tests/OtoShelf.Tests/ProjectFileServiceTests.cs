@@ -6,9 +6,9 @@ namespace OtoShelf.Tests;
 
 /// <summary>
 /// ProjectFileService（項目4-2 第5段階）のテスト。
-/// 手計算の根拠: 保存ではバージョンが2になり、名前が空の場合は
-/// ファイル名（拡張子なし）が名前になる。書き出したJSONは
-/// ProjectFileStore.Load で読み戻せる。
+/// 手計算の根拠: 保存するJSONではバージョンが2になり、名前が空の場合は
+/// ファイル名（拡張子なし）が名前になる。ライブモデルは書き換わらない。
+/// 書き出したJSONは ProjectFileStore.Load で読み戻せる。
 /// </summary>
 public sealed class ProjectFileServiceTests
 {
@@ -47,8 +47,9 @@ public sealed class ProjectFileServiceTests
             var path = Path.Combine(directory.FullName, "my-character.json");
             ProjectFileService.SaveProjectFile(session, path);
 
-            Assert.Equal(2, session.Project.Version);
-            Assert.Equal("my-character", session.Project.Name);
+            // B-19: 保存はライブモデルを書き換えない。Version と Name の確定値は保存 JSON だけに入る。
+            Assert.Equal(1, session.Project.Version);
+            Assert.Equal(string.Empty, session.Project.Name);
             Assert.True(File.Exists(path));
 
             var loaded = ProjectFileStore.Load(path);

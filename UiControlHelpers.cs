@@ -167,7 +167,8 @@ internal static class UiControlHelpers
     /// <summary>
     /// 処理を対象コントロールのUIスレッドへ送る。
     /// 破棄済み・破棄中・ハンドル未作成の場合は何もしない。
-    /// BeginInvoke が InvalidOperationException を投げた場合はログへ記録して握りつぶす。
+    /// BeginInvoke が InvalidOperationException または ObjectDisposedException
+    /// を投げた場合はログへ記録して握りつぶす（破棄との競合で投げられる）。
     /// </summary>
     public static void PostToUi(Control control, Action action)
     {
@@ -180,7 +181,7 @@ internal static class UiControlHelpers
         {
             control.BeginInvoke(action);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
         {
             AppLog.Write(AppLogCategories.UiPost, ex, "UIスレッドへ処理を送れませんでした");
         }

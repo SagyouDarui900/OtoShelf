@@ -51,7 +51,23 @@ public static class AudioLibraryScanner
                     break;
                 MetadataCache.TryRemove(key, out _);
             }
+            // 辞書から除いたキーがキューに残ると、キューだけが伸び続ける。
+            // 辞書に残っているキーだけを載せ直す。
+            RebuildMetadataCacheOrder();
         }
+    }
+
+    /// <summary>辞書に残っているキーだけをキューに載せ直す（除去済みキーの残留を消す）。</summary>
+    private static void RebuildMetadataCacheOrder()
+    {
+        var surviving = new List<string>();
+        while (MetadataCacheOrder.TryDequeue(out var key))
+        {
+            if (MetadataCache.ContainsKey(key))
+                surviving.Add(key);
+        }
+        foreach (var key in surviving)
+            MetadataCacheOrder.Enqueue(key);
     }
 
     public static AudioFolderScanResult Scan(string rootPath, CancellationToken cancellationToken = default)

@@ -105,7 +105,7 @@ public sealed class AudioSourceRemovalTests
         Directory.CreateDirectory(folderB);
         try
         {
-            RunSta(() =>
+            StaTestHelper.RunSta(() =>
             {
                 var session = new ProjectSession();
                 session.Project.AudioFolders.Add(folderA);
@@ -141,7 +141,7 @@ public sealed class AudioSourceRemovalTests
     [Fact]
     public void AudioListExposesRemovalControlsAndDeleteKeyWithoutSelection()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var session = new ProjectSession();
             using var host = new Form { AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(1200, 700) };
@@ -203,25 +203,6 @@ public sealed class AudioSourceRemovalTests
         return (session, sourceA, sourceB);
     }
 
-    private static void RunSta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
-    }
 
     private static IEnumerable<Control> Descendants(Control root)
     {

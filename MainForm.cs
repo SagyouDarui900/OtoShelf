@@ -608,8 +608,21 @@ public sealed class MainForm : Form
             MessageBox.Show(this, "更新する音素を一覧から選択してください。", "音素未選択", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (!cutView.HasValidSelection() || !cutView.TryGetPitch(out var pitchMidi, out var pitchHz) || !cutView.TryGetCue(out var cueSeconds))
+        if (!cutView.HasValidSelection())
+        {
+            SetStatus("波形の選択範囲が正しくないため、音素を更新できませんでした。");
             return;
+        }
+        if (!cutView.TryGetPitch(out var pitchMidi, out var pitchHz))
+        {
+            SetStatus("音程が正しくないため、音素を更新できませんでした。");
+            return;
+        }
+        if (!cutView.TryGetCue(out var cueSeconds))
+        {
+            SetStatus("キューが正しくないため、音素を更新できませんでした。");
+            return;
+        }
 
         PushUndo();
         entry.Label = entry.Pronunciation = cutView.LabelText.Trim();

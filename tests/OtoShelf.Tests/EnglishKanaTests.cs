@@ -513,6 +513,20 @@ public sealed class EnglishKanaTests
     }
 
     [Fact]
+    public void OverrideLookupStillMatchesMixedCaseKeyWithManyOverrides()
+    {
+        // B-20: 線形走査の廃止後も、大文字小文字を区別しない照合が残ること。
+        var overrides = new Dictionary<string, string>();
+        for (var i = 0; i < 300; i++)
+            overrides[$"word{i}"] = "ワード";
+        overrides["LOVE"] = "ラヴ";
+
+        Assert.Equal("ラヴ", EnglishKanaConverter.Convert("love", overrides));
+        Assert.Equal("ラヴ", EnglishKanaConverter.Convert("LOVE", overrides));
+        Assert.Equal("ワード", EnglishKanaConverter.Convert("word42", overrides));
+    }
+
+    [Fact]
     public void ExtractWordsReturnsDistinctLowercaseWordsInOrder()
     {
         var words = EnglishKanaConverter.ExtractWords("I love you, don't stop! LOVE");

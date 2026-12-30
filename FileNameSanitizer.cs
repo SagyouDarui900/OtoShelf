@@ -28,6 +28,8 @@ internal static class FileNameSanitizer
         || baseName.Equals("PRN", StringComparison.OrdinalIgnoreCase)
         || baseName.Equals("AUX", StringComparison.OrdinalIgnoreCase)
         || baseName.Equals("NUL", StringComparison.OrdinalIgnoreCase)
+        || baseName.Equals("CONIN$", StringComparison.OrdinalIgnoreCase)
+        || baseName.Equals("CONOUT$", StringComparison.OrdinalIgnoreCase)
         || (baseName.Length == 4
             && (baseName.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
                 || baseName.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))

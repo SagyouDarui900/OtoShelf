@@ -139,7 +139,7 @@ public sealed class AudioLibraryWatcherService : IDisposable
                 {
                     scans.Add(AudioLibraryScanner.Scan(folder, token));
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
                 {
                     AppLog.Write(AppLogCategories.AudioLibraryWatcherServiceScanAsync, ex);
                     scans.Add(new AudioFolderScanResult([], [$"フォルダーをスキャンできません: {folder}（{ErrorReporting.Describe(ex)}）"]));

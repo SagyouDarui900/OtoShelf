@@ -62,7 +62,9 @@ public sealed class AudioPlaybackController : IDisposable
             or ObjectDisposedException
             or InvalidOperationException
             or COMException
-            or MmException;
+            or MmException
+            // 破損 WAV の WaveFileReader は FormatException を投げる。再生エラー表示にする。
+            or FormatException;
 
     public bool IsPlaying => player is not null;
 
@@ -209,10 +211,56 @@ public sealed class AudioPlaybackController : IDisposable
         }
 
         // デバイスエラー停止は通常終端と区別する。エラー時はループ・連続再生へ進ませない。
-        if (error is not null)
-            PlaybackFailed?.Invoke(error);
-        else
-            PlaybackEnded?.Invoke();
+        // 購読側ハンドラが例外を投げても、player の解放は finally で行う（C S-5）。
+        try
+        {
+            if (error is not null)
+                PlaybackFailed?.Invoke(error);
+            else
+                PlaybackEnded?.Invoke();
+        }
+        finally
+        {
+            ReleasePlayerAfterEnd(generation);
+        }
+    }
+
+    /// <summary>
+    /// 自然停止の通知後に player を解放し、IsPlaying を速やかに false にする。
+    /// reader は残す（Stop() での解放と、終端通知のガードのため）。
+    /// イベント処理でループ再開された場合（endSignaled が false に戻っている）や、
+    /// 停止・再開で世代が進んだ場合は解放しない。再開には player が要るためである。
+    /// 呼び出し側が Stop() を呼んだ場合は player は既に null で何もしないため、
+    /// Stop() との二重解放にはならない。
+    /// </summary>
+    private void ReleasePlayerAfterEnd(int generation)
+    {
+        if (!endSignaled || generation != playbackGeneration)
+            return;
+
+        var oldPlayer = player;
+        var oldStoppedHandler = playerStoppedHandler;
+        player = null;
+        playerStoppedHandler = null;
+        if (oldPlayer is not null && oldStoppedHandler is not null)
+            oldPlayer.PlaybackStopped -= oldStoppedHandler;
+
+        try
+        {
+            oldPlayer?.Stop();
+        }
+        catch (Exception ex) when (IsPlaybackException(ex))
+        {
+            AppLog.Write(AppLogCategories.PlaybackStop, ex);
+        }
+        try
+        {
+            oldPlayer?.Dispose();
+        }
+        catch (Exception ex) when (IsPlaybackException(ex))
+        {
+            AppLog.Write(AppLogCategories.PlaybackStop, ex);
+        }
     }
 
     /// <summary>再生中の例外をエラー停止として通知する（タイマーの位置読み取り失敗等）。</summary>
@@ -222,7 +270,16 @@ public sealed class AudioPlaybackController : IDisposable
             return;
 
         endSignaled = true;
-        PlaybackFailed?.Invoke(error);
+
+        // 購読側ハンドラが例外を投げても、player の解放は finally で行う（SignalEnd の C S-5 と同じ形）。
+        try
+        {
+            PlaybackFailed?.Invoke(error);
+        }
+        finally
+        {
+            ReleasePlayerAfterEnd(generation);
+        }
     }
 
     /// <summary>
@@ -324,6 +381,10 @@ public sealed class AudioPlaybackController : IDisposable
     internal void CheckPlayback()
     {
         if (reader is null)
+            return;
+
+        // 終端通知済みの場合は player が既に解放されており、位置の反映は要らない。
+        if (endSignaled)
             return;
 
         double currentSeconds;

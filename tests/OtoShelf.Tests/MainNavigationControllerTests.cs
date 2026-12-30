@@ -17,7 +17,7 @@ public sealed class MainNavigationControllerTests
     [Fact]
     public void ShowPageSwitchesVisibilityAndRunsCallbacksOnce()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var workArea = new Panel();
             var pages = new[] { new Panel(), new Panel(), new Panel() };
@@ -133,7 +133,7 @@ public sealed class MainNavigationControllerTests
         // バグ A の回帰テスト: モデルを先に更新してから SetCustomIcon を呼ぶ順序では、
         // 直後の UpdateBadge でも新アイコンが残る。逆の順序（修正前）では EnsureBadgeImages が
         // 渡した画像を即破棄して既定アイコンへ戻るため、このテストは失敗する。
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             string? iconData = null;
             var (controller, host, picture) = BuildControllerWithHost(() => iconData, () => null);
@@ -180,7 +180,7 @@ public sealed class MainNavigationControllerTests
         // 対象外のため、コントローラーレベルで代替する。Base64 ありの状態でプロバイダーを
         // 両方 null にし、RegenerateImages() を呼ぶと既定の波形アイコンへ戻り、
         // リセットメニュー項目が無効になる。
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             string? iconData = CreateSolidColorPngBase64(Color.Orange);
             string? iconPath = null;
@@ -234,7 +234,7 @@ public sealed class MainNavigationControllerTests
         // プロバイダーの新データから再読み込みしてカスタムアイコンが復活する。
         // 旧順序の実害は、設定直後の表示が既定アイコンへ戻ることと、渡したビットマップが
         // 破棄されて再読み込み（二重デコード）が起きることである。
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             string? iconData = null;
             var (controller, host, picture) = BuildControllerWithHost(() => iconData, () => null);
@@ -284,7 +284,7 @@ public sealed class MainNavigationControllerTests
     [Fact]
     public void CorruptedCustomIconBase64FallsBackToDefaultIcon()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             string? iconData = "!!!not-base64!!!";
             var (controller, host, picture) = BuildControllerWithHost(() => iconData, () => null);
@@ -311,7 +311,7 @@ public sealed class MainNavigationControllerTests
     [Fact]
     public void CustomIconPathFallbackLoadsLegacyIconFile()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var directory = Directory.CreateDirectory(
                 Path.Combine(Path.GetTempPath(), "otoshelf-icon-fallback-" + Guid.NewGuid().ToString("N")));
@@ -353,7 +353,7 @@ public sealed class MainNavigationControllerTests
     {
         // S-3（点検報告）: パス由来のキャッシュキーは大文字・小文字を正規化するため、
         // プロバイダーが同じパスを大文字・小文字違いで返しても画像は作り直されない。
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var directory = Directory.CreateDirectory(
                 Path.Combine(Path.GetTempPath(), "otoshelf-icon-case-" + Guid.NewGuid().ToString("N")));
@@ -472,23 +472,4 @@ public sealed class MainNavigationControllerTests
         Assert.False(args.Cancel);
     }
 
-    private static void RunSta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
-    }
 }

@@ -63,7 +63,8 @@ public static class NativeProjectImporter
                     : Path.GetFileNameWithoutExtension(resolvedPath),
                 Lyrics = lyric,
                 DurationSeconds = playTimeMs is null ? null : ConvertMilliseconds(playTimeMs.Value, "PlayTime"),
-                SampleRate = sampleRate
+                // 0 以下のサンプルレートは無視する（書き出し時は既定値 44100 になる）。
+                SampleRate = sampleRate is > 0 ? sampleRate : null
             };
             project.AudioSources.Add(source);
 

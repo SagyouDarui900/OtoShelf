@@ -35,7 +35,7 @@ public sealed class FocusVisibilityTests
         Assert.Equal(Color.FromArgb(150, 200, 255), UiTheme.FocusBorderColor);
         Assert.Equal(Color.FromArgb(84, 130, 194), UiTheme.NavAccentColor);
 
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             using var preview = new AudioPitchPreviewPanel();
             // ピッチプレビューのペン・ブラシは UiTheme の値を参照する。
@@ -55,7 +55,7 @@ public sealed class FocusVisibilityTests
     [Fact]
     public void ButtonFocusChangesBorderAndRestoresOnLostFocus()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             using var form = new Form();
             var normal = new Button { Text = "通常" };
@@ -97,7 +97,7 @@ public sealed class FocusVisibilityTests
     [Fact]
     public void StyleButtonTwiceDoesNotDuplicateFocusHandler()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             using var form = new Form();
             var button = new Button { Text = "対象" };
@@ -129,7 +129,7 @@ public sealed class FocusVisibilityTests
     [Fact]
     public void StyleButtonSetsScaledMinimumSizeAndPadding()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             using var font = new Font(UiTheme.UiFontFamilyName, 9f);
             using var form = new Form { Font = font };
@@ -161,7 +161,7 @@ public sealed class FocusVisibilityTests
     [Fact]
     public void NavButtonActiveShowsAccentBarAndBoldText()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             using var form = new Form();
             var button = new Button { Text = "Audio Cut", Size = new Size(100, 38) };
@@ -222,23 +222,4 @@ public sealed class FocusVisibilityTests
         return brush.Color;
     }
 
-    private static void RunSta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
-    }
 }

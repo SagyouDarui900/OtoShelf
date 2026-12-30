@@ -24,6 +24,8 @@ internal static class ErrorReporting
                 "ファイルにアクセスできません。他のアプリで開いていないか、保存先への書き込み権限があるか確認してください。",
             System.Text.Json.JsonException =>
                 "ファイルの形式が正しくありません。OtoShelfのプロジェクトファイルか、音素DB形式のJSONか確認してください。",
+            InvalidDataException when ContainsJapanese(exception.Message) =>
+                exception.Message,
             InvalidDataException when !ContainsJapanese(exception.Message) =>
                 "データの形式が正しくありません。対応している形式のファイルか確認してください。",
             IOException =>

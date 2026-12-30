@@ -23,14 +23,27 @@ internal static class ProjectFileService
     /// <summary>
     /// 背景の自動保存と書き込みが競合しないよう先に保留分を書き切り、
     /// バージョンと名前を確定してからプロジェクトを保存する。
+    /// バージョンと名前は保存用の値として DTO へ渡すだけにし、ライブモデルは書き換えない。
     /// </summary>
     public static void SaveProjectFile(ProjectSession session, string fullTargetPath)
     {
         session.FlushAutoSave();
-        var project = session.Project;
-        project.Version = 2;
-        if (string.IsNullOrWhiteSpace(project.Name))
-            project.Name = Path.GetFileNameWithoutExtension(fullTargetPath);
+        var json = BuildProjectJson(session.Project, fullTargetPath);
+        ProjectFileStore.Save(fullTargetPath, json);
+    }
+
+    /// <summary>
+    /// ライブモデルを書き換えずに保存用 JSON を作る。Version と名前は保存用の値
+    /// として DTO へ渡すだけにする。手動保存と自動保存の両方で使う。
+    /// 自動保存の JSON も手動保存と同一になる（IconImagePath の相対化・
+    /// Base64 埋め込み時の null 化を含む）。
+    /// </summary>
+    internal static string BuildProjectJson(OnsoProject project, string fullTargetPath)
+    {
+        var version = 2;
+        var name = string.IsNullOrWhiteSpace(project.Name)
+            ? Path.GetFileNameWithoutExtension(fullTargetPath)
+            : project.Name;
         var projectDirectory = Path.GetDirectoryName(fullTargetPath);
         var iconImagePath = project.IconImagePath;
         // Base64 埋め込みアイコンがある場合は、外部パスを保存しない（プロジェクトJSON単体で完結させる）。
@@ -41,8 +54,8 @@ internal static class ProjectFileService
 
         // ライブモデルは書き換えず、保存用のコピーに相対パスを詰めてシリアライズする。
         var dto = new ProjectSaveDto(
-            project.Version,
-            project.Name,
+            version,
+            name,
             project.NativeFormatVersion,
             project.NativeSourceJsonPath,
             project.AudioFilePath,
@@ -55,8 +68,7 @@ internal static class ProjectFileService
             project.AudioSources,
             project.AudioFolders,
             project.LyricAssignments);
-        var json = JsonSerializer.Serialize(dto, IndentedJsonOptions);
-        ProjectFileStore.Save(fullTargetPath, json);
+        return JsonSerializer.Serialize(dto, IndentedJsonOptions);
     }
 
     private static string ToRelativePathIfInside(string path, string baseDirectory)

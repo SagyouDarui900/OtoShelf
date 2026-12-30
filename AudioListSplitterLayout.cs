@@ -91,7 +91,9 @@ internal static class AudioListSplitterLayout
     /// <summary>
     /// 保存値または既定比率から初期表示位置を返す。
     /// 希望比率を経由するため、保存値が有効範囲の外にある場合も
-    /// クランプ結果は保存値を直接クランプした場合と一致する。
+    /// クランプ結果は保存値を直接クランプした場合と概ね一致する。
+    /// ただし保存値→比率→希望位置の往復で四捨五入が入るため、
+    /// 境界付近では 1px ずれる場合がある。
     /// </summary>
     internal static int ResolveSplitterDistance(
         int? savedDistance,

@@ -147,7 +147,7 @@ public sealed class AsyncUnificationTests
     [Fact]
     public void StyleInputTwiceDoesNotDuplicateComboBoxDrawHandler()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             using var combo = new ComboBox();
             combo.Items.AddRange(["16-bit", "24-bit"]);
@@ -195,7 +195,7 @@ public sealed class AsyncUnificationTests
         File.WriteAllText(jsonPath, json, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
         try
         {
-            RunSta(() =>
+            StaTestHelper.RunSta(() =>
             {
                 using var form = new MainForm();
                 form.CreateControl();
@@ -260,23 +260,4 @@ public sealed class AsyncUnificationTests
         return bitmap.GetPixel(115, 10);
     }
 
-    private static void RunSta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
-    }
 }

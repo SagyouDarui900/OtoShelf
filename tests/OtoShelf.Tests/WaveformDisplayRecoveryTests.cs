@@ -26,7 +26,7 @@ public sealed class WaveformDisplayRecoveryTests
             new PhonemeEntry { Pronunciation = "あ", StartSeconds = 0.4, EndSeconds = 1.1, PitchMidi = 69 }
         };
 
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             using var host = new Form { AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(900, 400) };
             using var panel = new WaveformPanel { MinimumSize = Size.Empty, Size = Size.Empty };
@@ -77,7 +77,7 @@ public sealed class WaveformDisplayRecoveryTests
         var step = "init";
         try
         {
-            RunSta(() =>
+            StaTestHelper.RunSta(() =>
             {
                 step = "new-mainform";
                 using var form = new MainForm();
@@ -215,29 +215,6 @@ public sealed class WaveformDisplayRecoveryTests
             .Distinct()
             .Count();
 
-    private static void RunSta(Action action, Func<string>? stepProvider = null)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(
-            thread.Join(TimeSpan.FromSeconds(30)),
-            stepProvider is null
-                ? "The STA test thread did not finish within 30 seconds."
-                : $"The STA test thread did not finish within 30 seconds (step={stepProvider()}).");
-        Assert.Null(failure);
-    }
 
     private static IEnumerable<Control> Descendants(Control root)
     {

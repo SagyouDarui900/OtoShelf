@@ -14,6 +14,9 @@ internal sealed class AudioListSplitterController : IDisposable
     private readonly Func<bool> isActivePage;
     private readonly Action showPitchPreview;
 
+    /// <summary>設定の保存先。null の場合は既定のユーザー設定ファイルへ保存する。テストでは一時ファイルを指定できる。</summary>
+    private readonly string? settingsPath;
+
     private SplitContainer? outerSplitter;
 
     private SplitContainer? innerSplitter;
@@ -44,22 +47,32 @@ internal sealed class AudioListSplitterController : IDisposable
 
     private bool settingsSavePending;
 
-    public AudioListSplitterController(ProjectSession session, Func<bool> isActivePage, Action showPitchPreview)
+    private bool disposed;
+
+    public AudioListSplitterController(ProjectSession session, Func<bool> isActivePage, Action showPitchPreview, string? settingsPath = null)
     {
         this.session = session;
         this.isActivePage = isActivePage;
         this.showPitchPreview = showPitchPreview;
+        this.settingsPath = settingsPath;
         settingsSaveTimer.Tick += (_, _) => FlushPendingSettingsSave();
     }
 
     public void Dispose()
     {
+        if (disposed)
+            return;
+        disposed = true;
         FlushPendingSettingsSave();
         settingsSaveTimer.Dispose();
     }
 
     private void ScheduleSettingsSave()
     {
+        // 破棄後に SplitterMoved が発火した場合、破棄済みタイマーへの
+        // Stop()/Start() が ObjectDisposedException を投げるため、破棄済みなら何もしない。
+        if (disposed)
+            return;
         settingsSavePending = true;
         settingsSaveTimer.Stop();
         settingsSaveTimer.Start();
@@ -77,6 +90,10 @@ internal sealed class AudioListSplitterController : IDisposable
     /// <summary>保留中の設定保存タイマーを破棄する（終了処理で設定が別途一括保存される場合に使用）。</summary>
     internal void DiscardPendingSettingsSave()
     {
+        // 破棄後に呼ばれた場合、破棄済みタイマーへの Stop() が
+        // ObjectDisposedException を投げるため、破棄済みなら何もしない（D S-1）。
+        if (disposed)
+            return;
         settingsSaveTimer.Stop();
         settingsSavePending = false;
     }
@@ -175,7 +192,7 @@ internal sealed class AudioListSplitterController : IDisposable
     {
         try
         {
-            AppSettingsStore.Save(session.Settings);
+            AppSettingsStore.Save(session.Settings, settingsPath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {

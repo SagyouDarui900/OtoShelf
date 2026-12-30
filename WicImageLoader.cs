@@ -34,7 +34,16 @@ internal static class WicImageLoader
         {
             try
             {
-                var bytes = File.ReadAllBytes(fullPath);
+                // サイズ検査と読み込みを同じストリームで行う。FileInfo での事前検査だけでは、
+                // 検査後にファイルが伸びた場合に上限を超えて読み込む（TOCTOU）。
+                byte[] bytes;
+                using (var fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (fileStream.Length > MaximumFileSizeBytes)
+                        throw new InvalidDataException($"画像ファイルが大きすぎます（上限 {MaximumFileSizeBytes / (1024 * 1024)} MB）。");
+                    bytes = new byte[checked((int)fileStream.Length)];
+                    fileStream.ReadExactly(bytes);
+                }
                 using var stream = new MemoryStream(bytes, writable: false);
                 using var source = Image.FromStream(stream, useEmbeddedColorManagement: true, validateImageData: true);
                 ValidateDimensions(source.Width, source.Height);

@@ -113,7 +113,27 @@ internal sealed class AudioThumbnailCache : IDisposable
         if (!pendingWaveforms.TryAdd(path, currentGeneration))
             return;
 
-        _ = startGeneration(currentGeneration, GenerationToken);
+        Task? generationTask;
+        try
+        {
+            generationTask = startGeneration(currentGeneration, GenerationToken);
+        }
+        catch (Exception ex)
+        {
+            // 同期例外はここで捕捉し、保留を取り除いて再試行できるようにする。
+            AppLog.Write(AppLogCategories.AudioThumbnailCacheRequestWaveform, ex, $"波形サムネイルの生成を開始できませんでした: {path}");
+            pendingWaveforms.TryRemove(path, out _);
+            return;
+        }
+        if (generationTask is null)
+        {
+            pendingWaveforms.TryRemove(path, out _);
+            return;
+        }
+        // fire-and-forget の Task の例外は継続で観測し、ログへ落とす。
+        _ = generationTask.ContinueWith(
+            task => AppLog.Write(AppLogCategories.AudioThumbnailCacheRequestWaveform, task.Exception, $"波形サムネイルの生成に失敗しました: {path}"),
+            TaskContinuationOptions.OnlyOnFaulted);
     }
 
     /// <summary>保留中の生成が完了したことを記録する。世代が一致する場合だけ保留を取り除く。</summary>

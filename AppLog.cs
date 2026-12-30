@@ -72,4 +72,6 @@ internal static class AppLogCategories
     public const string NativeProjectExporterMakeRelativePath = "NativeProjectExporter.MakeRelativePath";
     public const string ProjectLauncherDialogStat = "ProjectLauncherDialog.Stat";
     public const string UiControlHelpersApplyAppIcon = "UiControlHelpers.ApplyAppIcon";
+    public const string DebouncedSaveCoordinator = "DebouncedSaveCoordinator";
+    public const string AudioThumbnailCacheRequestWaveform = "AudioThumbnailCache.RequestWaveform";
 }

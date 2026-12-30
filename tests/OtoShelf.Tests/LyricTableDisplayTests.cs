@@ -45,7 +45,7 @@ public sealed class LyricTableDisplayTests
     [Fact]
     public void HeaderWrapModeIsFalseAndColumnWidthsFollowFontSize()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var setup = CreateSetup();
             using var host = setup.Host;
@@ -81,7 +81,7 @@ public sealed class LyricTableDisplayTests
     [Fact]
     public void LongCellsAreTruncatedWithFullTextTooltipAndEditingStartsFromFullText()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var longFileName = string.Concat(Enumerable.Repeat("song", 30));
             var longMemo = new string('め', 80);
@@ -155,23 +155,4 @@ public sealed class LyricTableDisplayTests
         }
     }
 
-    private static void RunSta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
-    }
 }

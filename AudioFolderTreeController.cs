@@ -1,3 +1,4 @@
+using System.Security;
 using OtoShelf.Models;
 
 namespace OtoShelf;
@@ -59,7 +60,14 @@ internal sealed class AudioFolderTreeController : IDisposable
 
     public void Focus() => Tree.Focus();
 
-    public void Dispose() => contextMenu.Dispose();
+    public void Dispose()
+    {
+        // Tree が破棄済みストリップを指したままにしないよう、先に外してから破棄する。
+        // AudioListView.Dispose は folderTree.Dispose() を base.Dispose より先に呼ぶため、
+        // ここでは Tree はまだ破棄されていない。
+        Tree.ContextMenuStrip = null;
+        contextMenu.Dispose();
+    }
 
     private void ConfigureTree()
     {
@@ -190,7 +198,7 @@ internal sealed class AudioFolderTreeController : IDisposable
             foreach (var childPath in Directory.EnumerateDirectories(path).OrderBy(child => child, StringComparer.OrdinalIgnoreCase))
                 node.Nodes.Add(CreateNode(childPath));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         {
             statusMessage(ErrorReporting.StatusText("サブフォルダーを表示できませんでした", ex));
         }

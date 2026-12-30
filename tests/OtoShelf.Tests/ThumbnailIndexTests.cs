@@ -116,7 +116,7 @@ public sealed class ThumbnailIndexTests
     [Fact]
     public void ThumbnailPensAreHeldAsFieldsAndDisposedWithView()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var session = new ProjectSession();
             var view = new AudioListView(session);
@@ -163,23 +163,4 @@ public sealed class ThumbnailIndexTests
         return Assert.IsType<Pen>(field!.GetValue(view));
     }
 
-    private static void RunSta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
-    }
 }

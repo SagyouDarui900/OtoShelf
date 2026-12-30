@@ -11,10 +11,13 @@ public static class AudioSourceRelinker
             throw new ArgumentException("再リンク先のパスが空です。", nameof(replacementPath));
         var oldPaths = new[] { source.ResolvedPath, source.OriginalPath }
             .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Select(path => Path.GetFullPath(path!))
+            .Select(path => TryGetFullPath(path))
+            .Where(path => path.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var newPath = Path.GetFullPath(replacementPath);
+        var newPath = TryGetFullPath(replacementPath);
+        if (newPath.Length == 0)
+            throw new ArgumentException("再リンク先のパスが不正です。", nameof(replacementPath));
         if (SamePath(source.ResolvedPath, newPath))
             return false;
         if (project.AudioSources.Any(other => !ReferenceEquals(other, source) && SamePath(other.ResolvedPath, newPath)))
@@ -50,7 +53,7 @@ public static class AudioSourceRelinker
             .Where(source => !ReferenceEquals(source, missingSource))
             .Select(source => source.ResolvedPath)
             .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Select(path => Path.GetFullPath(path!))
+            .Select(path => TryGetFullPath(path))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var expectedName = missingSource.FileName;
         if (string.IsNullOrWhiteSpace(expectedName))
@@ -63,11 +66,11 @@ public static class AudioSourceRelinker
 
         return availableSources
             .Where(candidate => !string.IsNullOrWhiteSpace(candidate.ResolvedPath))
-            .DistinctBy(candidate => Path.GetFullPath(candidate.ResolvedPath), StringComparer.OrdinalIgnoreCase)
+            .DistinctBy(candidate => TryGetFullPath(candidate.ResolvedPath), StringComparer.OrdinalIgnoreCase)
             .Where(candidate => candidate.IsSupported == true
                 && File.Exists(candidate.ResolvedPath)
                 && string.Equals(candidate.FileName, expectedName, StringComparison.OrdinalIgnoreCase))
-            .Where(candidate => !otherSourcePaths.Contains(Path.GetFullPath(candidate.ResolvedPath!)))
+            .Where(candidate => !otherSourcePaths.Contains(TryGetFullPath(candidate.ResolvedPath)))
             .Where(candidate => MetadataMatches(missingSource, candidate))
             .OrderBy(candidate => DurationDifference(missingSource, candidate))
             .ThenBy(candidate => candidate.ResolvedPath, StringComparer.OrdinalIgnoreCase)
@@ -94,9 +97,25 @@ public static class AudioSourceRelinker
             ? Math.Abs(expectedDuration - candidateDuration)
             : double.MaxValue;
 
+    /// <summary>
+    /// <see cref="Path.GetFullPath(string)"/> を、プロジェクト JSON 由来の
+    /// 不正パスでも例外にせず空文字へ落として返す。
+    /// <see cref="AudioSourceAutoRelinker.NormalizePathKey"/> と同じ例外 3 種を捕捉する。
+    /// </summary>
+    private static string TryGetFullPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return string.Empty;
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return string.Empty;
+        }
+    }
+
     private static bool SamePath(string? left, string? right) =>
-        string.Equals(
-            string.IsNullOrWhiteSpace(left) ? string.Empty : Path.GetFullPath(left),
-            string.IsNullOrWhiteSpace(right) ? string.Empty : Path.GetFullPath(right),
-            StringComparison.OrdinalIgnoreCase);
+        string.Equals(TryGetFullPath(left), TryGetFullPath(right), StringComparison.OrdinalIgnoreCase);
 }

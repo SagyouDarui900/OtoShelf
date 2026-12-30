@@ -22,7 +22,7 @@ public sealed class AudioFolderTreeControllerTests
         Directory.CreateDirectory(folderB);
         try
         {
-            RunSta(() =>
+            StaTestHelper.RunSta(() =>
             {
                 var session = new ProjectSession();
                 session.Project.AudioFolders.Add(folderA);
@@ -100,7 +100,7 @@ public sealed class AudioFolderTreeControllerTests
         Directory.CreateDirectory(sub);
         try
         {
-            RunSta(() =>
+            StaTestHelper.RunSta(() =>
             {
                 var session = new ProjectSession();
                 session.Project.AudioFolders.Add(root);
@@ -154,7 +154,7 @@ public sealed class AudioFolderTreeControllerTests
     [Fact]
     public void DisposeDisposesContextMenu()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var session = new ProjectSession();
             var controller = new AudioFolderTreeController(
@@ -178,23 +178,90 @@ public sealed class AudioFolderTreeControllerTests
         });
     }
 
-    private static void RunSta(Action action)
+    [Fact]
+    public void ExpandDeletedFolderReportsStatusAndLeavesNodeEmpty()
     {
-        Exception? failure = null;
-        var thread = new Thread(() =>
+        var root = Path.Combine(Path.GetTempPath(), $"otoshelf-tree-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
         {
-            try
+            StaTestHelper.RunSta(() =>
             {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
+                var session = new ProjectSession();
+                session.Project.AudioFolders.Add(root);
+
+                var statusMessages = new List<string>();
+                var controller = new AudioFolderTreeController(
+                    session,
+                    message => statusMessages.Add(message),
+                    () => { },
+                    () => { },
+                    () => { });
+                using var host = new Form();
+                host.Controls.Add(controller.Tree);
+                host.CreateControl();
+                host.Show();
+
+                controller.RefreshTree(null);
+                var rootNode = controller.Tree.Nodes[2];
+                Assert.Single(rootNode.Nodes);
+
+                Directory.Delete(root, recursive: true);
+                rootNode.Expand();
+
+                Assert.Empty(rootNode.Nodes);
+                Assert.Contains(statusMessages, message => message.Contains("サブフォルダー"));
+
+                host.Hide();
+            });
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
     }
+
+    [Fact]
+    public void ExpandEmptyFolderLeavesNodeEmptyWithoutStatus()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"otoshelf-tree-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            StaTestHelper.RunSta(() =>
+            {
+                var session = new ProjectSession();
+                session.Project.AudioFolders.Add(root);
+
+                var statusMessages = new List<string>();
+                var controller = new AudioFolderTreeController(
+                    session,
+                    message => statusMessages.Add(message),
+                    () => { },
+                    () => { },
+                    () => { });
+                using var host = new Form();
+                host.Controls.Add(controller.Tree);
+                host.CreateControl();
+                host.Show();
+
+                controller.RefreshTree(null);
+                var rootNode = controller.Tree.Nodes[2];
+                Assert.Single(rootNode.Nodes);
+
+                rootNode.Expand();
+
+                Assert.Empty(rootNode.Nodes);
+                Assert.Empty(statusMessages);
+
+                host.Hide();
+            });
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
 }

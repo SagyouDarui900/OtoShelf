@@ -112,7 +112,7 @@ public sealed class MainFormExtractionTests
     [Fact]
     public void NavWaveImageFactoryCreatesImageMatchingLayout()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var layout = MainNavigationLayout.ComputeNavWaveImageLayout(
                 UiTheme.BaseFontSize,
@@ -127,23 +127,4 @@ public sealed class MainFormExtractionTests
         });
     }
 
-    private static void RunSta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
-    }
 }

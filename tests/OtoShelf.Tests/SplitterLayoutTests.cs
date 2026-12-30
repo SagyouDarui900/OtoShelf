@@ -229,7 +229,7 @@ public sealed class SplitterLayoutTests
     [Fact]
     public void InitialLayoutMatchesHandCalculationAndKeepsTabOrder()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var session = new ProjectSession { Settings = new AppSettings() };
             using var host = new Form { AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(1285, 700) };
@@ -307,7 +307,7 @@ public sealed class SplitterLayoutTests
     [Fact]
     public void RecordedDragDistancesDriveResizeRecomputation()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var session = new ProjectSession { Settings = new AppSettings() };
             using var host = new Form { AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(1285, 700) };
@@ -351,7 +351,7 @@ public sealed class SplitterLayoutTests
     [Fact]
     public void SavedDistancesRestoreAndPreviewCollapseKeepsPosition()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var session = new ProjectSession
             {
@@ -442,7 +442,7 @@ public sealed class SplitterLayoutTests
     [Fact]
     public void SmallHostDefersSplitterInitializationWithoutThrowing()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             // 全体 600 は最小値の合計 160 + 4 + 564 = 728 を下回るため、
             // 最小サイズの設定は保留され、例外なく表示できる。
@@ -574,25 +574,6 @@ public sealed class SplitterLayoutTests
     private static int ReferenceResolve(int? saved, int total, int width, int min1, int min2, double defaultRatio) =>
         ReferenceDisplay(ReferenceInitialRatio(saved, total, width, defaultRatio), total, width, min1, min2);
 
-    private static void RunSta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
-    }
 
     private static IEnumerable<Control> Descendants(Control root)
     {

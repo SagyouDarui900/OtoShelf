@@ -317,7 +317,7 @@ internal sealed class PlaybackCoordinator : IDisposable
         var entry = selectedEntryProvider();
         if (entry is not null)
         {
-            if (clipService.TryGetCachedClip(entry.Id) is { } cachedClipPath)
+            if (clipService.TryGetCachedClip(entry.Id, BuildClipSnapshot(entry).Signature) is { } cachedClipPath)
                 return cachedClipPath;
             if (!string.IsNullOrWhiteSpace(entry.ExportedAudioPath) && File.Exists(entry.ExportedAudioPath))
                 return entry.ExportedAudioPath;

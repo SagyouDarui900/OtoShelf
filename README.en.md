@@ -14,7 +14,7 @@ One project holds one character: multiple registered singing sources, the phonem
 
 - **Format**: Windows desktop application (.NET 8)
 - **OS**: Windows 10 / 11 (64-bit)
-- **Version**: v0.1.1
+- **Version**: v0.1.9
 - **License**: MIT License
 
 ## Features
@@ -29,7 +29,7 @@ One project holds one character: multiple registered singing sources, the phonem
 - English words in lyrics are converted to katakana readings and become mora sequences. For example, "Love you" becomes the four morae "ら ぶ ゆ ー". Conversion uses a built-in dictionary plus rule-based conversion, and the resulting morae carry consonants and vowels, so candidate recommendation and lyric assignment work the same as for Japanese lyrics. "br" is treated as a breath only as an independent token; inside a word such as "break" it does not become a breath. One English syllable may become several morae in katakana ("Love" is two morae). Fitting it to a single note assumes shortening the phonemes in the DAW. Words whose reading differs from the intent can be overridden per word from "英語の読み" (English readings) in Lyric Table. Overrides are saved in the project, and clearing the field restores the built-in dictionary and rule-based reading.
 - Quick lyric conversion buttons (`+ 息`, `→ わ`, `→ お`, `→ を`, `Del`) insert a breath into the current mora or replace it.
 - Register the selected range as a phoneme. Each phoneme stores its pronunciation, kind (V / CV / VC / VCV / Other), previous vowel, next consonant, pitch, cue position (seconds), use count, memo, and favorite flag. If the pitch is left empty, an estimated value is filled in at registration; the "音程推定" (pitch estimation) button shows the estimate.
-- The selected range or the selected phoneme range can be exported as 16-bit PCM WAV (menu "ファイル → 選択範囲をWAV書き出し…").
+- The selected range or the selected phoneme range can be exported as WAV at the bit depth set in the settings (menu "ファイル → 選択範囲をWAV書き出し…").
 
 ### Lyric Table
 
@@ -64,7 +64,7 @@ Morae without a target pitch are ranked by pronunciation and context only. If th
 ### Common
 
 - Projects are saved and loaded in OtoShelf's own JSON format. Closing or switching projects with unsaved changes shows a save confirmation. Load and save errors are shown in dialogs.
-- Undo and redo cover phoneme registration, update, and deletion; lyric and assignment editing; and source favorite, tag, and memo editing. The history holds up to 30 steps.
+- Undo and redo cover phoneme registration, update, and deletion; lyric and assignment editing; and source favorite, tag, and memo editing. The history holds up to 100 steps.
 - Selecting a phoneme generates a cut WAV asynchronously (can be disabled in the settings). Cut WAV files include margins before and after (100 ms by default), short fades at both ends (2 ms by default), and boundaries snapped to zero crossings within ±2 ms. This reduces clicks when short-cut phonemes are spliced together. The output format can be 16-bit PCM (default), 24-bit PCM, or 32-bit float. Unneeded cut WAV files are cleaned up automatically on phoneme deletion, regeneration, and project saving. Manual cleanup is available from the menu "ツール → 切り出しWAVキャッシュを整理".
 - Dragging the `.wav` icon in the left navigation to a DAW hands over the cut WAV of the selected phoneme. If no phoneme is selected or no cut WAV has been generated, the open source file is handed over. A completed drop increments the use count by 1.
 - The menu "ツール → キャラクター分析 (音域・音節長)…" analyzes registered phonemes, for checking the vocal range of singing materials and how syllable lengths fit an assumed BPM. Filtering by favorites only, vowel, and source is available, with range analysis (MIDI cent and semitone distribution, KDE curve) and syllable-length analysis (millisecond histogram, note-value coverage per assumed BPM). There is no character-to-character comparison feature in this dialog.
@@ -113,10 +113,10 @@ Mouse operation:
 
 ### Installation
 
-- Latest version: v0.1.1 (see [CHANGELOG.md](CHANGELOG.md))
+- Latest version: v0.1.9 (see [CHANGELOG.md](CHANGELOG.md))
 - Download a ZIP from [GitHub Releases](https://github.com/SagyouDarui900/OtoShelf/releases), extract it to any folder, and run `OtoShelf.exe`. Two ZIP variants are provided:
-  - Self-contained (e.g. `OtoShelf-v0.1.0-win-x64.zip`): a single-file build that includes the .NET runtime, so it runs without any additional installation.
-  - Framework-dependent (e.g. `OtoShelf-v0.1.0-win-x64-framework-dependent.zip`): `OtoShelf.exe` plus its DLLs. It requires the [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0); download the Windows x64 build of ".NET Desktop Runtime 8.x" from that page and install it first.
+  - Self-contained (e.g. `OtoShelf-v0.1.9-win-x64.zip`): a single-file build that includes the .NET runtime, so it runs without any additional installation.
+  - Framework-dependent (e.g. `OtoShelf-v0.1.9-win-x64-framework-dependent.zip`): `OtoShelf.exe` plus its DLLs. It requires the [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0); download the Windows x64 build of ".NET Desktop Runtime 8.x" from that page and install it first.
   - If you are not sure which to choose, pick the self-contained ZIP, which needs no additional installation. If the .NET 8 Desktop Runtime is already installed, the smaller framework-dependent ZIP will also run.
 - Requirements: Windows 10 / 11 (64-bit)
 - FLAC loading requires FLAC decoding support in Windows Media Foundation. On Windows N editions, the Media Feature Pack is required.

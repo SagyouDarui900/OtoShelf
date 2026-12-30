@@ -52,7 +52,7 @@ public sealed class SettingsDialogLayoutTests
     [Fact]
     public void FontSizeSettingIsInDisplayGroupAndOutputBitsUsesStyleInput()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var previous = UiTheme.SetBaseFontSize(14);
             try
@@ -110,7 +110,7 @@ public sealed class SettingsDialogLayoutTests
     [Fact]
     public void SaveButtonIsAcceptButtonWithSaveText()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             using var dialog = new SettingsDialog(new AppSettings());
             // 非表示のままでは PerformClick が発動しないため、表示してからクリックする。
@@ -132,7 +132,7 @@ public sealed class SettingsDialogLayoutTests
     [Fact]
     public void FontSize14KeepsButtonRowFullyVisible()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var previous = UiTheme.SetBaseFontSize(14);
             try
@@ -200,7 +200,7 @@ public sealed class SettingsDialogLayoutTests
     [Fact]
     public void ResetOnlyResetsDialogItemsAndKeepsZoomAndPanePositions()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var current = new AppSettings
             {
@@ -263,23 +263,4 @@ public sealed class SettingsDialogLayoutTests
         }
     }
 
-    private static void RunSta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
-    }
 }

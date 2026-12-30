@@ -62,6 +62,32 @@ public sealed class DebouncedSaveCoordinator : IDisposable
     /// <summary>背景保存が完了したときに発生する。</summary>
     public event Action? SaveCompleted;
 
+    /// <summary>購読側ハンドラの例外をログへ落とし、保存タスクを fault させない。</summary>
+    private void InvokeSaveCompleted()
+    {
+        try
+        {
+            SaveCompleted?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write(AppLogCategories.DebouncedSaveCoordinator, ex, "保存完了イベントの呼び出しに失敗しました。");
+        }
+    }
+
+    /// <summary>購読側ハンドラの例外をログへ落とし、保存タスクを fault させない。</summary>
+    private void InvokeSaveFailed(Exception error)
+    {
+        try
+        {
+            SaveFailed?.Invoke(error);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write(AppLogCategories.DebouncedSaveCoordinator, ex, "保存失敗イベントの呼び出しに失敗しました。");
+        }
+    }
+
     /// <summary>背景保存が失敗したときに発生する。保留分は次回に再試行される。</summary>
     public event Action<Exception>? SaveFailed;
 
@@ -169,7 +195,7 @@ public sealed class DebouncedSaveCoordinator : IDisposable
                 {
                     lock (stateLock)
                         lastError = ex;
-                    SaveFailed?.Invoke(ex);
+                    InvokeSaveFailed(ex);
                     return false;
                 }
 
@@ -178,7 +204,7 @@ public sealed class DebouncedSaveCoordinator : IDisposable
                     savedGeneration = generationToSave;
                     lastError = null;
                 }
-                SaveCompleted?.Invoke();
+                InvokeSaveCompleted();
                 return savedGeneration >= requestedGeneration;
             }
             finally
@@ -280,7 +306,7 @@ public sealed class DebouncedSaveCoordinator : IDisposable
                                 return;
                             lastError = ex;
                         }
-                        SaveFailed?.Invoke(ex);
+                        InvokeSaveFailed(ex);
                         return;
                     }
 
@@ -293,7 +319,7 @@ public sealed class DebouncedSaveCoordinator : IDisposable
                         savedGeneration = generationToSave;
                         lastError = null;
                     }
-                    SaveCompleted?.Invoke();
+                    InvokeSaveCompleted();
                 }
             }
             finally

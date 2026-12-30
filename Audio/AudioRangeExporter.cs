@@ -30,6 +30,8 @@ public sealed record ClipExportOptions(int FadeMilliseconds, bool SnapToZeroCros
 public static class AudioRangeExporter
 {
     private const int BufferFrames = 16 * 1024;
+    /// <summary>書き出しで対応するチャンネル数の上限。通常のマルチチャンネル（32ch まで）に余裕を持たせた値。</summary>
+    private const int MaxSupportedChannels = 64;
     private const int EndToleranceFrames = 8192;
 
     /// <summary>ゼロクロス吸着で境界を動かせる最大幅（秒）。</summary>
@@ -85,6 +87,12 @@ public static class AudioRangeExporter
         var channels = reader.WaveFormat.Channels;
         if (sampleRate <= 0 || channels <= 0)
             throw new InvalidDataException("音声ファイルのサンプルレートまたはチャンネル数が不正です。");
+        if (channels > MaxSupportedChannels)
+            throw new InvalidDataException("音声ファイルのチャンネル数が対応範囲外です。");
+        // チャンネル数・サンプルレートが病的な値だと、バイトレート計算（int）の checked が
+        // OverflowException になる。long で先に範囲を確認する。
+        if ((long)sampleRate * channels * 4 > int.MaxValue)
+            throw new InvalidDataException("音声ファイルのサンプルレートまたはチャンネル数が対応範囲外です。");
 
         var firstFrame = (long)Math.Round(startSeconds * sampleRate, MidpointRounding.AwayFromZero);
         var lastFrame = (long)Math.Round(endSeconds * sampleRate, MidpointRounding.AwayFromZero);

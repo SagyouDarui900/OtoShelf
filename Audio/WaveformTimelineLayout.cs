@@ -102,6 +102,9 @@ public sealed record TimelineHitTestResult(
 
 public static class WaveformTimelineLayout
 {
+    /// <summary>行数の上限。低サンプルレートの WAV 等で duration が病的な値でも行リストが巨大にならないようにする。既定 5 秒/行では約 13.9 時間分。</summary>
+    private const int MaxRowCount = 10000;
+
     private static readonly string[] NoteNames =
     [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
@@ -124,7 +127,7 @@ public static class WaveformTimelineLayout
         double rowDuration,
         double overlap)
     {
-        var rowCount = Math.Max(1, (int)Math.Ceiling(durationSeconds / rowDuration));
+        var rowCount = (int)Math.Min(MaxRowCount, Math.Max(1, Math.Ceiling(durationSeconds / rowDuration)));
         var sortedPhonemes = phonemes
             .Where(entry => entry is not null)
             .OrderBy(entry => entry.StartSeconds)

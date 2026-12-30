@@ -2,6 +2,49 @@
 
 OtoShelf の変更履歴です。形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に従い、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。各バージョンの節には、タグ付け時にリリース日を記入します。
 
+## [v0.1.10] - 2026-12-30
+
+### Added
+
+- コード全体の監査（47 件）に対する回帰テストを追加した（C# 49 件、Python 104 検査）。`tools/test-make-icon.py` を追加し、CI で実行するようにした。
+
+### Fixed
+
+- 日本語メッセージ付き `InvalidDataException`（例: WaveFile.cs の「WAVファイルではありません。」）が、汎用の「ファイルの読み書きに失敗しました…」ではなく原文で表示されるようにした。
+- NUL 文字・不正文字・長さ超過のパスを含むプロジェクトで、一覧フィルタ・再スキャン・差し替え時に未処理例外になる代わりに「フォルダー内にない」扱いになるようにした。
+- 未発見の音素の連番を 0 から -1 にし、先頭音素とのキャッシュ衝突をなくした。ソートでは未発見音素は昇順では先頭、降順では末尾に並ぶ。
+- 「編集」メニューで更新条件が無効な場合、ステータスバーにも理由が残るようにした。
+- null を含むプロジェクト JSON を読んでも、音素の文字列フィールドが空文字になり、候補検索・波形表示で例外にならなくなるようにした。
+- 失敗記録・メタデータキャッシュの追い出しが正しくなり、生きている記録の早期消失をなくした。
+- 不正パスを含むプロジェクトでも再リンク・本家形式書き出しが全体で止まらなくなるようにした。
+- 0 以下の SamplingRate を含む本家 JSON の読み込みで、SampleRate が null（書き出し時 44100）になるようにした。
+- 不正なルートパスのスキャンが呼び出し側への例外伝播ではなく警告表示になるようにした。
+- 購読側・生成コールバックの例外が未処理・未観測例外にならず、ログに記録されるようにした。
+- パラメータ変更後に無効化されていない古いクリップがドラッグで渡されなくなるようにした（Signature 不一致時は従来のフォールバックへ進む）。
+- `CONIN$` / `CONOUT$` を含む音素名・ファイル名が `CONIN$_` / `CONOUT$_` になるようにした。
+- シンボリックリンク・ジャンクションの解決に対応し、リンク経由の脱出検出が働くようにした。解決できない場合は従来どおり元のパスで比較する。
+- ファイルの読み込みで、サイズ確認と読み込みを同じストリームで行うようにした。
+- 巨大な目標ピッチを含むプロジェクトを開いたとき、表示が 36 または 84 へ寄せられるようにした（保存値は変わらない）。
+- スプリッターのテストが実ユーザーの `settings.json` を書き換えないようにした（一時パスへ保存する）。
+- README の版数（v0.1.1→v0.1.9）、Undo 上限（30→100）、ZIP の例（v0.1.0→v0.1.9）、WAV 書き出し形式の記述をコードに合わせて訂正した。
+- CHANGELOG に `[v0.1.2]`〜`[v0.1.9]` のリンク定義を追加し、v0.1.8 の日付を 2026-12-30 に修正した。
+- リリース用ワークフローの Test ステップに TRX ログとミニダンプの保存を追加した。タグを移動して再実行した場合に、既存の Release へ資産を上書きしてタイトルと注釈を更新するようにした。
+- 権限のないフォルダーの展開で `SecurityException` が出た場合、未処理例外ではなく状態表示になるようにした。
+- 到達不能だった分岐を除去し、`RunSta` の定義を `StaTestHelper.cs` へ集約した。
+- `DiscardPendingSettingsSave` に破棄済みガードを追加した。`Dispose` 後の `ScheduleSettingsSave` が無操作になり、`Dispose` 後に `Tree.ContextMenuStrip` が null になる。
+- `CleanupStaleProjectClips` の列挙を即時評価し、例外の捕捉範囲を広げた。
+- 自動保存でライブモデルの `Version` / `Name` が変わらなくなるようにした（手動保存と同じ DTO 構築を使う）。
+- `SignalEnd` と `SignalPlaybackError` のイベント呼び出しを try/finally で囲み、購読側ハンドラが例外を投げても player が解放されるようにした。
+
+### Changed
+
+- 65 チャンネル以上の WAV の書き出しが `OverflowException` ではなく `InvalidDataException`（「チャンネル数が対応範囲外です」）になる。
+- 極端に長い音声（約 13.9 時間超）の波形表示は 10000 行で打ち切られる。
+- 保存してもライブモデルの `Version` / `Name` が変わらなくなる。副次的な変化として、2 回目以降の「名前を付けて保存」ではダイアログの既定ファイル名が従来のプロジェクト名ではなく「キャラクター.json」になる。ウィンドウタイトルに変化はない。自動保存の `IconImagePath` の扱いが手動保存と同一になる（プロジェクト内の絶対パスは相対パス化され、Base64 埋め込みアイコンがある場合は null になる）。
+- ピッチプレビューパネルの最小幅が 360 から 224 になり、ペイン幅 240 のときの右端のはみ出しがなくなる見込み。Windows 実機での表示確認が必要。
+- 破損 WAV の再生開始失敗が、未処理エラー表示ではなく意図した「再生エラー」表示になり、失敗時の `Stop()` 呼び出しが行われる。
+- 自然停止から 25ms タイマー処理までの間 `IsPlaying` が true のままだったのが、通知時点で false になる。副次的な変化として、自然停止後に `SeekListPlayback` は従来のフォールバックで `PlayListSource` へ進む（停止中のシークが再生開始になる既存フォールバック経路）。25ms 窓では Space キー／トグルは再生開始、Escape はフォルダーツリーへフォーカス移動になる（従来は停止）。
+
 ## [v0.1.9] - 2026-12-30
 
 ### Added
@@ -22,7 +65,7 @@ OtoShelf の変更履歴です。形式は [Keep a Changelog](https://keepachang
 - カスタムアイコンをプロジェクト JSON へ Base64 で埋め込むようにした（最大 128×128 px の PNG）。元画像を移動・削除したり、プロジェクト JSON を別 PC へ渡したりしてもアイコンが切れない。旧プロジェクトの `IconImagePath` は互換フォールバックで引き続き表示される。新規保存時に `IconImagePath` は null になり、プロジェクト JSON に `IconImageBase64` が追加される（128×128 PNG の Base64 で数 KB〜数十 KB 増える）。旧版アプリで新形式の JSON を開くとアイコンは表示されない。
 - Undo/Redo 履歴の上限を 30 から 100 へ引き上げた。
 
-## [v0.1.8] - 2026-12-28
+## [v0.1.8] - 2026-12-30
 
 ### Fixed
 
@@ -187,5 +230,14 @@ OtoShelf の変更履歴です。形式は [Keep a Changelog](https://keepachang
 - 再生開始に失敗した場合に無音のまま再生中状態が残る問題を修正した。デバイスエラーで再生が止まった場合は、ループ再生や連続再生へ進まず再生エラーを表示する。シークやループ再開の失敗も再生エラー表示になる。
 - UIフォントサイズを変更した直後に、再起動するまで文字が指定より大きく（または小さく）表示される問題を修正した。ナビゲーションやステータスバーなどの寸法もフォントサイズへ連動させた。
 
+[v0.1.10]: https://github.com/SagyouDarui900/OtoShelf/releases/tag/v0.1.10
+[v0.1.9]: https://github.com/SagyouDarui900/OtoShelf/releases/tag/v0.1.9
+[v0.1.8]: https://github.com/SagyouDarui900/OtoShelf/releases/tag/v0.1.8
+[v0.1.7]: https://github.com/SagyouDarui900/OtoShelf/releases/tag/v0.1.7
+[v0.1.6]: https://github.com/SagyouDarui900/OtoShelf/releases/tag/v0.1.6
+[v0.1.5]: https://github.com/SagyouDarui900/OtoShelf/releases/tag/v0.1.5
+[v0.1.4]: https://github.com/SagyouDarui900/OtoShelf/releases/tag/v0.1.4
+[v0.1.3]: https://github.com/SagyouDarui900/OtoShelf/releases/tag/v0.1.3
+[v0.1.2]: https://github.com/SagyouDarui900/OtoShelf/releases/tag/v0.1.2
 [v0.1.1]: https://github.com/SagyouDarui900/OtoShelf/releases/tag/v0.1.1
 [v0.1.0]: https://github.com/SagyouDarui900/OtoShelf/releases/tag/v0.1.0

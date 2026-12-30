@@ -47,6 +47,7 @@ public sealed class PhonemeEntry
     // 元フィールド（発音・子音・次の子音・ラベル）の現在値とスナップショットを
     // 参照時に比較し、差異があれば再計算するため、編集・追加・削除・読込・
     // Undo復元のどの経路でも古い値が残らない。
+    private readonly object searchCacheLock = new();
     private bool searchCacheValid;
     private string? searchCachePronunciation;
     private string? searchCacheConsonant;
@@ -163,10 +164,18 @@ public sealed class PhonemeEntry
         }
     }
 
-    internal void InvalidateSearchCache() => searchCacheValid = false;
+    internal void InvalidateSearchCache()
+    {
+        lock (searchCacheLock)
+            searchCacheValid = false;
+    }
 
     private void EnsureSearchCache()
     {
+        // 派生値の計算とスナップショットの書き込みをロック下で行い、
+        // 編集中に別スレッドから読んでも古い派生値が残らないようにする。
+        lock (searchCacheLock)
+        {
         if (searchCacheValid
             && string.Equals(searchCachePronunciation, Pronunciation, StringComparison.Ordinal)
             && string.Equals(searchCacheConsonant, Consonant, StringComparison.Ordinal)
@@ -191,5 +200,6 @@ public sealed class PhonemeEntry
         nasalAllophone = JapaneseMoraParser.GetMoraicNasalAllophone(NextConsonant);
         nasalAllophoneLabel = JapaneseMoraParser.FormatNasalAllophoneLabel(nasalAllophone);
         searchCacheValid = true;
+        }
     }
 }

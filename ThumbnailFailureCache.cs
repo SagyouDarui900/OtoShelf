@@ -57,10 +57,31 @@ internal sealed class ThumbnailFailureCache
             && (failure.LastWriteUtc != lastWriteUtc || failure.Length != length))
         {
             failures.Remove(path);
+            RemoveFromQueue(path);
         }
     }
 
-    public void Remove(string path) => failures.Remove(path);
+    public void Remove(string path)
+    {
+        if (failures.Remove(path))
+            RemoveFromQueue(path);
+    }
+
+    /// <summary>
+    /// 辞書から除いたキーをキューからも取り除く。残すと、追い出し時に古いキュー項目が
+    /// 再登録された生きている記録を誤って追い出してしまう。
+    /// </summary>
+    private void RemoveFromQueue(string path)
+    {
+        var surviving = new List<string>();
+        while (insertionOrder.TryDequeue(out var key))
+        {
+            if (!string.Equals(key, path, StringComparison.OrdinalIgnoreCase))
+                surviving.Add(key);
+        }
+        foreach (var key in surviving)
+            insertionOrder.Enqueue(key);
+    }
 
     /// <summary>再スキャン時に全件を消し、失敗したサムネイルを再試行できるようにする。</summary>
     public void Clear()

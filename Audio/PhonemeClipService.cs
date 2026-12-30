@@ -41,11 +41,17 @@ public sealed class PhonemeClipService : IDisposable
     private long cacheEpoch;
     private volatile bool disposed;
 
-    public string? TryGetCachedClip(Guid entryId)
+    /// <summary>
+    /// Signature が一致するキャッシュだけを返す。パラメータ変更後に
+    /// 無効化が呼ばれていない経路でも、古いクリップを返さない。
+    /// </summary>
+    public string? TryGetCachedClip(Guid entryId, string signature)
     {
         lock (cacheLock)
         {
-            return cache.TryGetValue(entryId, out var cached) && File.Exists(cached.ClipPath)
+            return cache.TryGetValue(entryId, out var cached)
+                && string.Equals(cached.Signature, signature, StringComparison.Ordinal)
+                && File.Exists(cached.ClipPath)
                 ? cached.ClipPath
                 : null;
         }

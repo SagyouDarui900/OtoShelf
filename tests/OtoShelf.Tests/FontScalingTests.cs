@@ -14,7 +14,7 @@ public sealed class FontScalingTests
     [Fact]
     public void FontSizeRoundTripDoesNotDoubleApplyDelta()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var previous = UiTheme.SetBaseFontSize(9);
             try
@@ -52,7 +52,7 @@ public sealed class FontScalingTests
     [Fact]
     public void MainFormFontSizeRoundTripRestoresSizes()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var previous = UiTheme.BaseFontSize;
             try
@@ -106,7 +106,7 @@ public sealed class FontScalingTests
     [Fact]
     public void WaveformPanelBadgeFontCacheIsNulledNotDisposedOnFontChange()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             using var panel = new OtoShelf.Audio.WaveformPanel();
             var cachedBadgeFont = typeof(OtoShelf.Audio.WaveformPanel)
@@ -209,7 +209,7 @@ public sealed class FontScalingTests
     [Fact]
     public void MainFormDimensionsFollowFontSizeAndNavImageRegenerates()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var previous = UiTheme.BaseFontSize;
             try
@@ -284,7 +284,7 @@ public sealed class FontScalingTests
     [Fact]
     public void AudioListColumnWidthsFollowFontSizeAndKeepManualWidths()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var session = new ProjectSession();
             using var host = new Form { AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(1100, 700) };
@@ -332,7 +332,7 @@ public sealed class FontScalingTests
     [Fact]
     public void CharacterAnalyticsDialogScalesSummaryLabelsAndGrid()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var previous = UiTheme.SetBaseFontSize(14);
             try
@@ -394,23 +394,4 @@ public sealed class FontScalingTests
         }
     }
 
-    private static void RunSta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
-    }
 }

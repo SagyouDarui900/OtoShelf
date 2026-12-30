@@ -15,7 +15,7 @@ public sealed class LyricTablePreviewTests
     [Fact]
     public void SpaceAndEnterRequestPreviewForSelectedEntry()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var setup = CreateSetup();
             using var host = setup.Host;
@@ -44,7 +44,7 @@ public sealed class LyricTablePreviewTests
     [Fact]
     public void SpaceOnFavoriteCheckboxKeepsToggleOperation()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var setup = CreateSetup();
             using var host = setup.Host;
@@ -67,7 +67,7 @@ public sealed class LyricTablePreviewTests
     [Fact]
     public void DoubleClickRequestsPreviewExceptOnEditableAndCheckboxCells()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var setup = CreateSetup();
             using var host = setup.Host;
@@ -96,7 +96,7 @@ public sealed class LyricTablePreviewTests
     [Fact]
     public void PreviewDoesNotFireWhileEditingCell()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var setup = CreateSetup();
             using var host = setup.Host;
@@ -131,7 +131,7 @@ public sealed class LyricTablePreviewTests
     [Fact]
     public void ProcessDataGridViewKeyRoutesSpaceToPreview()
     {
-        RunSta(() =>
+        StaTestHelper.RunSta(() =>
         {
             var setup = CreateSetup();
             using var host = setup.Host;
@@ -195,23 +195,4 @@ public sealed class LyricTablePreviewTests
         }
     }
 
-    private static void RunSta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA test thread did not finish within 30 seconds.");
-        Assert.Null(failure);
-    }
 }

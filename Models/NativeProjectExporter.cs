@@ -127,8 +127,20 @@ public static class NativeProjectExporter
         };
     }
 
-    private static string NormalizePath(string? path) =>
-        string.IsNullOrWhiteSpace(path) ? string.Empty : Path.GetFullPath(path);
+    private static string NormalizePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return string.Empty;
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            // 不正パスは元の文字列のまま通す。書き出し全体を止めない。
+            return path;
+        }
+    }
 
     private static string ToRelativeOrOriginalPath(string path, string baseDirectory)
     {
@@ -139,7 +151,7 @@ public static class NativeProjectExporter
         {
             return Path.GetRelativePath(baseDirectory, Path.GetFullPath(path));
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ex is ArgumentException or PathTooLongException)
         {
             AppLog.Write(AppLogCategories.NativeProjectExporterMakeRelativePath, ex);
             return path;

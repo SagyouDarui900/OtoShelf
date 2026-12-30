@@ -1,4 +1,3 @@
-using System.Text.Json;
 using OtoShelf.Audio;
 using OtoShelf.Models;
 
@@ -68,6 +67,8 @@ public sealed class ProjectSession : IDisposable
 
         // スナップショット確定先の文脈は、UIスレッドからの要求で常に更新する
         // （最初の要求が背景スレッドから来ても、後続のUI要求で正しい文脈になる）。
+        // UI 要求が一度も来なかった場合は autoSaveContext は null のままで、
+        // 確定は呼び出しスレッドで行われる。
         if (SynchronizationContext.Current is { } currentContext)
             autoSaveContext = currentContext;
 
@@ -145,7 +146,10 @@ public sealed class ProjectSession : IDisposable
             if (autoSaveCoordinator is not null)
                 return autoSaveCoordinator;
 
-            autoSaveContext = SynchronizationContext.Current;
+            // Current が null（背景スレッドからの最初の要求）の場合に、
+            // 既存の UI 文脈を null で上書きしない。
+            if (SynchronizationContext.Current is { } currentContext)
+                autoSaveContext = currentContext;
             var coordinator = new DebouncedSaveCoordinator(SaveProjectSnapshotAsync);
             coordinator.SaveCompleted += () => AutoSaveCompleted?.Invoke();
             coordinator.SaveFailed += ex => AutoSaveFailed?.Invoke(ex);
@@ -243,8 +247,6 @@ public sealed class ProjectSession : IDisposable
             .ConfigureAwait(false);
     }
 
-    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
-
     private (string Path, string Json) CaptureProjectSnapshot()
     {
         var targetPath = ProjectPath
@@ -259,10 +261,9 @@ public sealed class ProjectSession : IDisposable
             throw new InvalidOperationException("インポート元の音素DB形式JSONは上書きできません。");
         }
 
-        Project.Version = 2;
-        if (string.IsNullOrWhiteSpace(Project.Name))
-            Project.Name = Path.GetFileNameWithoutExtension(fullTargetPath);
-        var json = JsonSerializer.Serialize(Project, IndentedJsonOptions);
+        // ライブモデルは書き換えず、保存用の DTO へ渡すだけにする（B S-1）。
+        // 手動保存（ProjectFileService.SaveProjectFile）と同じ JSON になる。
+        var json = ProjectFileService.BuildProjectJson(Project, fullTargetPath);
         return (fullTargetPath, json);
     }
 
@@ -278,7 +279,7 @@ public sealed class ProjectSession : IDisposable
         if (PhonemeIndexMap.TryGetValue(entry.Id, out var index))
             return index;
         var fallback = Project.Phonemes.IndexOf(entry);
-        return fallback >= 0 ? fallback : 0;
+        return fallback;
     }
 
     public int FindNextUnassignedLyricPosition()
@@ -619,8 +620,17 @@ public static class AudioPaths
     {
         if (string.IsNullOrWhiteSpace(filePath) || string.IsNullOrWhiteSpace(folderPath))
             return false;
-        var fullFilePath = Path.GetFullPath(filePath);
-        var fullFolderPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderPath));
+        string fullFilePath;
+        string fullFolderPath;
+        try
+        {
+            fullFilePath = Path.GetFullPath(filePath);
+            fullFolderPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderPath));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
         var folderPrefix = Path.EndsInDirectorySeparator(fullFolderPath)
             ? fullFolderPath
             : fullFolderPath + Path.DirectorySeparatorChar;

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace OtoShelf.Audio;
@@ -120,20 +121,22 @@ public static class EnglishKanaConverter
         _ => '\0'
     };
 
+    /// <summary>
+    /// 上書き辞書の正規化済みキー版のキャッシュ。辞書インスタンスをキーにし、
+    /// インスタンスが破棄されれば一緒に破棄される。
+    /// 前提: 上書き辞書は読み込み時・適用時に <see cref="NormalizeOverrides"/>
+    /// で作り直され、インプレースで変更されない（現行の全経路で確認済み）。
+    /// </summary>
+    private static readonly ConditionalWeakTable<IReadOnlyDictionary<string, string>, Dictionary<string, string>> NormalizedOverrideCache = new();
+
     private static bool TryGetOverride(IReadOnlyDictionary<string, string> overrides, string normalizedWord, out string reading)
     {
-        if (overrides.TryGetValue(normalizedWord, out var direct))
+        // 呼び出しごとに辞書を線形走査しない。正規化済みキーの辞書を別に持ち、
+        // 大文字小文字を区別しない照合は正規化で吸収する（NormalizeOverrides がキーを小文字化する）。
+        var normalized = GetNormalizedOverrides(overrides);
+        if (normalized.TryGetValue(normalizedWord, out var direct))
         {
             reading = SanitizeReading(direct);
-            if (reading.Length > 0)
-                return true;
-        }
-
-        foreach (var (word, value) in overrides)
-        {
-            if (!string.Equals(NormalizeWord(word), normalizedWord, StringComparison.Ordinal))
-                continue;
-            reading = SanitizeReading(value);
             if (reading.Length > 0)
                 return true;
         }
@@ -141,6 +144,9 @@ public static class EnglishKanaConverter
         reading = string.Empty;
         return false;
     }
+
+    private static Dictionary<string, string> GetNormalizedOverrides(IReadOnlyDictionary<string, string> overrides) =>
+        NormalizedOverrideCache.GetValue(overrides, static key => NormalizeOverrides(key));
 
     // ---------- 規則変換 ----------
 

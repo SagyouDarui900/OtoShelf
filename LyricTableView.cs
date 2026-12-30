@@ -1117,8 +1117,19 @@ public sealed class LyricTableView : UserControl
         targetPitchShownPosition = position;
         targetPitchShownValue = current;
         if (current is { } pitch && double.IsFinite(pitch))
-            targetPitchBox.Value = Math.Clamp((decimal)Math.Round(pitch), targetPitchBox.Minimum, targetPitchBox.Maximum);
+            targetPitchBox.Value = ClampTargetPitchForDisplay(pitch, targetPitchBox.Minimum, targetPitchBox.Maximum);
         UpdateTargetPitchNoteLabel();
+    }
+
+    /// <summary>
+    /// 目標ピッチを NumericUpDown へ渡せる decimal へ寄せる。decimal の範囲は
+    /// 約 7.9e28 までのため、巨大な有限値を先に (decimal) へキャストすると
+    /// OverflowException になる。double の段階で表示範囲へ寄せてからキャストする。
+    /// </summary>
+    internal static decimal ClampTargetPitchForDisplay(double pitch, decimal minimum, decimal maximum)
+    {
+        var clamped = Math.Clamp(pitch, (double)minimum, (double)maximum);
+        return (decimal)Math.Round(clamped);
     }
 
     private void UpdateTargetPitchNoteLabel()

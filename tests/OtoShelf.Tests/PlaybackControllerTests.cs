@@ -278,6 +278,27 @@ public sealed class PlaybackControllerTests
     }
 
     [Fact]
+    public void NaturalStopClearsIsPlayingWithoutWaitingForTimer()
+    {
+        using var harness = new Harness(new InlineSynchronizationContext());
+        harness.Controller.PlayListSource(SourcePath, 0);
+
+        Assert.True(harness.Controller.IsPlaying);
+
+        harness.Player.RaiseStopped();
+
+        // C-R11: 自然停止の通知時点で player が解放され、IsPlaying は false になる。
+        // 25ms タイマーの CheckPlayback を待たない。
+        Assert.False(harness.Controller.IsPlaying);
+        Assert.Equal(1, harness.EndedCount);
+
+        // タイマー処理が遅れて来ても二重に発火しない。
+        harness.Controller.CheckPlayback();
+        Assert.Equal(1, harness.EndedCount);
+        Assert.False(harness.Controller.IsPlaying);
+    }
+
+    [Fact]
     public void ErrorStopRaisesPlaybackFailedInsteadOfEnded()
     {
         using var harness = new Harness(new InlineSynchronizationContext());
@@ -452,6 +473,24 @@ public sealed class PlaybackControllerTests
         Assert.Same(readError, harness.LastFailure);
         Assert.Equal(0, harness.EndedCount);
     }
+    [Fact]
+    public void PlaybackErrorReleasesPlayerEvenWhenFailedSubscriberThrows()
+    {
+        using var harness = new Harness(new InlineSynchronizationContext());
+        harness.Controller.PlayListSource(SourcePath, 0);
+        var readError = new COMException("read failed");
+        harness.Controller.PlaybackFailed += _ => throw new InvalidOperationException("subscriber failed");
+        harness.Reader.ThrowOnPositionGet = readError;
+
+        // 購読側ハンドラが例外を投げても、player の解放は finally で行う（SignalEnd の C S-5 と同じ形）。
+        Assert.Throws<InvalidOperationException>(() => harness.Controller.CheckPlayback());
+
+        Assert.Equal(1, harness.FailedCount);
+        Assert.Same(readError, harness.LastFailure);
+        Assert.Equal(0, harness.EndedCount);
+        Assert.False(harness.Controller.IsPlaying);
+        Assert.True(harness.Player.Disposed);
+    }
 
     [Fact]
     public void CurrentPositionSecondsReturnsNullWhenReadFails()
@@ -475,7 +514,7 @@ public sealed class PlaybackControllerTests
     [InlineData(typeof(ObjectDisposedException), true)]
     [InlineData(typeof(COMException), true)]
     [InlineData(typeof(MmException), true)]
-    [InlineData(typeof(FormatException), false)]
+    [InlineData(typeof(FormatException), true)]
     [InlineData(typeof(InvalidDataException), false)]
     [InlineData(typeof(OutOfMemoryException), false)]
     [InlineData(typeof(NullReferenceException), false)]
