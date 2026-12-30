@@ -28,6 +28,16 @@ from pathlib import Path
 
 from PIL import Image
 
+# Windows ランナーでは標準出力の符号化が cp1252 になることがあり、
+# 日本語を含む print で UnicodeEncodeError になる。
+# 標準出力と標準エラー（トレースバックの出力先）を UTF-8 へ再設定する。
+# reconfigure が使えない環境でもスクリプトが壊れないよう try/except で囲む。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MAKE_ICON = REPO_ROOT / "tools" / "make-icon.py"
 SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
