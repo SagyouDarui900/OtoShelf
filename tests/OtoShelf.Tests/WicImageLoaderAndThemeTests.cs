@@ -270,6 +270,14 @@ public sealed class WicImageLoaderAndThemeTests
         Assert.Equal(Color.Red.ToArgb(), decoded.GetPixel(16, 16).ToArgb());
     }
 
+    [Fact]
+    public void DecodeCustomIconDataRejectsOversizedDimensions()
+    {
+        using var oversized = new Bitmap(8193, 1, PixelFormat.Format32bppArgb);
+        var base64 = WicImageLoader.EncodePngBase64(oversized);
+        Assert.Throws<InvalidDataException>(() => MainNavigationController.DecodeCustomIconData(base64));
+    }
+
     private static double RelativeLuminance(Color color)
     {
         static double Channel(byte value)

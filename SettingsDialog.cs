@@ -329,7 +329,7 @@ public sealed class SettingsDialog : Form
         using var dialog = new FolderBrowserDialog
         {
             Description = "切り出しWAVの出力先フォルダーを選択してください",
-            InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(ResultSettings, DialogDirectoryKind.Export)
+            InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(ResultSettings, DialogDirectoryKind.Export) ?? string.Empty
         };
         var resolved = ResultSettings.ResolveWaveOutputDirectory();
         if (Directory.Exists(resolved))

@@ -228,7 +228,7 @@ internal static class WicImageLoader
         }
     }
 
-    private static void ValidateDimensions(int width, int height)
+    internal static void ValidateDimensions(int width, int height)
     {
         if (width <= 0 || height <= 0 || width > MaximumDimension || height > MaximumDimension)
             throw new InvalidDataException($"画像サイズが対応範囲外です（{width}x{height}）。");

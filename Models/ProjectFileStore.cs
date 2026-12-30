@@ -190,12 +190,12 @@ public static class ProjectFileStore
         // リンク自体は拒否しない。絶対パス（非 UNC）を正当な使い方として通す設計と
         // 整合させるためで、ユーザー自身が置いたリンク先も正当な使い方として扱う。
         // 返すパスは元の fullPath のままにし、保存時の表示や比較対象は変えない。
-        var resolvedFullPath = ResolveLinkTargetOrOriginal(fullPath);
+        var resolvedFullPath = PathLinkResolver.ResolveLinkTargetOrOriginal(fullPath);
         // 落とす対象は UNC パスと、相対パスで `..` によりプロジェクト外へ脱出するものに絞る。
         // 絶対パス（非 UNC）はこのアプリ自身がユーザー選択を保存する形式であり、アイコンも
         // 音声ファイルもプロジェクト外に置く正当な使い方があるため、そのまま残す。
         var isUnc = IsUncPath(resolvedFullPath);
-        var isRelativeEscape = !isUnc && !Path.IsPathFullyQualified(path) && IsOutsideProjectDirectory(resolvedFullPath, ResolveLinkTargetOrOriginal(projectDirectory));
+        var isRelativeEscape = !isUnc && !Path.IsPathFullyQualified(path) && IsOutsideProjectDirectory(resolvedFullPath, PathLinkResolver.ResolveLinkTargetOrOriginal(projectDirectory));
         if (!isUnc && !isRelativeEscape)
             return fullPath;
 
@@ -214,39 +214,6 @@ public static class ProjectFileStore
         // 使い方があるため、解決方法は変えず警告だけを出す。
         AppLog.Write(AppLogCategories.ProjectFileStoreLoad, null, $"プロジェクト内の{reason}を検出しました（パスはそのまま使います）: {path}");
         return fullPath;
-    }
-
-    /// <summary>
-    /// シンボリックリンク／ジャンクションを解決したパスを返す。解決できない
-    /// 場合（存在しないパス、リンクでないパス等）は元のパスを返す。
-    /// 存在しないパスは、存在する祖先フォルダーまで遡って解決し、残りを結合する。
-    /// </summary>
-    private static string ResolveLinkTargetOrOriginal(string path)
-    {
-        try
-        {
-            // File.ResolveLinkTarget はファイルリンク用で、ディレクトリの
-            // ジャンクション／シンボリックリンクは解決できない場合があるため、
-            // ディレクトリの場合は Directory.ResolveLinkTarget を使う（B S-3）。
-            // 解決できなかった場合は下の catch で元のパスへフォールバックする。
-            var resolved = Directory.Exists(path)
-                ? Directory.ResolveLinkTarget(path, returnFinalTarget: true)
-                : File.ResolveLinkTarget(path, returnFinalTarget: true);
-            if (resolved is not null)
-                return resolved.FullName;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-        }
-
-        var directory = Path.GetDirectoryName(path);
-        if (string.IsNullOrEmpty(directory) || string.Equals(directory, path, StringComparison.OrdinalIgnoreCase))
-            return path;
-
-        var resolvedDirectory = ResolveLinkTargetOrOriginal(directory);
-        if (string.Equals(resolvedDirectory, directory, StringComparison.OrdinalIgnoreCase))
-            return path;
-        return Path.Combine(resolvedDirectory, Path.GetFileName(path));
     }
 
     private static bool IsUncPath(string fullPath) =>

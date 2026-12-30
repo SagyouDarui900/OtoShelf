@@ -267,8 +267,8 @@ public static class PhonemeClipGenerator
     private static bool IsSubPath(string candidatePath, string baseDirectory)
     {
         // リンク経由の脱出を防ぐため、解決済みパスで比較する。リンク自体は拒否しない。
-        var fullCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(ResolveLinkTargetOrOriginal(candidatePath)));
-        var fullBase = Path.TrimEndingDirectorySeparator(Path.GetFullPath(ResolveLinkTargetOrOriginal(baseDirectory)));
+        var fullCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(PathLinkResolver.ResolveLinkTargetOrOriginal(candidatePath)));
+        var fullBase = Path.TrimEndingDirectorySeparator(Path.GetFullPath(PathLinkResolver.ResolveLinkTargetOrOriginal(baseDirectory)));
         if (string.Equals(fullCandidate, fullBase, StringComparison.OrdinalIgnoreCase))
             return false;
 
@@ -314,39 +314,6 @@ public static class PhonemeClipGenerator
             Directory.Delete(fullDir);
             directory = Path.GetDirectoryName(fullDir);
         }
-    }
-
-    /// <summary>
-    /// シンボリックリンク／ジャンクションを解決したパスを返す。解決できない
-    /// 場合（存在しないパス、リンクでないパス等）は元のパスを返す。
-    /// 存在しないパスは、存在する祖先フォルダーまで遡って解決し、残りを結合する。
-    /// </summary>
-    private static string ResolveLinkTargetOrOriginal(string path)
-    {
-        try
-        {
-            // File.ResolveLinkTarget はファイルリンク用で、ディレクトリの
-            // ジャンクション／シンボリックリンクは解決できない場合があるため、
-            // ディレクトリの場合は Directory.ResolveLinkTarget を使う（B S-3）。
-            // 解決できなかった場合は下の catch で元のパスへフォールバックする。
-            var resolved = Directory.Exists(path)
-                ? Directory.ResolveLinkTarget(path, returnFinalTarget: true)
-                : File.ResolveLinkTarget(path, returnFinalTarget: true);
-            if (resolved is not null)
-                return resolved.FullName;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-        }
-
-        var directory = Path.GetDirectoryName(path);
-        if (string.IsNullOrEmpty(directory) || string.Equals(directory, path, StringComparison.OrdinalIgnoreCase))
-            return path;
-
-        var resolvedDirectory = ResolveLinkTargetOrOriginal(directory);
-        if (string.Equals(resolvedDirectory, directory, StringComparison.OrdinalIgnoreCase))
-            return path;
-        return Path.Combine(resolvedDirectory, Path.GetFileName(path));
     }
 
     private static readonly HashSet<char> InvalidSegmentChars = CreateInvalidSegmentChars();

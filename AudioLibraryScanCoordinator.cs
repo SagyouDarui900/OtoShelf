@@ -48,7 +48,7 @@ internal sealed class AudioLibraryScanCoordinator
         using var dialog = new FolderBrowserDialog
         {
             Description = "素材を含むフォルダーを選択してください",
-            InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(session.Settings, DialogDirectoryKind.Audio)
+            InitialDirectory = UiControlHelpers.GetDialogInitialDirectory(session.Settings, DialogDirectoryKind.Audio) ?? string.Empty
         };
         if (dialog.ShowDialog(owner) != DialogResult.OK)
             return;

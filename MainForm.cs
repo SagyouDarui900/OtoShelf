@@ -1120,7 +1120,7 @@ public sealed class MainForm : Form
             var directory = Path.GetDirectoryName(Path.GetFullPath(projectPath!))!;
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{directory}\"") { UseShellExecute = true });
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             ErrorReporting.ShowError(this, "フォルダーを開けませんでした", ex, "フォルダーを開くエラー");
         }

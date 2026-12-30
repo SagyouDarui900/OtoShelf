@@ -311,14 +311,15 @@ internal sealed class MainNavigationController : IDisposable
         oldCustomDisabled?.Dispose();
     }
 
-    /// <summary>Base64 埋め込みアイコンデータをデコードする。長さ上限を超える場合や破損している場合は例外を投げる。</summary>
-    private static Bitmap DecodeCustomIconData(string base64Data)
+    /// <summary>Base64 埋め込みアイコンデータをデコードする。長さ上限や寸法上限を超える場合、または破損している場合は例外を投げる。</summary>
+    internal static Bitmap DecodeCustomIconData(string base64Data)
     {
         if (base64Data.Length > MaxCustomIconBase64Length)
             throw new InvalidDataException($"カスタムアイコンのデータが大きすぎます（上限 {MaxCustomIconBase64Length} 文字）。");
         var bytes = Convert.FromBase64String(base64Data);
         using var stream = new MemoryStream(bytes, writable: false);
         using var source = Image.FromStream(stream, useEmbeddedColorManagement: true, validateImageData: true);
+        WicImageLoader.ValidateDimensions(source.Width, source.Height);
         var copy = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
         try
         {
