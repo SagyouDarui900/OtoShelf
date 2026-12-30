@@ -233,7 +233,7 @@ public static class ProjectFileStore
                 ? Directory.ResolveLinkTarget(path, returnFinalTarget: true)
                 : File.ResolveLinkTarget(path, returnFinalTarget: true);
             if (resolved is not null)
-                return resolved;
+                return resolved.FullName;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
