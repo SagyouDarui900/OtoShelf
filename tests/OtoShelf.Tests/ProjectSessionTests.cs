@@ -38,18 +38,17 @@ public sealed class ProjectSessionTests
     [Fact]
     public void IsWithinFolderReturnsFalseForPathWithNulCharacter()
     {
-        Assert.False(AudioPaths.IsWithinFolder("C:\proj\audio\a.wav\0", "C:\proj"));
-        Assert.False(AudioPaths.IsWithinFolder("C:\proj\audio\a.wav", "C:\proj\0"));
+        Assert.False(AudioPaths.IsWithinFolder("C:\\proj\\audio\\a.wav\0", "C:\\proj"));
+        Assert.False(AudioPaths.IsWithinFolder("C:\\proj\\audio\\a.wav", "C:\\proj\0"));
     }
 
     [Fact]
     public void IsWithinFolderStillMatchesValidPaths()
     {
-        Assert.True(AudioPaths.IsWithinFolder("C:\proj\audio\a.wav", "C:\proj"));
-        Assert.True(AudioPaths.IsWithinFolder("C:\proj", "C:\proj"));
-        Assert.False(AudioPaths.IsWithinFolder("C:\other\a.wav", "C:\proj"));
+        Assert.True(AudioPaths.IsWithinFolder("C:\\proj\\audio\\a.wav", "C:\\proj"));
+        Assert.True(AudioPaths.IsWithinFolder("C:\\proj", "C:\\proj"));
+        Assert.False(AudioPaths.IsWithinFolder("C:\\other\\a.wav", "C:\\proj"));
     }
-}
 
     [Fact]
     public void FlushAutoSaveDoesNotMutateLiveModelVersionAndName()
